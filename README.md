@@ -76,13 +76,24 @@ _内部归档/           [不入库] 对话记录、桌面截图、信箱全文
 
 本仓库不含模型权重。上游套件体积约 2.4GB（`gend.onnx` 1.16GB + `tropa` 1.2GB），请自行获取。
 
+放到位后服务端才能启动：把套件解压到**仓库根目录的同级** `鉴真模型/`（默认按 `Path(__file__).parent.parent / "鉴真模型"` 查找，
+也可用环境变量 `SHENYING_SUITE_ROOT` 指到任意位置）。
+
+不接模型、只联调采集端与服务端时，用人脸占位后端（分数由像素 md5 生成，**不代表任何判定结果**）：
+
+```bat
+set SHENYING_FACE_BACKEND=plugin
+set SHENYING_FACE_PLUGIN=server.core.face.mock:analyze
+python -m uvicorn server.api.main:app --host 127.0.0.1 --port 8000
+```
+
 | 组件 | 基座 | 许可 | 备注 |
 |---|---|---|---|
 | GenD（视频，逐帧） | CLIP ViT-L/14 | MIT | 训练于 FaceForensics++（**数据集为研究许可，商用需自行评估**） |
 | tropa（音频，4.04s 窗） | wav2vec2-xls-r-300m | Apache-2.0 | 训练数据未公开，**精度可能偏乐观，需用自有数据复评** |
 | YuNet（人脸框） | — | Apache-2.0 | 只用于跟随人脸，不判真假 |
 
-本项目自身代码未声明开源许可；依赖库（PySide6 / OpenCV / FastAPI）各自遵循其原许可。
+本项目自身代码以 **MIT** 许可发布，见 [LICENSE](LICENSE)；依赖库（PySide6 / OpenCV / FastAPI）各自遵循其原许可。
 
 ## 六、怎么证明它有效（而不是"看着像能跑"）
 
