@@ -47,3 +47,6 @@ configs/*.local.yaml
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 与另一会话的协作信箱（对话记录，不外发）
+鉴真基线测试/00-信箱*
