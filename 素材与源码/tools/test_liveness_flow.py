@@ -13,17 +13,16 @@
 from __future__ import annotations
 
 import base64
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+SUITE_ROOT = Path(os.environ.get("SHENYING_SUITE_ROOT", ROOT.parent / "鉴真模型"))
 _CANDIDATES = [
     # 优先 ASCII 路径的 junction：YuNet 的 ONNX 解析器走窄字符 fopen，中文路径会静默降级 Haar
     Path(r"C:\rh-suite-test\h5-realhuman"),
-    Path(
-        r"D:\设置\项目\AI Synthetic Audio-Visual Dual-Mode Authenticity Verification System"
-        r"\鉴真模型\RealHuman-Detection-Suite-v2.0\RealHuman-Detection-Suite\h5-realhuman"
-    ),
+    SUITE_ROOT / "RealHuman-Detection-Suite-v2.0" / "RealHuman-Detection-Suite" / "h5-realhuman",
 ]
 H5 = next((p for p in _CANDIDATES if p.is_dir()), _CANDIDATES[-1])
 sys.path.insert(0, str(ROOT))
