@@ -1,4 +1,4 @@
-"""音频复核器：把人声片段低频送进 tropa（隔壁的 /api/v1/detect/voice）。
+﻿"""音频复核器：把人声片段低频送进 tropa（上游 /api/v1/detect/voice）。
 
 设计与人脸复核器（`server/core/recheck.py`）对齐，但参数不同，原因是模型不同：
 
@@ -41,7 +41,7 @@ MODEL_WINDOW_SAMPLES = 64600   # tropa 写死的输入长度（4.04s @16k）
 def wav_bytes(pcm: np.ndarray, sr: int = SR) -> bytes:
     """把 int16 单声道 PCM 包成 WAV。
 
-    隔壁的接口收"任意容器"（它内部用 PyAV 解码），WAV 是最省事的一种：
+    上游接口收"任意容器"（内部用 PyAV 解码），WAV 是最省事的一种：
     不用 ffmpeg、不用编码器，44 字节头 + 原始样本。
     """
     buf = io.BytesIO()
@@ -181,7 +181,7 @@ class NullAudioRecheck(AudioRecheckBackend):
 
 
 class RemoteAudioRecheck(AudioRecheckBackend):
-    """隔壁 rh-ai-detector 的 `/api/v1/detect/voice`。
+    """上游 rh-ai-detector 的 `/api/v1/detect/voice`。
 
     响应形如 `{code, msg, data:{final_verdict, confidence, stages:{voice_light,voice_heavy},
     audio:{usable_windows,...}, total_elapsed_ms}}`。取分顺序：重量级 p_fake → 轻量 p_fake_max。

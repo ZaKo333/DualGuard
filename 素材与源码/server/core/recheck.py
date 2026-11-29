@@ -1,8 +1,8 @@
-"""复核器：把帧流攒成窗口，交给"重模型"再看一眼。
+﻿"""复核器：把帧流攒成窗口，交给"重模型"再看一眼。
 
 为什么需要它
 -----------
-轻量人脸通道每帧出分，快、便宜，但抖得厉害（单帧证据少）；重模型（隔壁交付的
+轻量人脸通道每帧出分，快、便宜，但抖得厉害（单帧证据少）；重模型（上游交付的
 GenD CLIP-L/14）在 CPU 上单帧 0.7~0.9 秒，12fps 喂过去只能排队，延迟会越滚越大。
 所以重模型的定位是**低频、昂贵的第二意见**：
 
@@ -99,7 +99,7 @@ class NullRecheck(RecheckBackend):
 
 
 class RemoteRecheck(RecheckBackend):
-    """HTTP 复核后端（默认对接隔壁的 rh-ai-detector `/api/v1/detect/cascade`）。
+    """HTTP 复核后端（默认对接上游 rh-ai-detector `/api/v1/detect/cascade`）。
 
     只有 http 客户端，不带任何模型依赖——服务端换成 GPU 机器时只改这个 URL。
     """
@@ -113,7 +113,7 @@ class RemoteRecheck(RecheckBackend):
         self.endpoint = endpoint if endpoint.startswith("/") else "/" + endpoint
         self.timeout_s = timeout_s
         # 只判断"url 非空"是不够的：key 错、上游 403、端口没起，日志里长得一模一样
-        # （隔壁 2026-11-29 实测踩过：sessions 里 ok=2 errors=0 看着正常，其实全是 403）。
+        # （实测踩过：sessions 里 ok=2 errors=0 看着正常，其实全是 403）。
         # 这里真打一次 /api/health，把"连不上"和"鉴权失败"分成两个 reason。
         self.available = bool(url)
         self.reason = "" if self.available else "未配置复核服务地址"
