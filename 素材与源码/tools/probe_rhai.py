@@ -30,9 +30,10 @@ sys.path.insert(0, str(ROOT))
 
 from shared.imgio import imread, imwrite  # noqa: E402
 
-FIXTURES = Path(r"D:\设置\项目\AI Synthetic Audio-Visual Dual-Mode Authenticity Verification System"
-                r"\鉴真模型\RealHuman-Detection-Suite-v2.0\RealHuman-Detection-Suite"
-                r"\rh-ai-detector\tests\fixtures")
+# 上游套件的测试样本目录：默认取同工作区的 `鉴真模型/`，可用环境变量覆盖
+SUITE_ROOT = Path(os.environ.get("SHENYING_SUITE_ROOT", ROOT.parent / "鉴真模型"))
+FIXTURES = (SUITE_ROOT / "RealHuman-Detection-Suite-v2.0" / "RealHuman-Detection-Suite"
+            / "rh-ai-detector" / "tests" / "fixtures")
 
 
 def post(url: str, key: str, payload: dict, timeout: float = 120.0) -> dict:
