@@ -1,0 +1,14 @@
+# 服务端依赖
+# torch 需单独装 CUDA 版（默认 PyPI 是 CPU 版）：
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# 其余：pip install -r requirements-server.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+fastapi>=0.115
+uvicorn[standard]>=0.32
+websockets>=13
+numpy>=2.0,<3
+opencv-python-headless>=4.10
+scipy>=1.13
+scikit-learn>=1.5
+pyyaml>=6
+pydantic>=2.9
+python-multipart>=0.0.9

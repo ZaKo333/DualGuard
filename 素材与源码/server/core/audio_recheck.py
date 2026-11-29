@@ -1,0 +1,439 @@
+"""音频复核器：把人声片段低频送进 tropa（隔壁的 /api/v1/detect/voice）。
+
+设计与人脸复核器（`server/core/recheck.py`）对齐，但参数不同，原因是模型不同：
+
+    人脸 GenD：8 帧一批、单批 0.8~1.8s（热态），4.04s 没有要求
+    tropa    ：**固定 64600 样本 = 4.04s** 一个窗口，单次 1.5~5.5s
+
+因此这里：
+    * 环形缓冲 4.04s（多留一点余量给"刚说完话"的那段）；
+    * 先做一遍轻量 VAD（20ms 帧能量 + 相对门限），静音块**不做推理**——
+      模型对静音会返回 uncertain，白花 5 秒 CPU；
+    * 推理放线程 + `asyncio.wait_for`，超时即弃；单飞，不排队；
+    * 结果按 `stale_s` 过期，过期就返回 None（不拿旧结论冒充此刻）。
+
+关于 VAD：这里没用 Silero-VAD。本机是离线/半离线环境，Silero 需要现拉模型，
+而会议场景的静音是"数字静音或极低底噪"，能量判据足够。接口留了 `set_vad()`，
+将来换成 Silero 只需要实现 `(pcm_int16) -> (voiced_ratio, dbfs)` 一个函数。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import io
+import json
+import time
+import urllib.error
+import urllib.request
+import wave
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+
+import numpy as np
+
+SR = 16000
+MODEL_WINDOW_SAMPLES = 64600   # tropa 写死的输入长度（4.04s @16k）
+
+
+# --------------------------------------------------------------------- 工具
+
+def wav_bytes(pcm: np.ndarray, sr: int = SR) -> bytes:
+    """把 int16 单声道 PCM 包成 WAV。
+
+    隔壁的接口收"任意容器"（它内部用 PyAV 解码），WAV 是最省事的一种：
+    不用 ffmpeg、不用编码器，44 字节头 + 原始样本。
+    """
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(int(sr))
+        w.writeframes(pcm.astype("<i2").tobytes())
+    return buf.getvalue()
+
+
+def _normalize_gain(pcm: np.ndarray, target_dbfs: float = -6.0) -> np.ndarray:
+    """把窗内峰值拉到目标电平（只放大、不削顶）。
+
+    为什么必须做：会议回环的实际电平常常只有 -50~-70 dBFS（混音器里那一路本来就只有
+    0.2 的增益，用户靠显示器旋钮补）。同一段真人说话的录音，-18 dBFS 送上去 tropa 给
+    0.017（human），-75 dBFS 送上去却给 0.819（ai）——低电平把有效字长压进噪声，
+    模型看到的信噪比塌了，分就飘。归一化不改内容，只是把电平抬回模型熟悉的量级。
+    """
+    if pcm.size == 0:
+        return pcm
+    peak = float(np.max(np.abs(pcm.astype(np.float32)))) / 32768.0
+    if peak <= 1e-6:
+        return pcm
+    cur_db = 20.0 * np.log10(peak)
+    if cur_db >= target_dbfs - 1.0:
+        return pcm                                     # 已经够响，别再抬（会削顶）
+    gain = min(10.0 ** ((target_dbfs - cur_db) / 20.0), 40.0)
+    out = pcm.astype(np.float32) * gain
+    return np.clip(out, -32768, 32767).astype(np.int16)
+
+
+def voiced_stats(pcm: np.ndarray, sr: int = SR, frame_ms: int = 20) -> tuple[float, float]:
+    """返回 (发声帧占比, 峰值 dBFS)。纯能量判据。"""
+    if pcm.size == 0:
+        return 0.0, -120.0
+    n = max(1, int(sr * frame_ms / 1000))
+    usable = (pcm.size // n) * n
+    if usable < n:
+        return 0.0, -120.0
+    frames = pcm[:usable].reshape(-1, n).astype(np.float32) / 32768.0
+    rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
+    db = 20.0 * np.log10(np.maximum(rms, 1e-9))
+    # 绝对门限 + 相对门限取低的那个：会议里对方音量常常只有 -50 dBFS 上下，
+    # 固定 -30 会把正常说话当静音（客户端静音门控也踩过同一个坑）
+    thr = min(-45.0, float(np.percentile(db, 60)) - 10.0)
+    return float(np.mean(db > thr)), float(np.max(db))
+
+
+# --------------------------------------------------------------------- 结果
+
+@dataclass
+class AudioOutcome:
+    p_fake: float | None = None
+    verdict: str = "uncertain"          # ai | human | uncertain
+    backend: str = ""
+    seconds: float = 0.0
+    windows: int = 0
+    latency_ms: float = 0.0
+    note: str = ""
+    round_id: int = 0                   # 单调递增轮次号，融合层靠它去重
+
+    def to_dict(self) -> dict:
+        return {
+            "p_fake": None if self.p_fake is None else round(float(self.p_fake), 4),
+            "verdict": self.verdict,
+            "backend": self.backend,
+            "seconds": round(float(self.seconds), 2),
+            "windows": int(self.windows),
+            "latency_ms": round(float(self.latency_ms), 1),
+            "note": self.note,
+            "round_id": int(self.round_id),
+        }
+
+
+@dataclass
+class AudioRecheckStats:
+    runs: int = 0
+    ok: int = 0       # 只有拿到有效 p_fake 才算 ok
+    invalid: int = 0  # HTTP 通了但没有结论（403/5xx/code!=0/无可判定窗口）
+    timeouts: int = 0
+    errors: int = 0
+    skipped_busy: int = 0
+    silent_skips: int = 0
+    p50_ms: float = 0.0
+    _lat: list = field(default_factory=list)
+
+    def push(self, ms: float) -> None:
+        self._lat.append(float(ms))
+        self._lat = self._lat[-40:]
+        if self._lat:
+            self.p50_ms = round(float(np.percentile(self._lat, 50)), 1)
+
+    def snapshot(self) -> dict:
+        return {
+            "runs": self.runs,
+            "ok": self.ok,
+            "invalid": self.invalid,
+            "timeouts": self.timeouts,
+            "errors": self.errors,
+            "skipped_busy": self.skipped_busy,
+            "silent_skips": self.silent_skips,
+            "p50_ms": self.p50_ms,
+        }
+
+
+# ------------------------------------------------------------------- 后端
+
+class AudioRecheckBackend(ABC):
+    name = "none"
+
+    @property
+    def available(self) -> bool:
+        return False
+
+    @property
+    def reason(self) -> str:
+        return "未配置"
+
+    @abstractmethod
+    def analyze(self, pcm16: bytes, sr: int = SR) -> AudioOutcome:
+        ...
+
+
+class NullAudioRecheck(AudioRecheckBackend):
+    name = "off"
+
+    def __init__(self, reason: str = "音频复核器未接入"):
+        self._reason = reason
+
+    @property
+    def reason(self) -> str:
+        return self._reason
+
+    def analyze(self, pcm16: bytes, sr: int = SR) -> AudioOutcome:
+        return AudioOutcome(backend=self.name, note=self._reason)
+
+
+class RemoteAudioRecheck(AudioRecheckBackend):
+    """隔壁 rh-ai-detector 的 `/api/v1/detect/voice`。
+
+    响应形如 `{code, msg, data:{final_verdict, confidence, stages:{voice_light,voice_heavy},
+    audio:{usable_windows,...}, total_elapsed_ms}}`。取分顺序：重量级 p_fake → 轻量 p_fake_max。
+    """
+
+    name = "remote"
+
+    def __init__(self, url: str, key: str = "", endpoint: str = "/api/v1/detect/voice",
+                 timeout_s: float = 15.0):
+        self.url = (url or "").rstrip("/")
+        self.key = key or ""
+        self.endpoint = endpoint or "/api/v1/detect/voice"
+        self.timeout_s = float(timeout_s)
+        self._last_error = ""
+
+    @property
+    def available(self) -> bool:
+        return bool(self.url)
+
+    @property
+    def reason(self) -> str:
+        if not self.url:
+            return "未配置 url"
+        return self._last_error or f"{self.url}{self.endpoint}"
+
+    def _post(self, audio_b64: str) -> dict:
+        body = json.dumps({"audio": audio_b64}).encode("utf-8")
+        req = urllib.request.Request(
+            self.url + self.endpoint, data=body, method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        if self.key:
+            req.add_header("X-API-Key", self.key)
+        with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            return json.loads(resp.read().decode("utf-8", "replace"))
+
+    def analyze(self, pcm16: bytes, sr: int = SR) -> AudioOutcome:
+        arr = np.frombuffer(pcm16, dtype="<i2")
+        return self.analyze_container(wav_bytes(arr, sr), seconds=arr.size / float(sr))
+
+    def analyze_container(self, data: bytes, seconds: float = 0.0) -> AudioOutcome:
+        """直接送一段容器字节（测试用 flac/wav 时不必先解码）。"""
+        t0 = time.perf_counter()
+        try:
+            resp = self._post(base64.b64encode(data).decode("ascii"))
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read().decode("utf-8", "replace")[:200]
+            except Exception:  # noqa: BLE001
+                pass
+            self._last_error = f"HTTP {e.code}: {detail}"
+            return AudioOutcome(backend=self.name, seconds=seconds,
+                                latency_ms=(time.perf_counter() - t0) * 1000,
+                                note=f"音频复核请求失败 {self._last_error}")
+        except Exception as e:  # noqa: BLE001
+            self._last_error = f"{type(e).__name__}: {e}"
+            return AudioOutcome(backend=self.name, seconds=seconds,
+                                latency_ms=(time.perf_counter() - t0) * 1000,
+                                note=f"音频复核请求失败 {self._last_error}")
+
+        if resp.get("code") not in (0, None):
+            self._last_error = f"code={resp.get('code')} {resp.get('msg')}"
+            return AudioOutcome(backend=self.name, seconds=seconds,
+                                latency_ms=(time.perf_counter() - t0) * 1000,
+                                note=f"音频复核返回错误 {self._last_error}")
+
+        data_obj = resp.get("data") or resp
+        stages = data_obj.get("stages") or {}
+        heavy = (stages.get("voice_heavy") or {}).get("p_fake")
+        light_obj = stages.get("voice_light") or {}
+        light = light_obj.get("p_fake_max")
+        if light is None:
+            light = light_obj.get("p_fake")
+        p = heavy if heavy is not None else light
+        verdict = str(data_obj.get("final_verdict") or "uncertain").lower()
+        audio_meta = data_obj.get("audio") or {}
+        windows = int(audio_meta.get("usable_windows") or 0)
+        elapsed = float(data_obj.get("total_elapsed_ms") or (time.perf_counter() - t0) * 1000)
+
+        if p is None:
+            note = "无可用的语音片段，未给出结论"
+        else:
+            note = f"{verdict} · 可用窗口 {windows}"
+        return AudioOutcome(
+            p_fake=None if p is None else float(p),
+            verdict=verdict if p is not None else "uncertain",
+            backend=self.name,
+            seconds=seconds,
+            windows=windows,
+            latency_ms=elapsed,
+            note=note,
+        )
+
+
+# ----------------------------------------------------------------- 复核器
+
+class AudioRechecker:
+    """单飞、不挡主链路、超时即弃——三条硬规则同人脸复核器。"""
+
+    def __init__(self, backend: AudioRecheckBackend, *, window_s: float = 4.04,
+                 interval_s: float = 6.0, min_new_s: float = 2.0, timeout_s: float = 15.0,
+                 min_voiced: float = 0.12, stale_s: float = 15.0, max_buffer_s: float = 9.0,
+                 silence_floor_dbfs: float = -55.0):
+        self.backend = backend
+        self.window_s = float(window_s)
+        self.interval_s = float(interval_s)
+        self.min_new_s = float(min_new_s)
+        self.timeout_s = float(timeout_s)
+        self.min_voiced = float(min_voiced)
+        self.stale_s = float(stale_s)
+        self.silence_floor_dbfs = float(silence_floor_dbfs)
+
+        self.window_samples = int(SR * self.window_s)
+        self.max_samples = int(SR * max_buffer_s)
+        self._buf = np.zeros(0, dtype=np.int16)
+        self._since_last = 0
+        self._last_start = 0.0
+        self._task: asyncio.Task | None = None
+        self._thread_alive = False
+        self._latest: dict | None = None
+        self._round_id = 0
+        self.stats = AudioRecheckStats()
+
+    # ------------------------------------------------------------ 输入
+    def feed(self, pcm16: bytes) -> None:
+        if not pcm16:
+            return
+        arr = np.frombuffer(pcm16, dtype="<i2")
+        if arr.size == 0:
+            return
+        self._buf = np.concatenate([self._buf, arr])[-self.max_samples:]
+        self._since_last += arr.size
+
+    @property
+    def buffered_s(self) -> float:
+        return round(self._buf.size / float(SR), 2)
+
+    def voiced(self) -> tuple[float, float]:
+        chunk = self._buf[-self.window_samples:]
+        return voiced_stats(chunk)
+
+    # ------------------------------------------------------------ 触发
+    def maybe_start(self) -> bool:
+        if self.backend is None or not self.backend.available:
+            return False
+        if self._buf.size < int(self.window_samples * 0.85):
+            return False                                   # 不满 3.4s，模型也只会补零
+        if self._since_last < int(self.min_new_s * SR):
+            return False
+        now = time.time()
+        if now - self._last_start < self.interval_s:
+            return False
+        if self._task is not None and not self._task.done():
+            self.stats.skipped_busy += 1
+            return False
+        if self._thread_alive:
+            self.stats.skipped_busy += 1
+            return False
+        ratio, db = self.voiced()
+        # 相对门限之外还要一条绝对地板：整段只有 -78dBFS 的底噪时，"相对门限"
+        # 会把噪声全判成发声（p60-10 比噪声还低），tropa 在纯噪声上会给出 ai 0.97
+        # ——真机就这么误报过一次。声音小到听不见，就没有判断依据，直接跳过。
+        if db < self.silence_floor_dbfs:
+            self.stats.silent_skips += 1
+            self._since_last = 0
+            return False
+        if ratio < self.min_voiced:
+            self.stats.silent_skips += 1
+            self._since_last = 0                            # 静音段不值得攒
+            return False
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+
+        chunk = self._buf[-self.window_samples:].copy()
+        self._since_last = 0
+        self._last_start = now
+        self._task = loop.create_task(self._run(chunk))
+        return True
+
+    async def _run(self, chunk: np.ndarray) -> None:
+        self._thread_alive = True
+        self._round_id += 1
+        rid = self._round_id
+        chunk = _normalize_gain(chunk)
+        try:
+            outcome = await asyncio.wait_for(
+                asyncio.to_thread(self._call, chunk), timeout=self.timeout_s
+            )
+        except asyncio.TimeoutError:
+            self.stats.timeouts += 1
+            outcome = AudioOutcome(
+                backend=self.backend.name, seconds=chunk.size / float(SR),
+                latency_ms=self.timeout_s * 1000, note="音频复核超时，本次放弃",
+            )
+        except Exception as e:  # noqa: BLE001
+            self.stats.errors += 1
+            outcome = AudioOutcome(backend=self.backend.name,
+                                   seconds=chunk.size / float(SR),
+                                   note=f"音频复核异常 {type(e).__name__}: {e}")
+
+        # 只有"拿到有效概率"才算一次成功的复核。HTTP 往返成功但返回 403/5xx/code!=0
+        # 时 p_fake 是 None——那种情况记 invalid，不能记 ok，否则统计会骗人
+        # （实测：上游 key 不对时 ok=3、p50 31.5ms，看着一切正常，其实一条结论都没有）。
+        if outcome.p_fake is None:
+            self.stats.invalid += 1
+        else:
+            self.stats.ok += 1
+            self.stats.push(outcome.latency_ms)
+        outcome.round_id = rid
+
+        self.stats.runs += 1
+        payload = outcome.to_dict()
+        payload["at"] = time.time()
+        payload["valid"] = outcome.p_fake is not None
+        self._latest = payload
+
+    def _call(self, chunk: np.ndarray) -> AudioOutcome:
+        try:
+            return self.backend.analyze(chunk.tobytes(), SR)
+        finally:
+            self._thread_alive = False
+
+    # ------------------------------------------------------------ 输出
+    def latest(self) -> dict | None:
+        if self._latest is None:
+            return None
+        out = dict(self._latest)
+        out["age_s"] = round(max(0.0, time.time() - float(out.get("at", 0.0))), 2)
+        return out
+
+    def p_now(self) -> float | None:
+        """当前可用的音频分：太旧就返回 None（旧结论不能冒充此刻）。"""
+        latest = self.latest()
+        if not latest:
+            return None
+        p = latest.get("p_fake")
+        if p is None or float(latest.get("age_s", 1e9)) > self.stale_s:
+            return None
+        return float(p)
+
+    def info(self) -> dict:
+        return {
+            "backend": self.backend.name if self.backend else "off",
+            "available": bool(self.backend and self.backend.available),
+            "reason": self.backend.reason if self.backend else "未配置",
+            "window_s": self.window_s,
+            "interval_s": self.interval_s,
+            "min_new_s": self.min_new_s,
+            "timeout_s": self.timeout_s,
+            "min_voiced": self.min_voiced,
+            "stale_s": self.stale_s,
+        }

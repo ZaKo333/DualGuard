@@ -1,0 +1,580 @@
+"""客户端音视频采集 —— 窗口画面（WGC）与整机回环音频（WASAPI loopback）。
+
+两条线程各自生产数据，通过 `loop.call_soon_threadsafe` 投进有界 asyncio 队列：
+队列满时**丢最旧的一帧**。实时检测宁可少一帧，也不能让延迟越积越大——
+排队三秒后才弹出的结论，比不弹更糟。
+
+设计约束（都有踩坑记录）：
+  - WGC 回调线程要尽可能短：2214x1387 的窗口光拷一份 BGRA 就要 ~55ms，
+    所以回调里只做「裁 ROI + 复制到自有内存」，缩放与 JPEG 编码交给工作线程。
+  - 窗口静止时 WGC 本来就不产出新帧，这是特性不是 bug；调用方按"上次结果"渲染即可。
+  - 回环设备必须选默认扬声器对应的那个端点，否则会静默录到 -180 dBFS 的空白流。
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from shared.audio_devices import pick_loopback
+from shared.protocol import AUDIO_CHUNK_SAMPLES, AUDIO_SR
+
+
+@dataclass
+class CaptureStats:
+    video_frames: int = 0
+    video_dropped: int = 0
+    video_fps: float = 0.0
+    audio_chunks: int = 0
+    audio_dropped: int = 0
+    audio_gated: int = 0
+    audio_level_dbfs: float = -180.0
+    video_throttled: int = 0
+    # 当前 ROI 里最大人脸的短边（像素）：ROI 够大不代表脸够大，这个数决定"能不能判"
+    face_px: int = 0
+    # 人脸在**裁剪图**里的矩形（相对 ROI 左上角）。服务端要按它在脸上算退化，
+    # 整块 ROI 里还带着肩膀和背景，背景边缘会把磨皮掩盖掉。
+    face_box: tuple[int, int, int, int] | None = None
+    # 画面"几乎不动"持续了几秒。AI 图冒充摄像头、截图回放、冻结帧都有一个共同特征：
+    # 帧间差接近 0。真人镜头永远有传感器噪声，哪怕人一动不动。
+    static_s: float = 0.0
+    last_error: str = ""
+    device: str = ""
+    source: str = ""
+
+
+@dataclass
+class VideoSource:
+    """把一个窗口（或整屏）按固定帧率喂成 JPEG 字节流。"""
+
+    hwnd: int | None = None
+    fps: float = 12.0
+    roi: tuple[int, int, int, int] | None = None
+    auto_roi: bool = True
+    max_width: int = 960
+    quality: int = 80
+    no_face_frames: int = 8
+    throttle_divisor: float = 3.0
+    # ROI 最小边长（像素）：宫格布局下一个小格子只有一百来像素，人脸在里面才 30~40px，
+    # 送过去模型只会给"看不清"。宁可在检测框外多要一圈背景/肩膀，也别把脸裁成一小块。
+    min_roi_px: int = 160
+    # 人脸短边低于这个像素就别指望模型给准结论：此时仍然继续传（用户可能只是暂时
+    # 坐得远），但界面和服务端都会收到这个数，用来把结论标成"仅供参考"。
+    min_face_px: int = 96
+    # 只传人脸本身（不传人头所在的整块 ROI）。实测同一张 AI 人像：原生 224 送 GenD
+    # 得 0.77，经"整块 ROI→384 宽→q75"再放大回 224 只剩 0.23，比真人的 0.20 还低。
+    # 关掉它就退回老行为（传整块 ROI），留着是为了能 A/B 复现这个结论。
+    face_patch: bool = True
+    stats: CaptureStats = field(default_factory=CaptureStats)
+
+    _thread: threading.Thread | None = None
+    _stop: threading.Event = field(default_factory=threading.Event)
+    _ctrl: object | None = None
+    _out: object | None = None          # asyncio.Queue
+    _loop: object | None = None
+    _work_q: object = field(default_factory=lambda: __import__("queue").Queue(maxsize=2))
+    last_bgr: "np.ndarray | None" = None
+    last_jpeg: "bytes | None" = None
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+    _roi_cache: object | None = None
+    roi_note: str = ""
+    _miss: int = 0
+    _throttle: bool = False
+    _last_emit: float = 0.0
+    _last_dims: tuple[int, int] | None = None
+    # 人工框选的归一化坐标（0~1）：窗口反复缩放的唯一无漂移表示
+    _roi_norm: tuple[float, float, float, float] | None = None
+    _reanchor: bool = False
+    _det: object | None = None
+    # 静止判定：上一帧的灰度缩略图 + 上一帧时间戳
+    _prev_small: object | None = None
+    _prev_t: float = 0.0
+
+    def preview(self) -> "np.ndarray | None":
+        """最近一帧的缩略图（给界面预览用）。返回的是副本，调用方随便改。"""
+        with self._lock:
+            return None if self.last_bgr is None else self.last_bgr.copy()
+
+    def snapshot_jpeg(self) -> bytes | None:
+        """最近一帧人像 ROI 的 JPEG（活体核验复用，不另开一路抓取）。"""
+        with self._lock:
+            return self.last_jpeg
+
+    def _rescale_roi(self, W: int, H: int) -> None:
+        """窗口被拖动缩放后，把 ROI 按比例换算到新尺寸。
+
+        ROI 存的是绝对像素，用户一拉窗口它就会指到肩膀、墙上或者干脆越界。
+
+        这里用**等比缩放 + 居中留边**，而不是宽高各自按比例拉。原因：用户把窗口
+        拉宽时，多数会议软件不会把画面横向拉伸，而是保持画面比例、两侧补黑边
+        （我们实测的腾讯会议就是这样：窗口 1022x719，视频格还是 158x288）。
+        宽高分开缩换算出来的框会横向过宽、越拉越歪；等比缩放加留边偏移才跟得住。
+        """
+        if self._last_dims is None:
+            self._last_dims = (W, H)
+            return
+        ow, oh = self._last_dims
+        if (ow, oh) == (W, H) or ow <= 0 or oh <= 0:
+            self._last_dims = (W, H)
+            return
+        if self.roi:
+            if self._roi_norm is not None:
+                # 人工框选保留了归一化坐标，直接按比例重算：来回拖窗口也不会漂
+                nx, ny, nw, nh = self._roi_norm
+                self.roi = self._fit_roi(
+                    (int(nx * W), int(ny * H), int(nw * W), int(nh * H)), W, H
+                )
+            else:
+                s = min(W / ow, H / oh)
+                ox = (W - ow * s) / 2.0
+                oy = (H - oh * s) / 2.0
+                x, y, w, h = self.roi
+                self.roi = self._fit_roi(
+                    (int(ox + x * s), int(oy + y * s), int(w * s), int(h * s)), W, H
+                )
+            # 按比例挪只是"猜"，会议软件拉窗口时往往是**重排**而不是缩放内容
+            # （实测腾讯会议/Tk 靶子都是这样：窗口拉宽，人像原地不动）。
+            # 所以尺寸一变就打个标记，下一帧用一次人脸检测把框重新对回人脸上。
+            self._reanchor = True
+        self._last_dims = (W, H)
+
+    def _reanchor_roi(self, bgr: "np.ndarray", W: int, H: int) -> None:
+        """窗口尺寸变化后，把人工框选重新对齐到最近的那张脸上。
+
+        只做一次（由 `_reanchor` 标记触发），失败就保留按比例算出来的位置——
+        框可能在墙上，但至少不会越界，用户一眼能看出来然后重新框。
+        """
+        self._reanchor = False
+        if not self.roi or not bgr.size:
+            return
+        try:
+            if self._det is None:
+                from client.facedet import FaceDet
+
+                self._det = FaceDet()
+            faces = self._det.detect(bgr)
+        except Exception:  # noqa: BLE001
+            return
+        if not faces:
+            return
+        x, y, w, h = self.roi
+        cx, cy = x + w / 2.0, y + h / 2.0
+        fx, fy, fw, fh = min(
+            faces, key=lambda f: (f[0] + f[2] / 2.0 - cx) ** 2 + (f[1] + f[3] / 2.0 - cy) ** 2
+        )[:4]
+        # 框至少要把整张脸装进去（脸变大时框跟着长大，别只留半个额头）
+        need = int(max(fw, fh) * 1.35)
+        w, h = max(w, need), max(h, need)
+        fcx, fcy = fx + fw / 2.0, fy + fh / 2.0
+        self.roi = self._fit_roi((int(fcx - w / 2), int(fcy - h / 2), w, h), W, H)
+        self.roi_note = f"手动框选 {self.roi[2]}x{self.roi[3]}（窗口缩放后已对齐人脸）"
+
+    def _fit_roi(self, roi: tuple[int, int, int, int], W: int, H: int) -> tuple[int, int, int, int]:
+        """夹进画面，并把过小的框按中心扩到 min_roi_px。"""
+        x, y, w, h = roi
+        m = max(8, int(self.min_roi_px))
+        if w < m or h < m:
+            cx, cy = x + w / 2.0, y + h / 2.0
+            w, h = max(w, m), max(h, m)
+            x, y = int(cx - w / 2.0), int(cy - h / 2.0)
+        x = max(0, min(x, W - 8))
+        y = max(0, min(y, H - 8))
+        w = max(8, min(w, W - x))
+        h = max(8, min(h, H - y))
+        return (x, y, w, h)
+
+    def set_roi(self, box: tuple[int, int, int, int] | None, note: str = "手动框选") -> None:
+        """锁定/解除人工框选的 ROI。
+
+        人工选择必须能推翻自动定位：自动算法再聪明也会有判错的时候（共享屏幕时
+        整块屏幕都在动、两个人同时说话），这时候用户点一下框选比调参数快得多。
+        锁定后 `auto_roi` 置 False，自动逻辑不再覆盖。
+        """
+        if box is None:
+            self.roi = None
+            self.auto_roi = True
+            self.roi_note = ""
+            self._roi_norm = None
+            return
+        x, y, w, h = (int(v) for v in box)
+        self.roi = (max(0, x), max(0, y), max(8, w), max(8, h))
+        self.auto_roi = False
+        self.roi_note = f"{note} {self.roi[2]}x{self.roi[3]}"
+        # 记归一化坐标：窗口尺寸一变就按比例重算，比"每帧拿旧像素乘比例"稳得多
+        # （后者在反复拉伸窗口时会一点点漂掉，实测 6 个来回就偏 6px）
+        if self._last_dims:
+            W, H = self._last_dims
+            if W > 0 and H > 0:
+                self._roi_norm = (
+                    self.roi[0] / W,
+                    self.roi[1] / H,
+                    self.roi[2] / W,
+                    self.roi[3] / H,
+                )
+
+    # ------------------------------------------------------------------ API
+
+    def start(self, loop, out_queue) -> None:
+        self._loop = loop
+        self._out = out_queue
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._capture_thread, daemon=True, name="wgc")
+        self._thread.start()
+        threading.Thread(target=self._encode_thread, daemon=True, name="jpeg").start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        ctrl = self._ctrl
+        if ctrl is not None:
+            try:
+                ctrl.stop()
+            except Exception:  # noqa: BLE001
+                pass
+        if self._thread is not None:
+            self._thread.join(timeout=1.5)
+
+    # -------------------------------------------------------------- 内部实现
+
+    def _capture_thread(self) -> None:
+        try:
+            from windows_capture import WindowsCapture
+
+            kwargs = dict(cursor_capture=False, minimum_update_interval=int(1000 / max(self.fps, 0.5)))
+            if self.hwnd:
+                capture = WindowsCapture(window_hwnd=int(self.hwnd), **kwargs)
+            else:
+                capture = WindowsCapture(monitor_index=0, **kwargs)
+        except Exception as e:  # noqa: BLE001
+            self.stats.last_error = f"WGC 初始化失败：{type(e).__name__}: {e}"
+            return
+
+        t_prev = 0.0
+        n_prev = 0
+
+        @capture.event
+        def on_frame_arrived(frame, capture_control):  # noqa: ANN001, ARG001
+            nonlocal t_prev, n_prev
+            try:
+                buf = frame.frame_buffer  # BGRA
+                if buf is None or buf.size == 0:
+                    return
+                H, W = buf.shape[:2]
+                # 窗口尺寸变了（用户拉窗口/切布局）先把 ROI 按比例挪到位
+                self._rescale_roi(W, H)
+                if self._reanchor:
+                    self._reanchor_roi(np.ascontiguousarray(buf[:, :, :3]), W, H)
+
+                # 自动定位：只要没被人工框选锁住，就一直跟（而不是找到就停）。
+                # 停下来的代价很实在：演讲者布局⇄宫格切换后框会一直停在老位置，
+                # 而且"画面里到底还有没有人"也失明了，降帧那条退路就永远不会触发。
+                if self.auto_roi:
+                    if self._roi_cache is None:
+                        from client.roi import RoiCache
+
+                        self._roi_cache = RoiCache(every=1)
+                    if self._roi_norm is not None:
+                        self._roi_norm = None  # 自动模式不用归一化坐标
+                    box = self._roi_cache.feed(np.ascontiguousarray(buf[:, :, :3]))
+                    if box is not None:
+                        self.roi = self._fit_roi(box.as_tuple(), W, H)
+                        self.roi_note = f"自动定位人像区 {self.roi[2]}x{self.roi[3]}"
+                        if self.roi[2] != box.w or self.roi[3] != box.h:
+                            self.roi_note += "（已补到最小尺寸）"
+                        self.stats.face_px = int(box.face_px)
+                        # 人脸框换算到 ROI 内部坐标（服务端只看到裁剪图）
+                        if box.face_box:
+                            fx, fy, fw, fh = box.face_box
+                            self.stats.face_box = (fx - self.roi[0], fy - self.roi[1], fw, fh)
+                        else:
+                            self.stats.face_box = None
+                        if box.faces and box.face_px and box.face_px < self.min_face_px:
+                            # ROI 够大、脸太小：这是"人坐得远"或"格子本身小"，
+                            # 唯一诚实的做法是明确告诉用户结果不可靠，而不是照样给个分
+                            self.roi_note += f"（人脸仅 {box.face_px}px，偏小）"
+                    if box is not None and box.faces > 0:
+                        self._miss = 0
+                        self._throttle = False
+                    else:
+                        # 找不到人脸时整窗直发会飙到 1.5Mbps（对面关摄像头、共享屏幕留白很常见），
+                        # 这种画面对检测本来就没价值，连续几帧没脸就降频，别把上行全烧在空房间上。
+                        # 注意：定位器在完全没脸时也会返回一个"最大运动块"（box.faces == 0），
+                        # 那种框只是让画面不中断用的，不能当成"找到人了"来解除降帧。
+                        self._miss += 1
+                        if self._miss >= self.no_face_frames and not self._throttle:
+                            self._throttle = True
+                elif self.roi is not None:
+                    self.roi_note = self.roi_note or "人工框选"
+
+                if self.roi:
+                    # 人工框选的小框也要过一遍：一来夹进画面，二来补到最小尺寸
+                    self.roi = self._fit_roi(self.roi, W, H)
+                    bgr = np.ascontiguousarray(buf[self.roi[1]:self.roi[1] + self.roi[3],
+                                                  self.roi[0]:self.roi[0] + self.roi[2], :3])
+                    # 只传人脸本身，不传"人脸 + 大片肩膀背景"。
+                    # 实测（2026-11-29）：同一张 AI 生成人像，原生 224 送 GenD 得 0.77，
+                    # 经"整块 ROI → 384 宽 → q75"再把脸放大回 224 只剩 0.23——比真人的 0.20
+                    # 还低，判别力被我们自己抹掉了。人脸在 ROI 里只占一半宽度，把周围背景一起
+                    # 缩放等于让背景吃掉脸的像素预算；直接裁脸既省字节又保住证据。
+                    if self.face_patch and self.stats.face_box:
+                        fx, fy, fw, fh = self.stats.face_box
+                        pad = int(max(fw, fh) * 0.22)
+                        x0 = max(0, fx - pad)
+                        y0 = max(0, fy - pad)
+                        x1 = min(bgr.shape[1], fx + fw + pad)
+                        y1 = min(bgr.shape[0], fy + fh + pad)
+                        if x1 - x0 >= 64 and y1 - y0 >= 64:
+                            bgr = np.ascontiguousarray(bgr[y0:y1, x0:x1])
+                            # 坐标随裁剪一起归零，服务端拿到的就是"人脸图 + (0,0,w,h)"
+                            self.stats.face_box = (0, 0, bgr.shape[1], bgr.shape[0])
+                            self.stats.face_px = int(min(bgr.shape[1], bgr.shape[0]))
+                else:
+                    bgr = np.ascontiguousarray(buf[:, :, :3])
+
+                # 队列满 = 编码跟不上，丢旧帧，保住实时性
+                try:
+                    self._work_q.put_nowait(bgr)
+                except Exception:  # noqa: BLE001
+                    self.stats.video_dropped += 1
+                    try:
+                        self._work_q.get_nowait()
+                        self._work_q.put_nowait(bgr)
+                    except Exception:  # noqa: BLE001
+                        pass
+
+                self.stats.video_frames += 1
+                now = time.perf_counter()
+                if t_prev and now - t_prev >= 1.0:
+                    self.stats.video_fps = (self.stats.video_frames - n_prev) / (now - t_prev)
+                    t_prev, n_prev = now, self.stats.video_frames
+                elif not t_prev:
+                    t_prev = now
+                    n_prev = self.stats.video_frames
+                head = self.roi_note or f"{buf.shape[1]}x{buf.shape[0]}"
+                self.stats.source = head + (" · 未找到人像，已降帧" if self._throttle else "")
+            except Exception as e:  # noqa: BLE001
+                self.stats.last_error = f"帧处理异常：{type(e).__name__}: {e}"
+
+        @capture.event
+        def on_closed():  # noqa: ANN202
+            self.stats.last_error = self.stats.last_error or "窗口已关闭（或被系统回收）"
+            self._stop.set()
+
+        try:
+            self._ctrl = capture.start_free_threaded()
+            while not self._stop.is_set():
+                time.sleep(0.1)
+        except Exception as e:  # noqa: BLE001
+            self.stats.last_error = f"WGC 启动失败：{type(e).__name__}: {e}"
+        finally:
+            try:
+                if self._ctrl is not None:
+                    self._ctrl.stop()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _encode_thread(self) -> None:
+        """缩放 + JPEG 编码。放在独立线程，避免塞住 WGC 回调。"""
+        import cv2
+
+        while not self._stop.is_set():
+            try:
+                bgr = self._work_q.get(timeout=0.2)
+            except Exception:  # noqa: BLE001
+                continue
+            try:
+                # 降帧只在编码线程做：WGC 的帧率是启动时定死的，改它要重建 capture，
+                # 而丢弃未编码的帧几乎不花钱，效果一样。
+                if self._throttle:
+                    target = max(self.fps / max(self.throttle_divisor, 1.0), 0.2)
+                    now = time.perf_counter()
+                    if now - self._last_emit < 1.0 / target:
+                        self.stats.video_throttled += 1
+                        continue
+                    self._last_emit = now
+                h, w = bgr.shape[:2]
+                # 静止检测：64x64 灰度缩略图逐帧比。AI 图冒充摄像头 / 截图回放 /
+                # 冻结帧的帧间差接近 0，而真人镜头哪怕人不动也有传感器噪声在跳。
+                # 放在缩放之前量（缩放本身会磨掉噪声，两帧都被磨成一样就没法区分了）。
+                try:
+                    small = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (64, 64),
+                                       interpolation=cv2.INTER_AREA)
+                    now_s = time.perf_counter()
+                    if self._prev_small is not None:
+                        diff = float(np.mean(cv2.absdiff(small, self._prev_small)))
+                        dt = max(1e-3, now_s - self._prev_t)
+                        if diff < 0.35:
+                            self.stats.static_s += dt
+                        elif diff > 0.8:
+                            self.stats.static_s = 0.0
+                        else:
+                            self.stats.static_s = max(0.0, self.stats.static_s - dt)
+                    self._prev_small = small
+                    self._prev_t = now_s
+                except Exception:  # noqa: BLE001
+                    pass
+                face_box = self.stats.face_box
+                if w > self.max_width:
+                    scale = self.max_width / float(w)
+                    bgr = cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+                    if face_box:  # 跟着一起缩，否则服务端会在错的位置裁
+                        face_box = tuple(int(round(v * scale)) for v in face_box)  # type: ignore[assignment]
+                with self._lock:
+                    self.last_bgr = cv2.resize(bgr, (320, int(320 * bgr.shape[0] / max(bgr.shape[1], 1))),
+                                               interpolation=cv2.INTER_AREA)
+                ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), int(self.quality)])
+                if not ok:
+                    continue
+                data = enc.tobytes()
+                # 活体核验要复用同一批人脸帧（上游每段要 ≥8 帧）。这里留一份最近编码结果，
+                # 免得为了活体再开一路 WGC——两路抓同一个窗口会互相抢帧。
+                with self._lock:
+                    self.last_jpeg = data
+                self._last_emit = time.perf_counter()
+                # 帧级元信息跟着 payload 一起走：人脸像素尺寸每帧都可能变，写死在
+                # CONFIG 里没意义，而服务端需要它来判断"这一分可不可信"。
+                self._push((data, {
+                    "w": int(bgr.shape[1]),
+                    "h": int(bgr.shape[0]),
+                    "face_px": int(self.stats.face_px),
+                    "face_box": list(face_box) if face_box else None,
+                    "static_s": round(float(self.stats.static_s), 2),
+                }))
+            except Exception as e:  # noqa: BLE001
+                self.stats.last_error = f"编码异常：{type(e).__name__}: {e}"
+
+    def _push(self, data) -> None:
+        """data 可以是 bytes（音频），也可以是 (bytes, meta_dict)（视频）。"""
+        loop, out = self._loop, self._out
+        if loop is None or out is None:
+            return
+
+        def _put() -> None:
+            if out.full():
+                try:
+                    out.get_nowait()
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                out.put_nowait(data)
+            except Exception:  # noqa: BLE001
+                pass
+
+        try:
+            loop.call_soon_threadsafe(_put)
+        except RuntimeError:
+            pass  # 事件循环已关闭（程序退出中）
+
+
+@dataclass
+class AudioSource:
+    """整机回环音频 → 16kHz 单声道 PCM16 分片（带静音门控）。
+
+    门控存在的理由：16kHz 单声道 PCM16 是恒定 256kbps，一场 1 小时的会议要
+    115MB 上行，而其中大半是没人说话的静音。静音段只在 keepalive 间隔发一包，
+    流量能掉到 1/4 左右。
+
+    门控的三个参数都不是随便取的：
+      - `silence_dbfs` 默认 -55：腾讯会议里对方音量常常只有 -58 dBFS，
+        用教科书默认的 -40 会把正常说话当静音切掉。
+      - `hangover_ms` 收尾：说话结束到判定静音之间的灰色地带继续发，
+        否则"最后一个字"会被切成半截，而这半截里有检测要用的尾音特征。
+      - `keepalive_ms`：完全静音时也要发心跳包，让服务端知道音频链路没断，
+        而不是把它当成"客户端挂了"。
+    """
+
+    device_hint: str = ""
+    stats: CaptureStats = field(default_factory=CaptureStats)
+    gate: bool = True
+    silence_dbfs: float = -55.0
+    hangover_ms: int = 400
+    keepalive_ms: int = 1000
+
+    _thread: threading.Thread | None = None
+    _stop: threading.Event = field(default_factory=threading.Event)
+    _out: object | None = None
+    _loop: object | None = None
+    _speech_until: float = 0.0
+    _last_sent: float = 0.0
+
+    def start(self, loop, out_queue) -> None:
+        self._loop = loop
+        self._out = out_queue
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="loopback")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.5)
+
+    def _should_send(self, dbfs: float, now: float) -> bool:
+        """静音段跳过的判定；返回 True 表示这一包要发出去。"""
+        if not self.gate:
+            return True
+        voiced = dbfs > self.silence_dbfs
+        if voiced:
+            self._speech_until = now + self.hangover_ms / 1000.0
+            return True
+        if now < self._speech_until:
+            return True
+        return (now - self._last_sent) * 1000.0 >= self.keepalive_ms
+
+    def _run(self) -> None:
+        try:
+            import soundcard as sc
+
+            pick = pick_loopback(self.device_hint)
+            if pick.device is None:
+                self.stats.last_error = pick.note or "没有回环设备"
+                return
+            dev = pick.device
+            self.stats.device = dev.name
+            self.stats.source = pick.note
+
+            with dev.recorder(samplerate=AUDIO_SR, channels=2) as rec:
+                while not self._stop.is_set():
+                    buf = rec.record(numframes=AUDIO_CHUNK_SAMPLES)
+                    if buf is None or len(buf) == 0:
+                        continue
+                    mono = buf.mean(axis=1) if getattr(buf, "ndim", 1) > 1 else buf
+                    rms = float(np.sqrt(np.mean(np.square(mono))) + 1e-12)
+                    dbfs = round(20 * np.log10(rms), 1)
+                    self.stats.audio_level_dbfs = dbfs
+                    now = time.monotonic()
+                    if not self._should_send(dbfs, now):
+                        self.stats.audio_gated += 1
+                        continue
+                    self._last_sent = now
+                    pcm = (np.clip(mono, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+                    self.stats.audio_chunks += 1
+                    self._push(pcm)
+        except Exception as e:  # noqa: BLE001
+            self.stats.last_error = f"音频采集失败：{type(e).__name__}: {e}"
+        except Exception as e:  # noqa: BLE001
+            self.stats.last_error = f"音频采集失败：{type(e).__name__}: {e}"
+
+    def _push(self, pcm: bytes) -> None:
+        loop, out = self._loop, self._out
+        if loop is None or out is None:
+            return
+
+        def _put() -> None:
+            if out.full():
+                try:
+                    out.get_nowait()
+                    self.stats.audio_dropped += 1
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                out.put_nowait(pcm)
+            except Exception:  # noqa: BLE001
+                pass
+
+        try:
+            loop.call_soon_threadsafe(_put)
+        except RuntimeError:
+            pass
