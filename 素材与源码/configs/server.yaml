@@ -1,4 +1,4 @@
-# 服务端配置
+﻿# 服务端配置
 host: 0.0.0.0
 port: 8000
 
@@ -37,7 +37,7 @@ fusion:
   enter_hits: 3
   cooldown_s: 10
 
-# 复核器：每 interval_s 拿最近 window_frames 帧去问"重模型"（默认是隔壁的 rh-ai-detector）。
+# 复核器：每 interval_s 拿最近 window_frames 帧去问"重模型"（默认上游 rh-ai-detector）。
 # 轻量通道每帧出分（快、便宜、抖），复核器低频要"第二意见"（慢、贵、稳）。
 # 关掉就把 enabled 改 false —— 服务端立刻回到纯轻量模式，行为与之前完全一致。
 recheck:
@@ -52,7 +52,7 @@ recheck:
   fake_threshold: 0.85      # 复核给出 ai 且 p_fake >= 此值才算"确认"
   escalate_grey: true       # 灰区/低区 + 复核说 AI → 升级为高危；反过来不降级
 
-# 音频复核器：攒够 4.04s 人声送隔壁 tropa（/api/v1/detect/voice）。
+# 音频复核器：攒够 4.04s 人声送上游 tropa（/api/v1/detect/voice）。
 # 和人脸复核器同一套"单飞、旁路、超时即弃"规矩，只是参数按模型特性另定。
 audio_recheck:
   enabled: true

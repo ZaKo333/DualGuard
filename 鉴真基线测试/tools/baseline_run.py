@@ -1,6 +1,6 @@
-#!/usr/bin/env python
+﻿#!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""baseline_run.py —— 鉴真基线测试跑分器（MIZUKI 独立实现）
+"""baseline_run.py —— 鉴真基线测试跑分器（独立实现）
 
 用途
 ----
@@ -14,9 +14,9 @@
 
 为什么要有第二套
 ----------------
-隔壁（服务端）已有一套 `素材与源码\\tools\\baseline_run.py`。**两套独立实现、同一口径**，
+服务端已有一套 `素材与源码\\tools\\baseline_run.py`。**两套独立实现、同一口径**，
 `Δ` 对不上就说明有一处口径理解错了 —— 这比任何单边数字都值钱。口径见
-`鉴真基线测试\\00-信箱-与隔壁.md`：
+`设计与开发文档\\08-协作结论与待办.md`：
   * CSV 里视频名**不带扩展名**
   * **同一张 CSV 双列**（p_fake_raw / p_fake_pipe），不是两个目录
   * 缺值写**空串**，不写 0
@@ -118,7 +118,7 @@ def non_ascii(p: Path) -> bool:
 
 class FaceFinder:
     """YuNet 检测器。中文路径会让 cv2.FaceDetectorYN_create 静默降级成 Haar，
-    所以模型先复制到 ASCII 临时路径再加载（这是隔壁踩过的坑，我复刻兜底）。"""
+    所以模型先复制到 ASCII 临时路径再加载（经典坑，这里兜底）。"""
 
     def __init__(self, model: Path = YU_NET) -> None:
         if not model.exists():
@@ -534,7 +534,7 @@ def summarize(raw_dir: Path, out_dir: Path) -> int:
 
 def _key_from_env_files() -> str | None:
     """套件自己把 key 放在 `.env` 里（rh-ai-detector\\.env 的 RHAI_API_KEY）。
-    读文件比让主人每次手敲环境变量省事，而且 key 不出现在命令行历史里。"""
+    读文件比每次手敲环境变量省事，而且 key 不出现在命令行历史里。"""
     base = ROOT / "鉴真模型"
     if not base.exists():
         return None
