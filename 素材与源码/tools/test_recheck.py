@@ -1,0 +1,196 @@
+"""复核器离线回归：窗口聚合、单飞、超时、结果采信策略。
+
+不碰网络、不碰模型——用一个假后端把时序问题逼出来。
+跑：python tools\\test_recheck.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from server.core.recheck import (  # noqa: E402
+    NullRecheck,
+    RecheckBackend,
+    Rechecker,
+    RecheckOutcome,
+)
+
+fails: list[str] = []
+checks = 0
+
+
+def check(ok: bool, name: str, detail: str = "") -> None:
+    global checks
+    checks += 1
+    print(f"[{'PASS' if ok else 'FAIL'}] {name}{(' — ' + detail) if detail else ''}")
+    if not ok:
+        fails.append(name)
+
+
+class FakeBackend(RecheckBackend):
+    name = "fake"
+    available = True
+    reason = ""
+
+    def __init__(self, p: float = 0.95, verdict: str = "ai", sleep_s: float = 0.0):
+        self.p = p
+        self.verdict = verdict
+        self.sleep_s = sleep_s
+        self.calls = 0
+        self.last_frames = 0
+
+    def analyze(self, frames, meta):
+        self.calls += 1
+        self.last_frames = len(frames)
+        if self.sleep_s:
+            time.sleep(self.sleep_s)
+        return RecheckOutcome(p_fake=self.p, verdict=self.verdict, backend=self.name,
+                              frames=len(frames), latency_ms=self.sleep_s * 1000 or 5.0)
+
+
+async def case_window() -> None:
+    be = FakeBackend()
+    rk = Rechecker(be, interval_s=0.05, window_frames=8, min_new_frames=6, timeout_s=2.0)
+    for i in range(3):
+        rk.feed(b"frame-%d" % i)
+    await asyncio.sleep(0.15)
+    check(be.calls == 0, "窗口没满时不起复核", f"calls={be.calls}")
+
+    for i in range(5):
+        rk.feed(b"frame-%d" % i)
+    await asyncio.sleep(0.25)
+    check(be.calls == 1, "凑够 8 帧后起一次复核", f"calls={be.calls}")
+    check(be.last_frames == 8, "窗口长度 = window_frames", f"frames={be.last_frames}")
+    latest = rk.latest()
+    check(latest is not None and latest["verdict"] == "ai", "结论写回 latest()",
+          str(latest))
+    check(latest is not None and latest["p_fake"] == 0.95, "p_fake 原样保留")
+
+
+async def case_single_flight() -> None:
+    be = FakeBackend(sleep_s=0.4)
+    rk = Rechecker(be, interval_s=0.05, window_frames=8, min_new_frames=1, timeout_s=5.0)
+    # 快速灌 40 帧：如果没单飞，会起好几轮
+    for i in range(40):
+        rk.feed(b"x%d" % i)
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.6)
+    check(be.calls <= 2, "单飞：慢后端不会叠起来", f"calls={be.calls}")
+    check(rk.stats.skipped_busy >= 1, "跳过的复核有计数", f"skipped={rk.stats.skipped_busy}")
+
+
+async def case_timeout() -> None:
+    be = FakeBackend(sleep_s=1.0)
+    rk = Rechecker(be, interval_s=0.1, window_frames=4, min_new_frames=1, timeout_s=0.15)
+    for i in range(4):
+        rk.feed(b"t%d" % i)
+    await asyncio.sleep(0.4)
+    check(rk.stats.timeouts >= 1, "超时被记下来", f"timeouts={rk.stats.timeouts}")
+    latest = rk.latest()
+    check(latest is not None and latest["verdict"] == "uncertain",
+          "超时后 latest 是 uncertain，不是默认真人", str(latest))
+    check(latest is not None and "超时" in latest["note"], "超时原因写进 note")
+    # 线程还在跑时不应该再起一轮
+    before = be.calls
+    for i in range(4):
+        rk.feed(b"t%d" % i)
+    await asyncio.sleep(0.05)
+    check(be.calls == before, "上一轮线程未结束时不再启动", f"calls={be.calls}")
+
+
+async def case_escalation() -> None:
+    be = FakeBackend(p=0.95, verdict="ai")
+    rk = Rechecker(be, interval_s=0.05, window_frames=4, min_new_frames=1, timeout_s=2.0,
+                   fake_threshold=0.85, escalate_grey=True)
+    for i in range(4):
+        rk.feed(b"e%d" % i)
+    await asyncio.sleep(0.25)
+    check(rk.should_escalate("grey"), "灰区 + 复核 ai → 应当升级")
+    check(rk.should_escalate("low"), "低区 + 复核 ai → 应当升级")
+    check(not rk.should_escalate("high"), "已经是高危就不重复升级")
+    check(not rk.should_escalate(""), "没有融合档位时不升级")
+
+    be2 = FakeBackend(p=0.2, verdict="human")
+    rk2 = Rechecker(be2, interval_s=0.05, window_frames=4, min_new_frames=1, timeout_s=2.0)
+    for i in range(4):
+        rk2.feed(b"h%d" % i)
+    await asyncio.sleep(0.25)
+    check(not rk2.should_escalate("grey"),
+          "复核说真人**不**降级（找不到伪造痕迹 ≠ 清白）")
+
+    be3 = FakeBackend(p=0.6, verdict="ai")
+    rk3 = Rechecker(be3, interval_s=0.05, window_frames=4, min_new_frames=1, timeout_s=2.0,
+                    fake_threshold=0.85)
+    for i in range(4):
+        rk3.feed(b"m%d" % i)
+    await asyncio.sleep(0.25)
+    check(not rk3.should_escalate("grey"), "复核 ai 但 p 低于阈值 → 不升级",
+          f"p={be3.p}")
+
+
+async def case_degraded_linkage() -> None:
+    """退化联动：画面明显磨皮时，同样的 p_fake 不该被同等采信。"""
+    be = FakeBackend(p=0.90, verdict="ai")
+    rk = Rechecker(be, interval_s=0.05, window_frames=4, min_new_frames=1, timeout_s=2.0,
+                   fake_threshold=0.85)
+    for i in range(4):
+        rk.feed(b"d%d" % i, {"grade": 2, "name": "明显磨皮/降噪"})
+    await asyncio.sleep(0.25)
+    latest = rk.latest()
+    check(latest is not None and "磨皮" in latest["note"],
+          "重度退化原因写进复核 note", str(latest and latest["note"]))
+    # 0.90 过了原阈值 0.85，但重度磨皮下门槛抬到 0.95，所以不升级
+    check(not rk.should_escalate("grey"), "重度磨皮下 0.90 不再直接升级",
+          f"p={be.p} grade={rk.info()['grade']}")
+
+    be2 = FakeBackend(p=0.97, verdict="ai")
+    rk2 = Rechecker(be2, interval_s=0.05, window_frames=4, min_new_frames=1, timeout_s=2.0,
+                    fake_threshold=0.85)
+    for i in range(4):
+        rk2.feed(b"d%d" % i, {"grade": 2})
+    await asyncio.sleep(0.25)
+    check(rk2.should_escalate("grey"), "重度磨皮下 0.97 仍然升级（只是门槛更高）")
+
+    be3 = FakeBackend(p=0.90, verdict="ai")
+    rk3 = Rechecker(be3, interval_s=0.05, window_frames=4, min_new_frames=1, timeout_s=2.0,
+                    fake_threshold=0.85)
+    for i in range(4):
+        rk3.feed(b"c%d" % i, {"grade": 0})
+    await asyncio.sleep(0.25)
+    check(rk3.should_escalate("grey"), "清晰画面下 0.90 照常升级")
+
+
+async def case_null_backend() -> None:
+    rk = Rechecker(NullRecheck("没接"), interval_s=0.05, window_frames=4, min_new_frames=1)
+    for i in range(4):
+        rk.feed(b"n%d" % i)
+    await asyncio.sleep(0.2)
+    latest = rk.latest()
+    check(latest is not None and latest["verdict"] == "uncertain",
+          "空后端返回 uncertain", str(latest))
+    check(rk.info()["available"] is False, "info 里标不可用")
+
+
+async def main() -> int:
+    await case_window()
+    await case_single_flight()
+    await case_timeout()
+    await case_escalation()
+    await case_degraded_linkage()
+    await case_null_backend()
+    print()
+    if fails:
+        print(f"{len(fails)} 项失败：" + "；".join(fails))
+        return 1
+    print(f"全部 {checks} 项通过")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))

@@ -1,0 +1,83 @@
+# 服务端配置
+host: 0.0.0.0
+port: 8000
+
+auth:
+  token: dev-token          # 正式部署改为环境变量 SHENYING_TOKEN
+
+limits:
+  max_sessions_per_ip: 2
+  session_timeout_s: 7200   # 单会话 2h 上限
+  uplink_mbps: 5            # 上行配额（软限，超了丢帧不报错）
+
+# 人脸通道：由外部同学提供，本服务只做适配层 + 兜底
+#   auto     = 依次尝试 plugin -> remote -> baseline -> off
+#   plugin   = 进程内 import（模块:函数）
+#   remote   = 对方独立跑的 HTTP 服务
+#   baseline = 我们自己的开源权重兜底（P1 才填实现）
+#   recheck  = 主链路不调模型，取 recheck 的最近一次结论（3s 一批，非逐帧）
+#   off      = 不判决，只回 "未接入"，UI 显示灰色
+face:
+  backend: "recheck"        # 注意：off 必须加引号，PyYAML 会把裸 off 解析成布尔 False
+  plugin_module: "ext_face.analyzer:analyze"
+  remote_url: "http://127.0.0.1:8100/analyze"
+  timeout_ms: 400
+  stale_s: 2.0              # 超过这么久没有新结果就丢弃，避免拿旧分数当结论
+  recheck_stale_s: 8.0      # recheck 档：复核结论超过 8s 未更新就当作"暂无结论"
+
+audio:
+  backend: "recheck"        # off | lfcc_cnn（P1） | recheck（tropa 复核）
+  model_path: ""
+  window_s: 2.0
+
+fusion:
+  ema_alpha: 0.35
+  enter_p: 0.80
+  exit_p: 0.55
+  enter_hits: 3
+  cooldown_s: 10
+
+# 复核器：每 interval_s 拿最近 window_frames 帧去问"重模型"（默认是隔壁的 rh-ai-detector）。
+# 轻量通道每帧出分（快、便宜、抖），复核器低频要"第二意见"（慢、贵、稳）。
+# 关掉就把 enabled 改 false —— 服务端立刻回到纯轻量模式，行为与之前完全一致。
+recheck:
+  enabled: true             # 默认启用：本机 10091 起来就工作；没起来会在启动日志告警
+  url: "http://127.0.0.1:10091"
+  key: ""                   # 正式部署走环境变量 SHENYING_RECHECK_KEY，别写进文件
+  endpoint: "/api/v1/detect/cascade"
+  interval_s: 3.0           # 必须大于 timeout_ms/1000，否则每轮都在等上一轮超时
+  window_frames: 8          # 12fps 下 8 帧 = 0.67s，够看清一段表情
+  min_new_frames: 8         # 窗口整个换一遍再问，避免反复看同一批画面
+  timeout_ms: 6000          # CPU 上 8 帧实测 0.8~1.8s（热态），留 3 倍余量
+  fake_threshold: 0.85      # 复核给出 ai 且 p_fake >= 此值才算"确认"
+  escalate_grey: true       # 灰区/低区 + 复核说 AI → 升级为高危；反过来不降级
+
+# 音频复核器：攒够 4.04s 人声送隔壁 tropa（/api/v1/detect/voice）。
+# 和人脸复核器同一套"单飞、旁路、超时即弃"规矩，只是参数按模型特性另定。
+audio_recheck:
+  enabled: true
+  url: "http://127.0.0.1:10091"
+  key: ""                   # 走环境变量 SHENYING_AUDIO_RECHECK_KEY
+  endpoint: "/api/v1/detect/voice"
+  window_s: 4.04            # tropa 写死 64600 样本 = 4.04s，别改
+  interval_s: 6.0           # 一轮 1.5~5.5s，间隔太短会一直排队
+  min_new_s: 2.0            # 至少攒了 2s 新音频再问
+  timeout_ms: 15000
+  min_voiced: 0.12          # 发声帧占比低于 12% 直接跳过推理（省 5 秒 CPU）
+  stale_s: 15.0             # 结论超过 15s 未更新就不再作为"当前音频分"
+
+# 真人活体：一次性准入闸（不是常驻状态机）。
+# 用户在界面上主动点一次「活体核验」，做 张嘴 + 双转头，结算完只留一个布尔标记；
+# 之后整个会话不再与活体服务交互，也不分片上传帧。
+# 失败只标记「未核验」，鉴伪链路照常跑——演示时不该因为活体没做就整场废掉。
+liveness:
+  # 已退出产品链路：会议里"对方是不是活人"由人自己判断（能对答、能按约定做动作，
+  # 肉眼加对话就够），机器再做一道动作挑战只是把误判风险挪到自己身上。
+  # 我们真正要回答的是人判断不了的问题——对方的音视频是不是合成的。
+  enabled: false
+  url: "http://127.0.0.1:10090"
+  key: ""                   # 走环境变量 SHENYING_LIVENESS_KEY
+  timeout_ms: 10000         # 单次 segment/finalize 的上限；挑战本身有 120s TTL
+
+debug:
+  demo_scores: false        # true = 返回假分数，仅用于联调 UI，日志会打 [DEMO]

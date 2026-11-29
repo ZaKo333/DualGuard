@@ -1,0 +1,663 @@
+"""声影鉴真 v2 · 服务端入口（M2 阶段：链路打通，不吹指标）。
+
+    python -m uvicorn server.api.main:app --host 127.0.0.1 --port 8000
+    （工作目录 = 素材与源码/）
+
+端点：
+    GET  /healthz            存活探针（白名单，不需要令牌）
+    GET  /api/model-info     各通道后端状态（人脸插件是否接得上、为什么没接上）
+    GET  /api/sessions       当前/最近会话的链路统计
+    WS   /ws/session         上行二进制帧 / 下行 JSON 分数
+    WS   /ws/view            只读订阅：实时分数 + 会话开关（前端面板用）
+    POST /api/liveness/challenge  发起活体挑战
+    POST /api/liveness/segment    提交一段动作帧
+    POST /api/liveness            结算
+    GET  /api/liveness/status     查询挑战状态
+
+除 /healthz 外的 /api/* 一律要令牌（Authorization: Bearer 或 X-API-Key）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import time
+from collections import defaultdict
+from pathlib import Path
+
+import yaml
+from fastapi import Body, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+
+from server.core.audio_recheck import (
+    AudioRechecker,
+    NullAudioRecheck,
+    RemoteAudioRecheck,
+)
+from server.core.face import FaceChain, build_face_chain
+from server.core.fusion import FusionConfig
+from server.core.liveness import LivenessGate, NullLiveness, RemoteLiveness
+from server.core.recheck import NullRecheck, Rechecker, RemoteRecheck
+from server.core.session import Session
+from shared.protocol import PROTOCOL_VERSION, Frame, MsgType, score_message
+
+ROOT = Path(__file__).resolve().parents[2]
+CFG_PATH = ROOT / "configs" / "server.yaml"
+
+
+def load_cfg() -> dict:
+    if CFG_PATH.exists():
+        cfg = yaml.safe_load(CFG_PATH.read_text(encoding="utf-8")) or {}
+    else:
+        cfg = {}
+    # 环境变量优先，方便容器/灰度切换而不改文件
+    import os
+
+    face = cfg.setdefault("face", {}) or {}
+    if os.environ.get("SHENYING_FACE_BACKEND"):
+        face["backend"] = os.environ["SHENYING_FACE_BACKEND"]
+    if os.environ.get("SHENYING_FACE_PLUGIN"):
+        face["plugin_module"] = os.environ["SHENYING_FACE_PLUGIN"]
+    if os.environ.get("SHENYING_FACE_REMOTE"):
+        face["remote_url"] = os.environ["SHENYING_FACE_REMOTE"]
+    if os.environ.get("SHENYING_TOKEN"):
+        cfg.setdefault("auth", {})["token"] = os.environ["SHENYING_TOKEN"]
+    if os.environ.get("SHENYING_DEMO") == "1":
+        cfg.setdefault("debug", {})["demo_scores"] = True
+    rk = cfg.setdefault("recheck", {}) or {}
+    if os.environ.get("SHENYING_RECHECK"):
+        rk["enabled"] = os.environ["SHENYING_RECHECK"] not in ("0", "false", "False", "no")
+    if os.environ.get("SHENYING_RECHECK_URL"):
+        rk["url"] = os.environ["SHENYING_RECHECK_URL"]
+    if os.environ.get("SHENYING_RECHECK_KEY"):
+        rk["key"] = os.environ["SHENYING_RECHECK_KEY"]
+    # 调参用：重模型在 CPU 上跑 8 帧要 6s 以上，演示时常常要把窗口/超时改小改大，
+    # 每次都改 yaml 容易忘还原，留环境变量更安全
+    for env_name, key, cast in (
+        ("SHENYING_RECHECK_TIMEOUT_MS", "timeout_ms", float),
+        ("SHENYING_RECHECK_INTERVAL", "interval_s", float),
+        ("SHENYING_RECHECK_WINDOW", "window_frames", int),
+        ("SHENYING_RECHECK_MIN_NEW", "min_new_frames", int),
+    ):
+        raw = os.environ.get(env_name)
+        if raw:
+            try:
+                rk[key] = cast(raw)
+            except ValueError:
+                print(f"[startup] 忽略无法解析的 {env_name}={raw!r}")
+    cfg["recheck"] = rk
+
+    # 音频复核器：同一套环境变量覆盖（端口/密钥/节奏都可能随部署变）
+    ak = cfg.setdefault("audio_recheck", {}) or {}
+    if os.environ.get("SHENYING_AUDIO_RECHECK"):
+        ak["enabled"] = os.environ["SHENYING_AUDIO_RECHECK"] not in ("0", "false", "False", "no")
+    if os.environ.get("SHENYING_AUDIO_RECHECK_URL"):
+        ak["url"] = os.environ["SHENYING_AUDIO_RECHECK_URL"]
+    if os.environ.get("SHENYING_AUDIO_RECHECK_KEY"):
+        ak["key"] = os.environ["SHENYING_AUDIO_RECHECK_KEY"]
+    for env_name, key, cast in (
+        ("SHENYING_AUDIO_RECHECK_INTERVAL", "interval_s", float),
+        ("SHENYING_AUDIO_RECHECK_TIMEOUT_MS", "timeout_ms", float),
+        ("SHENYING_AUDIO_RECHECK_MIN_NEW", "min_new_s", float),
+        ("SHENYING_AUDIO_RECHECK_STALE", "stale_s", float),
+        ("SHENYING_AUDIO_RECHECK_MIN_VOICED", "min_voiced", float),
+    ):
+        raw = os.environ.get(env_name)
+        if raw:
+            try:
+                ak[key] = cast(raw)
+            except ValueError:
+                print(f"[startup] 忽略无法解析的 {env_name}={raw!r}")
+    cfg["audio_recheck"] = ak
+
+    # 活体：同样支持环境变量覆盖（演示时要能临时换端口/关掉）
+    lv = dict(cfg.get("liveness", {}) or {})
+    if os.environ.get("SHENYING_LIVENESS"):
+        lv["enabled"] = os.environ["SHENYING_LIVENESS"] not in ("0", "false", "False", "no")
+    if os.environ.get("SHENYING_LIVENESS_URL"):
+        lv["url"] = os.environ["SHENYING_LIVENESS_URL"]
+    if os.environ.get("SHENYING_LIVENESS_KEY"):
+        lv["key"] = os.environ["SHENYING_LIVENESS_KEY"]
+    raw = os.environ.get("SHENYING_LIVENESS_TIMEOUT_MS")
+    if raw:
+        try:
+            lv["timeout_ms"] = float(raw)
+        except ValueError:
+            print(f"[startup] 忽略无法解析的 SHENYING_LIVENESS_TIMEOUT_MS={raw!r}")
+    cfg["liveness"] = lv
+
+    cfg["face"] = face
+    return cfg
+
+
+CFG = load_cfg()
+FACE = build_face_chain(CFG.get("face", {}) or {})
+FUSION_CFG = FusionConfig(**(CFG.get("fusion", {}) or {}))
+DEMO = bool((CFG.get("debug", {}) or {}).get("demo_scores", False))
+TOKEN = str((CFG.get("auth", {}) or {}).get("token", "dev-token"))
+LIMITS = CFG.get("limits", {}) or {}
+
+# ---------------------------------------------------------------- 复核器
+# 后端是共享的（无状态 HTTP 客户端），但 Rechecker 实例必须每会话一个：
+# 它持有"最近 8 帧"的窗口，两个会话共用会把别人的脸算进你的窗口。
+RECHECK_CFG = CFG.get("recheck", {}) or {}
+
+
+def _build_recheck_backend():
+    if not RECHECK_CFG.get("enabled", False):
+        return NullRecheck("未启用（configs/server.yaml 的 recheck.enabled=false）")
+    url = str(RECHECK_CFG.get("url", "") or "")
+    if not url:
+        return NullRecheck("启用了但没有配置 recheck.url")
+    return RemoteRecheck(
+        url,
+        key=str(RECHECK_CFG.get("key", "") or ""),
+        endpoint=str(RECHECK_CFG.get("endpoint", "/api/v1/detect/cascade")),
+        timeout_s=float(RECHECK_CFG.get("timeout_ms", 3000)) / 1000.0,
+    )
+
+
+RECHECK_BACKEND = _build_recheck_backend()
+
+
+def make_rechecker() -> Rechecker | None:
+    """每会话一个复核器；后端不可用时不创建，省掉后台 task。"""
+    if not RECHECK_BACKEND.available:
+        return None
+    return Rechecker(
+        RECHECK_BACKEND,
+        interval_s=float(RECHECK_CFG.get("interval_s", 2.0)),
+        window_frames=int(RECHECK_CFG.get("window_frames", 8)),
+        min_new_frames=int(RECHECK_CFG.get("min_new_frames", 6)),
+        timeout_s=float(RECHECK_CFG.get("timeout_ms", 3000)) / 1000.0,
+        fake_threshold=float(RECHECK_CFG.get("fake_threshold", 0.85)),
+        escalate_grey=bool(RECHECK_CFG.get("escalate_grey", True)),
+    )
+
+
+# ---------------------------------------------------------------- 音频复核器
+AUDIO_RECHECK_CFG = CFG.get("audio_recheck", {}) or {}
+
+
+def _build_audio_recheck_backend():
+    if not AUDIO_RECHECK_CFG.get("enabled", False):
+        return NullAudioRecheck("未启用（configs/server.yaml 的 audio_recheck.enabled=false）")
+    url = str(AUDIO_RECHECK_CFG.get("url", "") or "")
+    if not url:
+        return NullAudioRecheck("启用了但没有配置 audio_recheck.url")
+    return RemoteAudioRecheck(
+        url,
+        key=str(AUDIO_RECHECK_CFG.get("key", "") or ""),
+        endpoint=str(AUDIO_RECHECK_CFG.get("endpoint", "/api/v1/detect/voice")),
+        timeout_s=float(AUDIO_RECHECK_CFG.get("timeout_ms", 15000)) / 1000.0,
+    )
+
+
+AUDIO_RECHECK_BACKEND = _build_audio_recheck_backend()
+
+
+def make_audio_rechecker() -> AudioRechecker | None:
+    """每会话一个：环形缓冲、触发节奏都是会话私有的。"""
+    if not AUDIO_RECHECK_BACKEND.available:
+        return None
+    return AudioRechecker(
+        AUDIO_RECHECK_BACKEND,
+        window_s=float(AUDIO_RECHECK_CFG.get("window_s", 4.04)),
+        interval_s=float(AUDIO_RECHECK_CFG.get("interval_s", 6.0)),
+        min_new_s=float(AUDIO_RECHECK_CFG.get("min_new_s", 2.0)),
+        timeout_s=float(AUDIO_RECHECK_CFG.get("timeout_ms", 15000)) / 1000.0,
+        min_voiced=float(AUDIO_RECHECK_CFG.get("min_voiced", 0.12)),
+        silence_floor_dbfs=float(AUDIO_RECHECK_CFG.get("silence_floor_dbfs", -55.0)),
+        stale_s=float(AUDIO_RECHECK_CFG.get("stale_s", 15.0)),
+    )
+
+
+# ---------------------------------------------------------------- 真人活体
+LIVENESS_CFG = CFG.get("liveness", {}) or {}
+
+
+def _build_liveness_backend():
+    if not LIVENESS_CFG.get("enabled", False):
+        return NullLiveness("未启用（configs/server.yaml 的 liveness.enabled=false）")
+    url = str(LIVENESS_CFG.get("url", "") or "")
+    if not url:
+        return NullLiveness("启用了但没有配置 liveness.url")
+    return RemoteLiveness(
+        url,
+        key=str(LIVENESS_CFG.get("key", "") or ""),
+        timeout_s=float(LIVENESS_CFG.get("timeout_ms", 10000)) / 1000.0,
+    )
+
+
+LIVENESS_BACKEND = _build_liveness_backend()
+
+
+def make_liveness_gate() -> LivenessGate:
+    """每会话一个闸门：挑战上下文是会话私有的，结算后只留布尔标记。"""
+    return LivenessGate(LIVENESS_BACKEND)
+
+
+def make_chain() -> FaceChain:
+    """人脸后端若是 `recheck` 档，必须每会话重建一份。
+
+    `RecheckFaceAnalyzer` 要把"取哪一份复核结论"绑到会话自己的复核器上；
+    模块级共享的 analyzer 被两个会话同时 bind，就会让 A 会话读到 B 会话的分数。
+    """
+    if FACE.analyzer.name == "recheck":
+        return build_face_chain(CFG.get("face", {}) or {})
+    return FACE
+
+app = FastAPI(title="ShenYing Authenticity Service", version=PROTOCOL_VERSION)
+
+LIVE: dict[str, Session] = {}
+RECENT: list[dict] = []
+IP_COUNT: dict[str, int] = defaultdict(int)
+STARTED = time.time()
+
+# 只读订阅者（前端面板）。永不参与标定、永不改 Session 状态。
+VIEWERS: set[WebSocket] = set()
+VIEW_IP_COUNT: dict[str, int] = defaultdict(int)
+# 每个会话最近一条下行，供 viewer 连上时补发，否则新面板要等下一刻才有数
+LAST_REPLY: dict[str, str] = {}
+
+# REST 侧的活体挑战（challenge_id -> 闸门）。WS 那条路用的是会话自带闸门，两者互不影响。
+LV_GATES: dict[str, LivenessGate] = {}
+ACTION_NAMES = {"mouth": "张嘴", "turn_left": "向左转头", "turn_right": "向右转头",
+                "blink": "眨眼", "flash": "闪光"}
+
+
+def _token_of(headers) -> str:
+    """从 Authorization: Bearer 或 X-API-Key 取令牌。"""
+    auth = headers.get("authorization", "") or ""
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return (headers.get("x-api-key", "") or "").strip()
+
+
+@app.middleware("http")
+async def _require_token(request: Request, call_next):
+    """全局鉴权：除 /healthz 外的 /api/* 都必须带令牌。
+
+    只读的 /api/model-info、/api/sessions 以前谁都能读，只因为绑在 127.0.0.1
+    才没出事；一旦为了演示改成 0.0.0.0，判定与会话统计就全公开了。
+    """
+    path = request.url.path
+    if path.startswith("/api/") and _token_of(request.headers) != TOKEN:
+        return JSONResponse(
+            {"ok": False, "code": "UNAUTHORIZED", "msg": "缺少或错误的令牌",
+             "detail": {"hint": "Authorization: Bearer <token> 或 X-API-Key: <token>"}},
+            status_code=401,
+        )
+    return await call_next(request)
+
+
+async def _broadcast(text: str) -> None:
+    """把一条消息推给所有只读订阅者；坏掉的连接就地剔除。"""
+    for v in list(VIEWERS):
+        try:
+            await v.send_text(text)
+        except Exception:  # noqa: BLE001
+            VIEWERS.discard(v)
+
+
+async def _broadcast_frame(sid: str, reply: str) -> None:
+    """转发给面板：与采集端拿到的是同一条 score，只多包一层 type/sid。
+
+    这里复用同一个 reply 字符串而不是重新构造消息，避免两条通道的字段
+    将来各改各的、面板和客户端看到不一样的东西。
+    """
+    if not VIEWERS:
+        return
+    try:
+        obj = json.loads(reply)
+    except (ValueError, TypeError):
+        return
+    obj["type"] = "frame"
+    obj["sid"] = sid
+    await _broadcast(json.dumps(obj, ensure_ascii=False))
+
+
+async def _broadcast_session(event: str, sid: str, summary: dict) -> None:
+    if not VIEWERS:
+        return
+    await _broadcast(json.dumps({"type": "session", "event": event, "sid": sid,
+                                 "summary": summary}, ensure_ascii=False))
+
+
+@app.on_event("startup")
+async def _startup() -> None:
+    info = FACE.info()
+    print(f"[startup] face backend={info['backend']} available={info['available']} reason={info['reason']}")
+    for a in info["attempts"]:
+        print(f"[startup]   尝试 {a['backend']}: available={a['available']} {a['reason']}")
+    if DEMO:
+        print("[startup] ⚠ demo_scores=true，下行分数为伪造值，仅供联调")
+    print(f"[startup] recheck backend={RECHECK_BACKEND.name} available={RECHECK_BACKEND.available} "
+          f"{RECHECK_BACKEND.reason or ''}")
+    print(f"[startup] audio_recheck backend={AUDIO_RECHECK_BACKEND.name} "
+          f"available={AUDIO_RECHECK_BACKEND.available} {AUDIO_RECHECK_BACKEND.reason or ''}")
+    # 兜底校验：配了 url 但服务没起来时，明确告警而不是等到第一个会话才发现。
+    # 此时不替换后端（后端替换成 Null 会让人以为"功能没做"），只让日志和
+    # /api/model-info 把真实原因说清楚；每次复核失败也都会记进 stats.errors。
+    if RECHECK_BACKEND.available:
+        ok, why = _probe_http(str(RECHECK_CFG.get("url", "")), str(RECHECK_CFG.get("key", "")))
+        if not ok:
+            print(f"[startup] ⚠ 人脸复核器不可达（{why}），复核将失败并记为 uncertain；"
+                  f"轻量通道不受影响")
+    if AUDIO_RECHECK_BACKEND.available:
+        ok, why = _probe_http(str(AUDIO_RECHECK_CFG.get("url", "")), str(AUDIO_RECHECK_CFG.get("key", "")))
+        if not ok:
+            print(f"[startup] ⚠ 音频复核器不可达（{why}），音频通道将退回只报链路指标")
+
+
+def _probe_http(base: str, key: str) -> tuple[bool, str]:
+    """探一下对端 /api/health（顺手验证鉴权），只用于启动日志。"""
+    import urllib.error
+    import urllib.request
+
+    if not base:
+        return False, "url 为空"
+    url = base.rstrip("/") + "/api/health"
+    req = urllib.request.Request(url, headers={"X-API-Key": key} if key else {})
+    try:
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
+            return resp.status == 200, f"HTTP {resp.status}"
+    except urllib.error.HTTPError as e:
+        return False, f"HTTP {e.code}"
+    except Exception as e:  # noqa: BLE001
+        return False, f"{type(e).__name__}"
+
+
+@app.get("/healthz")
+async def healthz() -> dict:
+    return {
+        "ok": True,
+        "version": PROTOCOL_VERSION,
+        "uptime_s": round(time.time() - STARTED, 1),
+        "sessions": len(LIVE),
+        "face_backend": FACE.analyzer.name,
+        "recheck_backend": RECHECK_BACKEND.name,
+        "audio_recheck_backend": AUDIO_RECHECK_BACKEND.name,
+    }
+
+
+@app.get("/api/model-info")
+async def model_info() -> dict:
+    rk = dict(RECHECK_CFG)
+    rk.pop("key", None)  # 密钥不出现在任何响应里
+    ak = dict(AUDIO_RECHECK_CFG)
+    ak.pop("key", None)
+    return {
+        "protocol": PROTOCOL_VERSION,
+        "demo_scores": DEMO,
+        "face": FACE.info(),
+        "audio": {
+            "backend": AUDIO_RECHECK_BACKEND.name,
+            "available": bool(AUDIO_RECHECK_BACKEND.available),
+            "reason": AUDIO_RECHECK_BACKEND.reason,
+            "config": ak,
+        },
+        "fusion": FUSION_CFG.__dict__,
+        "recheck": {
+            "backend": RECHECK_BACKEND.name,
+            "available": bool(RECHECK_BACKEND.available),
+            "reason": RECHECK_BACKEND.reason,
+            "config": rk,
+        },
+    }
+
+
+@app.get("/api/sessions")
+async def sessions() -> dict:
+    return {"live": [s.summary() for s in LIVE.values()], "recent": RECENT[-10:]}
+
+
+# ------------------------------------------------------------------ 活体 REST
+# 浏览器够不到 /ws/session 的私有帧通道，所以把三件套以 REST 透传；
+# 上游的 X-API-Key 由服务端注入，前端永远不接触密钥。
+
+def _lv_data(gate: LivenessGate) -> dict:
+    d = gate.status()
+    d["action_names"] = [ACTION_NAMES.get(a, a) for a in d.get("actions") or []]
+    d["flash_pattern"] = []      # 按需求已关闭闪光校验，字段保留以稳住前端解析
+    return d
+
+
+def _upstream_business_code(err: str) -> str:
+    """从 "code=1001 xxx" 里取上游业务码；不是业务错误返回空串。
+
+    业务码（1xxx）说明请求到了上游、只是被判定不合规，值得让客户端改一版
+    重试；只有连不上/5xx 才算 2106。把两者混成一个码，排查时看不出区别。
+    """
+    idx = err.find("code=")
+    if idx < 0:
+        return ""
+    digits = ""
+    for ch in err[idx + 5:]:
+        if ch.isdigit():
+            digits += ch
+        else:
+            break
+    return digits if digits.startswith("1") else ""
+
+
+@app.post("/api/liveness/challenge")
+async def lv_challenge() -> dict:
+    gate = make_liveness_gate()
+    res = await asyncio.to_thread(gate.start)
+    if res.get("error"):
+        return {"ok": False, "code": 2106, "msg": str(res["error"]), "data": _lv_data(gate)}
+    cid = str(gate.st.challenge_id or "")
+    if cid:
+        LV_GATES[cid] = gate
+        # 只留最近 20 个挑战，避免提示"过期了"之前先吃满内存
+        for old in list(LV_GATES)[:-20]:
+            LV_GATES.pop(old, None)
+    return {"ok": True, "code": 0, "msg": "", "data": _lv_data(gate)}
+
+
+@app.post("/api/liveness/segment")
+async def lv_segment(body: dict = Body(...)) -> dict:
+    cid = str(body.get("challenge_id") or "")
+    gate = LV_GATES.get(cid)
+    if gate is None:
+        return {"ok": False, "code": 2105, "msg": "挑战不存在或已过期，请重新发起", "data": {}}
+    frames = [str(f) for f in (body.get("frames") or []) if isinstance(f, str) and f]
+    res = await asyncio.to_thread(gate.segment, int(body.get("index", 0)),
+                                 str(body.get("action") or ""), frames)
+    err = str(res.get("error") or "")
+    if "段序不符" in err:
+        return {"ok": False, "code": 2104, "msg": err, "data": _lv_data(gate)}
+    if err:
+        if _upstream_business_code(err):
+            # 上游听懂了但拒了这一次（例如空帧、段内容不合规）：挑战还活着，
+            # 让前端按提示重发，别把一次参数错误当成服务不可用。
+            gate.st.status = "running"
+            gate.st.passed = None
+            return {"ok": False, "code": 2103, "retry": True, "msg": err,
+                    "data": _lv_data(gate)}
+        LV_GATES.pop(cid, None)
+        return {"ok": False, "code": 2106, "msg": err, "data": _lv_data(gate)}
+    data = _lv_data(gate)
+    if gate.st.status != "running":      # 已结算：通过或失败
+        LV_GATES.pop(cid, None)
+        return {"ok": bool(gate.st.passed), "code": 0 if gate.st.passed else 2103,
+                "msg": gate.st.reason or "", "data": data}
+    if not res.get("ok"):
+        # 本段没做到：200 + 2103 + retry，前端当"引导重做"，不是异常
+        return {"ok": False, "code": 2103, "retry": True,
+                "msg": res.get("reason") or "本段未通过，请重做", "data": data}
+    return {"ok": True, "code": 0, "msg": res.get("reason") or "", "data": data}
+
+
+@app.post("/api/liveness")
+async def lv_finalize(body: dict = Body(...)) -> dict:
+    cid = str(body.get("challenge_id") or "")
+    gate = LV_GATES.get(cid)
+    if gate is None:
+        return {"ok": False, "code": 2105, "msg": "挑战不存在或已过期，请重新发起", "data": {}}
+    res = await asyncio.to_thread(gate.finalize)
+    err = str(res.get("error") or "")
+    if err and _upstream_business_code(err):
+        # 例如"还没提交过任何帧"：上游拒了但挑战没死，让前端继续做动作
+        gate.st.status = "running"
+        gate.st.passed = None
+        return {"ok": False, "code": 2103, "retry": True, "msg": err, "data": _lv_data(gate)}
+    LV_GATES.pop(cid, None)
+    if err:
+        return {"ok": False, "code": 2106, "msg": err, "data": _lv_data(gate)}
+    return {"ok": bool(gate.st.passed), "code": 0 if gate.st.passed else 2103,
+            "msg": gate.st.reason or "", "data": _lv_data(gate)}
+
+
+@app.get("/api/liveness/status")
+async def lv_status(challenge_id: str = Query(default="")) -> dict:
+    gate = LV_GATES.get(challenge_id)
+    if gate is None:
+        return {"ok": False, "code": 2105, "msg": "挑战不存在或已过期", "data": {}}
+    d = _lv_data(gate)
+    return {"ok": True, "code": 0, "msg": "", "data": d}
+
+
+# ------------------------------------------------------------------ 只读订阅
+
+@app.websocket("/ws/view")
+async def ws_view(ws: WebSocket, token: str = Query(default=""),
+                  sid: str = Query(default="")) -> None:
+    """只读订阅：前台面板用。不建 Session、不收上行帧、不改任何状态。"""
+    client_ip = ws.client.host if ws.client else "?"
+    if not _authorized(ws):
+        await ws.close(code=4401, reason="bad token")
+        return
+    if VIEW_IP_COUNT[client_ip] >= 2:
+        await ws.close(code=4429, reason="too many viewers from this ip")
+        return
+    await ws.accept()
+    VIEWERS.add(ws)
+    VIEW_IP_COUNT[client_ip] += 1
+    sids = [s for s in LIVE if not sid or s == sid]
+    try:
+        await ws.send_text(json.dumps({
+            "type": "hello", "protocol": PROTOCOL_VERSION, "sids": sids,
+            "face_backend": FACE.analyzer.name,
+            "audio_recheck_backend": AUDIO_RECHECK_BACKEND.name,
+            "demo": DEMO, "viewers": len(VIEWERS),
+        }, ensure_ascii=False))
+        # 补发每个会话的最后一帧：否则新开的面板要等下一帧才有数
+        for s in sids:
+            last = LAST_REPLY.get(s)
+            if last:
+                await _broadcast_frame(s, last)
+        while True:
+            msg = await ws.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+            # 只读：收到什么都不处理。允许发 ping 文本但你不会有回应。
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:  # noqa: BLE001
+        print(f"[view] error {client_ip}: {type(e).__name__}: {e}")
+    finally:
+        VIEWERS.discard(ws)
+        VIEW_IP_COUNT[client_ip] = max(0, VIEW_IP_COUNT[client_ip] - 1)
+
+
+def _authorized(ws: WebSocket) -> bool:
+    tok = ws.query_params.get("token", "")
+    if not tok:
+        auth = ws.headers.get("authorization", "")
+        tok = auth[7:] if auth.lower().startswith("bearer ") else ""
+    return tok == TOKEN
+
+
+@app.websocket("/ws/session")
+async def ws_session(ws: WebSocket, token: str = Query(default="")) -> None:
+    client_ip = ws.client.host if ws.client else "?"
+    if not _authorized(ws):
+        await ws.close(code=4401, reason="bad token")
+        return
+    if IP_COUNT[client_ip] >= int(LIMITS.get("max_sessions_per_ip", 2)):
+        await ws.close(code=4429, reason="too many sessions from this ip")
+        return
+
+    await ws.accept()
+    sid = f"{client_ip}-{int(time.time())}-{len(LIVE)}"
+    ses = Session(
+        sid,
+        make_chain(),          # recheck 档需要每会话独立（绑定自己的复核器）
+        FUSION_CFG,
+        demo=DEMO,
+        recheck=make_rechecker(),
+        audio_recheck=make_audio_rechecker(),
+        liveness=make_liveness_gate(),
+    )
+    LIVE[sid] = ses
+    IP_COUNT[client_ip] += 1
+    print(f"[session] open {sid}")
+    await _broadcast_session("open", sid, ses.summary())
+
+    await ws.send_text(
+        json.dumps(
+            {
+                "type": "hello",
+                "sid": sid,
+                "protocol": PROTOCOL_VERSION,
+                "face_backend": ses.chain.analyzer.name,
+                "face_available": ses.chain.available,
+                "recheck_backend": RECHECK_BACKEND.name,
+                "recheck_available": bool(RECHECK_BACKEND.available),
+                "audio_recheck_backend": AUDIO_RECHECK_BACKEND.name,
+                "audio_recheck_available": bool(AUDIO_RECHECK_BACKEND.available),
+                "liveness_backend": LIVENESS_BACKEND.name,
+                "liveness_available": bool(LIVENESS_BACKEND.available),
+                "demo": DEMO,
+            },
+            ensure_ascii=False,
+        )
+    )
+
+    try:
+        while True:
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect":
+                break
+            data = msg.get("bytes")
+            if data is None:
+                text = msg.get("text") or ""
+                if text:  # 允许 JSON 文本控制消息，转发为 CONFIG
+                    try:
+                        meta = json.loads(text)
+                    except json.JSONDecodeError:
+                        continue
+                    if meta.get("type") == "bye":
+                        break
+                    await ses.handle(Frame(mtype=MsgType.CONFIG, seq=0, t_ms=0, meta=meta))
+                continue
+            try:
+                frm = Frame.from_bytes(data)
+            except Exception as e:  # noqa: BLE001
+                await ws.send_text(score_message(seq=-1, t_ms=0, error=f"帧解析失败：{e}"))
+                continue
+            reply = await ses.handle(frm)
+            if reply is not None:
+                LAST_REPLY[sid] = reply
+                await ws.send_text(reply)
+                await _broadcast_frame(sid, reply)
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:  # noqa: BLE001
+        print(f"[session] error {sid}: {type(e).__name__}: {e}")
+    finally:
+        LIVE.pop(sid, None)
+        IP_COUNT[client_ip] = max(0, IP_COUNT[client_ip] - 1)
+        try:
+            ses.close()  # 有状态人脸后端要清时序窗口，别让下一场吃到上一场的帧
+        except Exception:  # noqa: BLE001
+            pass
+        snap = ses.summary()
+        RECENT.append(snap)
+        print(f"[session] close {sid} {json.dumps(snap, ensure_ascii=False)}")
+        LAST_REPLY.pop(sid, None)
+        await _broadcast_session("close", sid, snap)
+        del RECENT[:-50]

@@ -1,0 +1,28 @@
+{
+  "name": "smoke-test",
+  "recorded_at": "2026-11-29 17:22:59",
+  "seconds": 8.16,
+  "note": "录制器冒烟：靶子窗+620Hz",
+  "window": {
+    "hwnd": 4002038,
+    "title": ""
+  },
+  "video": {
+    "frames": 90,
+    "size": [
+      1024,
+      751
+    ],
+    "error": "",
+    "fps_requested": 12.0,
+    "file": "smoke-test.mp4"
+  },
+  "audio": {
+    "device": "扬声器 (2- Realtek(R) Audio)",
+    "pick_note": "匹配默认扬声器",
+    "samples": 128000,
+    "seconds": 8.0,
+    "peak_dbfs": -6.6,
+    "file": "smoke-test.wav"
+  }
+}

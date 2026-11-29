@@ -1,0 +1,49 @@
+# ---- 生成物 / 构建产物（体积大，可重建）----
+素材与源码/out/
+素材与源码/build/
+素材与源码/dist/
+
+# ---- 第三方模型套件：本仓库不含权重，见 README §五 ----
+鉴真模型/
+
+# ---- 内部归档：对话记录、桌面自动化截图、信箱全文 ----
+_内部归档/
+对话存档/
+.dsh-pilot/
+
+# ---- 采集与测试的媒体数据（体积大，含真人画面）----
+鉴真基线测试/视频/*.mp4
+鉴真基线测试/视频/*.wav
+鉴真基线测试/视频/*.mkv
+鉴真基线测试/帧导出/
+鉴真基线测试/结果/raw/*.csv
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# ---- 环境与密钥（永远不要提交）----
+.env
+.env.*
+*.key
+*.pem
+*.p12
+configs/*.local.yaml
+**/secrets.bat
+
+# ---- 日志与临时 ----
+*.log
+*.err
+*.tmp
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

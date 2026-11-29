@@ -1,0 +1,528 @@
+"""单个检测会话：把上行帧变成下行分数。
+
+职责边界：
+- 只做编排，不含模型代码。人脸走 FaceChain（可能是外部模块/远程服务），
+  音频目前只有链路体检，融合走 Fuser。
+- 实时优先：人脸判定慢于帧率时丢帧而不是排队。一个 300ms 的模型配 250ms
+  的帧间隔，排队只会让延迟越滚越大，最后弹出的是 3 秒前的结论——那比不报还危险。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any
+
+import cv2
+
+from shared.protocol import AUDIO_SR, Frame, MsgType, score_message
+from shared.imgio import decode_image
+
+from .audio import AudioStream
+from .audio_recheck import AudioRechecker
+from .degradation import estimate as estimate_degradation
+from .face import ContractError, FaceChain
+from .fusion import FusionConfig, Fuser, VoteGate
+from .liveness import LivenessGate, parse_frames
+from .recheck import Rechecker
+
+# 人脸短边低于这个像素就不该给"确定"的结论。这个阈值和客户端
+# `configs/client.yaml` 的 `capture.min_face_px` 保持同一个数：
+# 客户端用它提示用户，服务端用它标记"这一分仅供参考"。
+# 2026-11-29 从 96 提到 160：真实会议里 ROI 会随人走动在 160~420 之间跳，
+# 掉到 120~150 时判据分不清"分辨率不足"和"被磨皮"，于是把整段都报成"明显磨皮"。
+# 测不准就说测不准，比给个错档位强。
+SMALL_FACE_PX = 160
+
+
+@dataclass
+class SessionStats:
+    sid: str = ""
+    started: float = field(default_factory=time.time)
+    frames_face: int = 0
+    frames_audio: int = 0
+    bytes_in: int = 0
+    faces_done: int = 0
+    faces_dropped: int = 0
+    faces_no_result: int = 0
+    contract_errors: int = 0
+    last_contract_error: str = ""
+    # 退化档位计数（0 清晰 / 1 轻微平滑 / 2 明显磨皮或降噪），用来回答
+    # "这条会话里有多少帧的证据是不可信的"
+    grades: dict = field(default_factory=lambda: {0: 0, 1: 0, 2: 0})
+    # 人脸过小的帧数：这些帧的分数只能当参考，不能当结论
+    small_face_frames: int = 0
+    # 脸太小以致于判不了退化档位的帧数（既不算清晰也不算被磨皮）
+    grade_skipped: int = 0
+    latency_ms: deque = field(default_factory=lambda: deque(maxlen=200))
+
+    def snapshot(self) -> dict:
+        dur = max(1e-6, time.time() - self.started)
+        lat = sorted(self.latency_ms)
+        p50 = lat[len(lat) // 2] if lat else None
+        p95 = lat[int(len(lat) * 0.95)] if lat else None
+        return {
+            "sid": self.sid,
+            "duration_s": round(dur, 1),
+            "face_frames": self.frames_face,
+            "audio_frames": self.frames_audio,
+            "faces_done": self.faces_done,
+            "faces_dropped": self.faces_dropped,
+            "faces_no_result": self.faces_no_result,
+            "contract_errors": self.contract_errors,
+            "last_contract_error": self.last_contract_error,
+            "bytes_in": self.bytes_in,
+            "kbps_in": round(self.bytes_in * 8 / dur / 1000, 1),
+            "face_fps": round(self.frames_face / dur, 2),
+            "audio_kbps": round(self.frames_audio * 4000 * 2 * 8 / dur / 1000, 1),
+            "latency_p50_ms": None if p50 is None else round(p50, 1),
+            "latency_p95_ms": None if p95 is None else round(p95, 1),
+            "grades": dict(self.grades),
+            "degraded_ratio": (round((self.grades.get(1, 0) + self.grades.get(2, 0))
+                                     / max(1, sum(self.grades.values())), 3)),
+            "small_face_frames": self.small_face_frames,
+            "grade_skipped": self.grade_skipped,
+        }
+
+
+class Session:
+    def __init__(
+        self,
+        sid: str,
+        chain: FaceChain,
+        fc: FusionConfig,
+        demo: bool = False,
+        recheck: "Rechecker | None" = None,
+        audio_recheck: "AudioRechecker | None" = None,
+        vote_window_s: float = 1.0,
+        liveness: "LivenessGate | None" = None,
+    ):
+        self.sid = sid
+        self.chain = chain
+        self.fuser = Fuser(fc)
+        # 复核是批量异步推理（人脸 3s 一轮、音频 6s 一轮），而采集是 12fps。
+        # 同一个复核结论只允许投一票，否则 EMA / enter_hits 会被同一条证据刷几十次。
+        # 音频轮次慢（6s 一轮、单次推理 3~7s），让它在队列里多等一会儿；
+        # 人脸 3s 一轮，等 1s 就够——真机实测两路如果都只等 1s，永远凑不出双模态。
+        self.gate = VoteGate(vote_window_s, holds={"face": 1.0, "audio": 4.0})
+        self._last_fused: dict = {"state": "insufficient", "basis": [],
+                                  "note": "等待复核结论"}
+        self._last_alert = False
+        self._votes = 0
+        self.audio = AudioStream(sr=AUDIO_SR)
+        self.demo = demo
+        # 复核器：每 2s 拿最近 8 帧找重模型要第二意见。不传就是纯轻量模式。
+        self.recheck = recheck
+        # 音频复核器：攒够 4.04s 人声就送 tropa。不传则音频通道只报链路指标。
+        self.audio_recheck = audio_recheck
+        # 活体：一次性准入闸。只在用户主动触发时走一轮，结算后只留布尔标记。
+        self.liveness = liveness or LivenessGate()
+        self.stats = SessionStats(sid=sid)
+        self.client_meta: dict[str, Any] = {}
+        self._face_busy = False
+        # 有状态后端（时序支路）要的两样东西：会话内单调递增的帧号，以及"上一帧被丢过"的标记。
+        self._face_idx = 0
+        self._gap_pending = False
+        # 人脸后端若是"复核器档"，把本会话的复核器绑上去（窗口是会话私有的，
+        # 所以绝不能绑到模块级共享的 analyzer 上）
+        bind = getattr(self.chain.analyzer, "bind", None)
+        if callable(bind) and self.recheck is not None:
+            bind(self.recheck.latest)
+
+    # ---------------------------------------------------------------- 入口
+
+    async def handle(self, frm: Frame) -> str | None:
+        self.stats.bytes_in += len(frm.payload)
+        if frm.mtype == MsgType.CONFIG:
+            self.client_meta = dict(frm.meta)
+            self.audio.window_s = float(frm.meta.get("audio_window_s", self.audio.window_s))
+            return None
+        if frm.mtype == MsgType.HEARTBEAT:
+            return score_message(seq=frm.seq, t_ms=frm.t_ms, model=self.chain.analyzer.name)
+        if frm.mtype == MsgType.AUDIO_PCM16:
+            return self._on_audio(frm)
+        if frm.mtype == MsgType.FACE_ROI_JPEG:
+            return await self._on_face(frm)
+        if frm.mtype == MsgType.LIVENESS:
+            return await self._on_liveness(frm)
+        return None
+
+    # ---------------------------------------------------------------- 活体
+
+    async def _on_liveness(self, frm: Frame) -> str:
+        """一次性活体核验。失败只标记，不阻断鉴伪链路。"""
+        op = str(frm.meta.get("op", "")) if isinstance(frm.meta, dict) else ""
+        t0 = time.perf_counter()
+        if op == "start":
+            res = await asyncio.to_thread(self.liveness.start)
+        elif op == "segment":
+            try:
+                index = int(frm.meta.get("index", -1))
+            except (TypeError, ValueError):
+                index = -1
+            action = str(frm.meta.get("action", ""))
+            frames = parse_frames(frm.payload)
+            res = await asyncio.to_thread(self.liveness.segment, index, action, frames)
+        elif op == "cancel":
+            res = self.liveness.cancel()
+        else:
+            res = {"error": f"未知 op={op!r}", **self.liveness.status()}
+        out = {"type": "liveness", "seq": frm.seq, "t_ms": frm.t_ms, **res,
+               "latency_ms": round((time.perf_counter() - t0) * 1000, 1)}
+        return json.dumps(out, ensure_ascii=False)
+
+    # ---------------------------------------------------------------- 音频
+
+    def _on_audio(self, frm: Frame) -> str:
+        self.stats.frames_audio += 1
+        self.audio.push(frm.payload)
+        probe = self.audio.probe()
+        # 音频复核：喂环形缓冲 + 满足条件就起一个旁路任务（单飞、不阻塞这里）
+        if self.audio_recheck is not None:
+            self.audio_recheck.feed(frm.payload)
+            self.audio_recheck.maybe_start()
+            latest = self.audio_recheck.latest()
+            if latest is not None:
+                probe["recheck"] = latest
+                # 只有"有效结论"才进投票：403/5xx/无可判定窗口的轮次 p_fake 是 None，
+                # 那种轮次连票都不该有（否则会以 None 参与融合、把状态打回 insufficient）
+                if latest.get("valid") and latest.get("p_fake") is not None:
+                    # 复核器给出的就是这一路当前的音频结论，所以让它顶上 p_fake：
+                    # 否则界面/视图里音频分永远是 None，用户看不到"声音被判成合成"这件事。
+                    probe["p_fake"] = float(latest["p_fake"])
+                    probe["p_fake_source"] = "recheck"
+                    self.gate.offer("audio", int(latest.get("round_id", 0)),
+                                    float(latest["p_fake"]), time.time())
+        self._maybe_demo(probe, frm.seq)
+        self._tick_vote()
+        return score_message(
+            seq=frm.seq, t_ms=frm.t_ms, audio=probe, fused=self._fused_snapshot(),
+            model=self.chain.analyzer.name
+        )
+
+    def _fused_snapshot(self) -> dict:
+        """当前融合结论。复核没出新结论时它就是上一次投票的结果——这是刻意的：
+        界面显示的是"最近一次证据的证据强度"，不是"这一帧的临时状态"。"""
+        out = dict(self._last_fused)
+        out["votes"] = self._votes
+        return out
+
+    def _tick_vote(self, quality: dict | None = None) -> None:
+        """到点了就投一票。
+
+        注意这里**不再逐帧更新 EMA**：复核结论 3~6 秒才出一条，逐帧灌同一条证据
+        会让 `enter_hits=3` 在一个复核周期内就"连续命中"，告警节奏变成帧率节奏。
+        """
+        if not self.gate.due(time.time()):
+            return
+        payload = self.gate.take()
+        if payload is None:
+            return
+        fused, alert = self.fuser.update(
+            payload.get("face"), payload.get("audio"), time.time(),
+            quality=payload.get("quality") or quality,
+        )
+        # 复核器只做一件事：轻量通道拿不准（grey/low）而重模型说"这是 AI"时，
+        # 把这一轮升级成高危。反过来"重模型说真人"不降级——找不到伪造痕迹
+        # 不等于清白，这是我们和"过拟合于判真"的做法最大的分歧点。
+        if self.recheck is not None and self.recheck.should_escalate(fused.get("level", "")):
+            fused["level"] = "high"
+            basis = fused.get("basis")
+            if isinstance(basis, list) and "recheck" not in basis:
+                basis.append("recheck")
+            fused["recheck_escalated"] = True
+            alert = True
+        fused["rounds"] = payload.get("rounds")
+        self._last_fused = fused
+        self._last_alert = alert
+        self._votes += 1
+
+    def _audio_p(self) -> float | None:
+        """音频通道当前可用的分数。
+
+        优先级：复核器的新结论 > 轻量通道自己的 p_fake。都没就 None——
+        **不能返回 0**，0 会被融合层当成"很像真人"。
+        """
+        if self.audio_recheck is not None:
+            p = self.audio_recheck.p_now()
+            if p is not None:
+                return p
+        return self.audio.probe().get("p_fake")
+
+    # ---------------------------------------------------------------- 人脸
+
+    @staticmethod
+    def _face_region(img, meta: dict):
+        """退化估计只放在**人脸**上算。
+
+        ROI 是"人脸 + 边距 + 肩膀"，背景的硬边缘会把 `edge_density` 抬回清晰区，
+        磨皮就被量成"轻微平滑"（实测 beauty=18% 的靶子仍判档位 1）。客户端现在把
+        人脸框一起发上来，有框就只量框里那块。
+
+        返回 `(裁剪图, 短边像素)`；量不了时返回 `None`：
+        脸太小的时候，"磨皮"和"分辨率不够"在频域里长得一模一样（实测同一个清晰
+        人脸缩到 66px，`hf_ratio` 直接掉到 0，会被判成重度磨皮）。
+        """
+        box = meta.get("face_box")
+        if not box or not isinstance(box, (list, tuple)) or len(box) != 4:
+            return (img, min(img.shape[:2]))
+        try:
+            x, y, w, h = (int(round(float(v))) for v in box)
+        except (TypeError, ValueError):
+            return (img, min(img.shape[:2]))
+        H, W = img.shape[:2]
+        x = max(0, min(x, W - 1))
+        y = max(0, min(y, H - 1))
+        w = min(w, W - x)
+        h = min(h, H - y)
+        if w < 16 or h < 16:
+            return (img, min(img.shape[:2]))
+        if min(w, h) < SMALL_FACE_PX:
+            return None
+        return (img[y:y + h, x:x + w], min(w, h))
+
+    # 复核器要的是"能看清的脸"，不是"我们收到的 ROI"：上行 ROI 里人脸实测只有
+    # 68px，直接送上游会被判 `code=2102 未检测到人脸`，复核永远拿不到分。
+    _RECHECK_MIN_PX = 160
+    _cropper = None
+
+    @classmethod
+    def _face_cropper(cls):
+        if cls._cropper is None:
+            from .facecrop import FaceCropper
+
+            cls._cropper = FaceCropper(score_thr=0.6, out_size=224, margin=1.6)
+        return cls._cropper
+
+    @classmethod
+    def _recheck_frame(cls, img, meta: dict, payload: bytes) -> bytes:
+        """给人脸复核器准备一帧：裁出正脸并放大（优先用客户端给的 face_box）。
+
+        代价是每轮多一次检测＋编码（实测数毫秒，3s 才一轮，可忽略）。不这么做
+        的话复核器只是"在跑"、`ok` 永远是 0，AI 鉴伪这一路等于没有。
+        """
+        rect = None
+        box = meta.get("face_box")
+        if isinstance(box, (list, tuple)) and len(box) == 4:
+            try:
+                rect = tuple(int(round(float(v))) for v in box)
+            except (TypeError, ValueError):
+                rect = None
+        crop = None
+        try:
+            crop = cls._face_cropper().crop(img, rect)
+        except Exception:  # noqa: BLE001
+            crop = None
+        if crop is None:
+            # 检不出脸（老客户端不带 face_box、或 ROI 里脸太小）：退回"整块放大"，
+            # 让上游自己判，至少比送一张注定被判 2102 的图强。
+            crop = img
+            short = min(crop.shape[:2]) if crop.size else 0
+            if short <= 0:
+                return payload
+            if short < cls._RECHECK_MIN_PX:
+                s = min(3.0, cls._RECHECK_MIN_PX / short)
+                crop = cv2.resize(crop, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC)
+        ok, buf = cv2.imencode(".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+        return buf.tobytes() if ok else payload
+
+    async def _on_face(self, frm: Frame) -> str:
+        self.stats.frames_face += 1
+        t0 = time.perf_counter()
+
+        if not self.chain.available:
+            self.stats.faces_no_result += 1
+            # 人脸通道没接入时也照样按轮次投票：音频若出了新结论，融合要能跟上
+            self._tick_vote()
+            return score_message(
+                seq=frm.seq,
+                t_ms=frm.t_ms,
+                face={"p_fake": None, "backend": self.chain.analyzer.name,
+                      "note": self.chain.analyzer.reason or "人脸通道未接入"},
+                fused=self._fused_snapshot(),
+                model=self.chain.analyzer.name,
+            )
+
+        if self._face_busy:
+            self.stats.faces_dropped += 1
+            # 丢掉的那帧在时序模型眼里就是个洞。标记下来，下一帧判定时随回包说明，
+            # 让模型侧决定"忍着用"还是"重开窗口"——静默丢帧会让时序特征悄悄错位。
+            self._gap_pending = True
+            return score_message(
+                seq=frm.seq, t_ms=frm.t_ms,
+                face={"p_fake": None, "note": "上一次判定未完成，本帧按实时策略丢弃",
+                      "seq_gap": True},
+                model=self.chain.analyzer.name,
+            )
+
+        img = decode_image(frm.payload)
+        if img is None:
+            self.stats.faces_no_result += 1
+            return score_message(
+                seq=frm.seq, t_ms=frm.t_ms,
+                face={"p_fake": None, "note": "JPEG 解码失败"},
+                model=self.chain.analyzer.name,
+            )
+
+        self._face_busy = True
+        face_payload: dict
+        quality: dict | None = None
+        meta: dict = dict(frm.meta) if isinstance(frm.meta, dict) else {}
+        # 先量退化，再喂复核器、再交给模型：对端开了美颜/降噪时，模型看到的高频证据
+        # 本就被抹过，这个分数必须打折才算诚实的证据；复核器也要知道自己看的是什么
+        # 质量的画面，否则它给的"找不到伪造痕迹"会被当成清白证明。
+        try:
+            region = self._face_region(img, meta)
+            if region is None:
+                # 脸太小，判不了退化：grade=-1 表示"未评估"，factor 保持 1.0 不打折。
+                # 这种情况的可信度问题由 small_face 那条线负责说明（脸太小 ≠ 被磨皮）。
+                quality = {
+                    "grade": -1,
+                    "name": "未评估（人脸过小）",
+                    "factor": 1.0,
+                    "note": "人脸像素不足，无法区分磨皮与分辨率不足",
+                }
+                self.stats.grade_skipped += 1
+            else:
+                region_img, face_px = region
+                quality = estimate_degradation(region_img, face_px)
+                self.stats.grades[quality["grade"]] = self.stats.grades.get(quality["grade"], 0) + 1
+        except Exception as e:  # noqa: BLE001
+            # 量不出来就当没量到：quality 保持 None，下游一律按"未知"处理，不假装清晰
+            self.stats.last_contract_error = f"退化评估失败：{type(e).__name__}: {e}"
+        # 复核器收"裁好并放大的脸"：上行 ROI 里的人脸只有几十像素，直接送
+        # 上游会被判"未检测到人脸"（实测 code=2102），复核等于白跑。
+        if self.recheck is not None:
+            self.recheck.feed(self._recheck_frame(img, meta, frm.payload), quality)
+        try:
+            meta["session_id"] = self.sid
+            meta["frame_idx"] = self._face_idx
+            if self._gap_pending:
+                # 在开始判定之前就消费掉这个标记：判定要跑 100~300ms，这期间新来的帧
+                # 被丢也会把标记重新置 True——若等 await 之后再清，会把"我之后丢的帧"
+                # 算到"我之后那一帧"头上，而真正的洞在这一帧和它之间。
+                meta["seq_gap"] = True
+                self._gap_pending = False
+            result = await asyncio.to_thread(self.chain.analyzer.analyze, img, meta)
+            self.stats.faces_done += 1
+            face_payload = (
+                result.to_dict()
+                if result is not None
+                else {"p_fake": None, "backend": self.chain.analyzer.name, "note": "无判定结果"}
+            )
+        except ContractError as e:
+            self.stats.contract_errors += 1
+            self.stats.last_contract_error = str(e)
+            face_payload = {
+                "p_fake": None,
+                "backend": self.chain.analyzer.name,
+                "note": f"人脸模块返回不合契约：{e}",
+            }
+        except Exception as e:  # noqa: BLE001
+            self.stats.contract_errors += 1
+            self.stats.last_contract_error = f"{type(e).__name__}: {e}"
+            face_payload = {
+                "p_fake": None,
+                "backend": self.chain.analyzer.name,
+                "note": f"人脸模块异常：{type(e).__name__}: {e}",
+            }
+        finally:
+            # frame_idx 在 finally 里推进：这一帧已经交给模型了（哪怕它抛了契约错误），
+            # 状态化模型那边"收到过第 N 帧"是既成事实。若只在成功路径自增，
+            # 契约错误之后会复用同一个 idx，模型会把两帧当成同一帧追加、或直接 key 冲突。
+            self._face_idx += 1
+            self._face_busy = False
+
+        if face_payload.get("p_fake") is None:
+            self.stats.faces_no_result += 1
+        if quality is not None:
+            edge = quality.get("edge_density")
+            face_payload["quality"] = {
+                "grade": quality["grade"],
+                "name": quality["name"],
+                "factor": quality["factor"],
+                # 脸太小时不走 estimate_degradation，这里就没有 edge_density——
+                # 别用 [] 去取，第一版就是这么把整条人脸链路打成 KeyError 的
+                "edge_density": None if edge is None else round(float(edge), 4),
+            }
+            if quality.get("note"):
+                face_payload["quality"]["note"] = quality["note"]
+            # 人脸像素尺寸由客户端量好带上来：ROI 够大不代表脸够大，脸只有 40px 时
+            # 任何模型给的分数都只能当"参考"，这个标记让界面能直说
+            try:
+                face_px = int(meta.get("face_px") or 0)
+            except (TypeError, ValueError):
+                face_px = 0
+            if face_px:
+                face_payload["quality"]["face_px"] = face_px
+                if face_px < SMALL_FACE_PX:
+                    face_payload["quality"]["small_face"] = True
+                    self.stats.small_face_frames += 1
+            # 回传帧号，方便对着客户端日志核对"这一分是哪一帧的"
+            face_payload["frame_idx"] = meta.get("frame_idx")
+        self._maybe_demo(face_payload, frm.seq)
+
+        # 复核结论只在新轮次产出时才投票。这里不再逐帧 fuser.update：
+        # 275 帧 / 9 轮复核，每个结论覆盖约 30 帧，逐帧投就是给同一条证据刷 30 票。
+        if self.recheck is not None:
+            latest = self.recheck.latest()
+            if latest is not None and latest.get("p_fake") is not None:
+                self.gate.offer("face", int(latest.get("round_id", 0)),
+                                float(latest["p_fake"]), time.time(), quality)
+        self._tick_vote(quality)
+        self.stats.latency_ms.append((time.perf_counter() - t0) * 1000)
+        return score_message(
+            seq=frm.seq, t_ms=frm.t_ms, face=face_payload, fused=self._fused_snapshot(),
+            # 人脸回包里也带上音频这一路的当前结论：界面上两路要能同时看到，
+            # 只有 audip 帧带 audio 字段会让"双模态"在显示上永远差一拍。
+            audio={"p_fake": self._audio_p()},
+            recheck=None if self.recheck is None else self.recheck.latest(),
+            latency_ms=(time.perf_counter() - t0) * 1000, model=self.chain.analyzer.name,
+        )
+
+    # ---------------------------------------------------------------- demo
+
+    def _maybe_demo(self, payload: dict, seq: int) -> None:
+        """联调模式：按 payload 长度做一个确定的伪随机分数，让 UI/告警逻辑可以先跑通。
+
+        日志与下行都带 [DEMO] 标记，避免任何人误以为是真模型输出。
+        """
+        if not self.demo or payload.get("p_fake") is not None:
+            return
+        seed = hashlib.md5(f"{self.sid}:{seq}:{len(str(payload))}".encode()).digest()
+        payload["p_fake"] = round(seed[0] / 255.0, 4)
+        payload["conf"] = 0.5
+        payload["note"] = "[DEMO] 假分数，仅用于联调"
+
+    def summary(self) -> dict:
+        snap = self.stats.snapshot()
+        if self.recheck is not None:
+            snap["recheck"] = self.recheck.stats.snapshot()
+        if self.audio_recheck is not None:
+            snap["audio_recheck"] = self.audio_recheck.stats.snapshot()
+        return snap
+
+    def close(self) -> None:
+        """会话结束：有状态后端要清自己的时序窗口，否则下一个会话会吃到上一场的帧。"""
+        fn = getattr(self.chain.analyzer, "reset", None)
+        if callable(fn):
+            try:
+                fn(self.sid)
+            except TypeError:
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001
+                    pass
+            except Exception:  # noqa: BLE001
+                pass
+        # 音频复核任务如果还在跑，取消掉——否则会话关掉后线程还在算，白烧 CPU
+        task = getattr(self.audio_recheck, "_task", None) if self.audio_recheck else None
+        if task is not None and not task.done():
+            try:
+                task.cancel()
+            except Exception:  # noqa: BLE001
+                pass
