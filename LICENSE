@@ -1,0 +1,34 @@
+MIT License
+
+Copyright (c) 2026 ZaKo333
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+第三方组件说明 / Third-party components
+
+本许可仅覆盖本项目自身代码（素材与源码/、设计与开发文档/、鉴真基线测试/）。
+模型权重不随仓库分发，其许可与限制见 README「五、模型与许可」：
+GenD 为 MIT 但训练于 FaceForensics++（数据集研究许可）；tropa 为 Apache-2.0
+但训练数据未公开；YuNet 为 Apache-2.0。
+
+This license covers this project's own source code only. Model weights are
+not distributed with this repository; see README section 5 for their
+respective licenses and restrictions.
