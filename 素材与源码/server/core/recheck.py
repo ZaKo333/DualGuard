@@ -1,4 +1,4 @@
-﻿"""复核器：把帧流攒成窗口，交给"重模型"再看一眼。
+"""复核器：把帧流攒成窗口，交给"重模型"再看一眼。
 
 为什么需要它
 -----------
@@ -120,25 +120,47 @@ class RemoteRecheck(RecheckBackend):
         if self.available:
             self._probe()
 
-    def _probe(self) -> None:
-        """探一次上游 /api/health：拿到"鉴权失败"和"连不上"的区别，而不是都写 available。"""
+    def reprobe(self) -> bool:
+        """重新探一次上游。给 /api/model-info 用：上游晚起时不必重启我们。"""
+        if not self.url:
+            return False
+        self.available = True
+        self._probe()
+        return bool(self.available)
+
+    def _probe(self, attempts: int = 4, delay: float = 1.5) -> None:
+        """探上游 /api/health：区分"鉴权失败"和"连不上"，而不是都写 available。
+
+        要重试：上游端口 LISTEN 不等于模型加载完（1.2GB 权重冷启 30~90 秒），
+        只探一次会把"还在加载"误判成"连不上"，然后整个进程生命周期都缓存在
+        available=False 上（实测踩过：20091 明明能用，model-info 却报拒绝连接）。
+        """
         req = urllib.request.Request(self.url + "/api/health",
                                      headers={"X-API-Key": self.key})
-        try:
-            with urllib.request.urlopen(req, timeout=min(5.0, max(2.0, self.timeout_s))) as r:
-                r.read(2048)
-            return
-        except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
-                self.available = False
-                self.reason = f"鉴权失败（HTTP {e.code}）：复核服务的 X-API-Key 不对"
+        last = ""
+        for i in range(max(1, attempts)):
+            try:
+                with urllib.request.urlopen(req, timeout=min(5.0, max(2.0, self.timeout_s))) as r:
+                    r.read(2048)
+                self.available = True
+                self.reason = ""
                 return
-            # 404/405 说明服务在、只是没提供 health，仍按可用处理
-            self.reason = ""
-            return
-        except Exception as e:  # noqa: BLE001
-            self.available = False
-            self.reason = f"连不上复核服务：{type(e).__name__}: {e}"
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403):
+                    # 鉴权错是确定性错误，重试没有意义
+                    self.available = False
+                    self.reason = f"鉴权失败（HTTP {e.code}）：复核服务的 X-API-Key 不对"
+                    return
+                # 404/405 说明服务在、只是没提供 health，仍按可用处理
+                self.available = True
+                self.reason = ""
+                return
+            except Exception as e:  # noqa: BLE001
+                last = f"{type(e).__name__}: {e}"
+                if i < attempts - 1:
+                    time.sleep(delay)
+        self.available = False
+        self.reason = f"连不上复核服务：{last}"
 
     def analyze(self, frames: list[bytes], meta: dict) -> RecheckOutcome:
         t0 = time.perf_counter()

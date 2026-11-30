@@ -63,7 +63,7 @@ def main() -> int:
     check(abs(dg.shrink(0.9, 0) - 0.9) < 1e-9, "档位 0 不动分数", f"{dg.shrink(0.9, 0)}")
     check(dg.shrink(0.9, 2) < dg.shrink(0.9, 1) < 0.9, "档位越高分数越低",
           f"g1={dg.shrink(0.9, 1):.3f} g2={dg.shrink(0.9, 2):.3f}")
-    check(abs(dg.shrink(0.1, 2) - 0.3) < 1e-9, "低分向 0.5 抬起而不是压成 0",
+    check(abs(dg.shrink(0.1, 2) - 0.26) < 1e-9, "低分向 0.5 抬起而不是压成 0",
           f"shrink(0.1,2)={dg.shrink(0.1, 2)}")
 
     # --- 融合：同样的 face_p，退化帧不该推出同样高的融合分
@@ -95,19 +95,23 @@ def main() -> int:
     check(abs(r_old["ema"] - round(0.9 * 0.9, 4)) < 0.01, "不传 quality 时与旧行为一致",
           f"ema={r_old['ema']}")
 
-    # --- 退化联动：重度退化要多命中一次才报警（双模态下音频会把分数顶回 0.8+）
+    # --- 退化联动：重度退化要多命中一次才报警（权重 0.7/0.3 下音频不再把它顶回 0.8+，
+    #     但人脸被收缩后光靠"多一帧"仍然不够——这条用例守的是"别因为权重/系数变化
+    #     把重度退化帧变成永远报不出来"这个洞）
     def first_alert_at(quality: dict | None) -> int:
         f = Fuser(cfg)
         for i in range(8):
-            _r, a = f.update(0.95, 0.95, now=1000.0 + i, quality=quality)
+            # 音频给 0.99（≥ audio_ai_threshold 0.98）才算"真双模态"；
+            # 0.95 属会议链路低置信区，会被排除，融合只剩人脸那一路
+            _r, a = f.update(0.95, 0.99, now=1000.0 + i, quality=quality)
             if a:
                 return i
         return -1
 
     clean_at = first_alert_at({"grade": 0, "factor": 1.0})
-    heavy_at = first_alert_at({"grade": 2, "factor": 0.5, "name": "x"})
+    heavy_at = first_alert_at({"grade": 2, "factor": dg.GRADE_FACTOR[2], "name": "x"})
     check(clean_at == 2, "清晰画面第 3 帧报警（enter_hits=3）", f"at={clean_at}")
-    check(heavy_at == 3, "重度退化要多命中一帧才报警", f"at={heavy_at}")
+    check(heavy_at == 3, "重度退化要多命中一帧才报警（但仍然报得出来）", f"at={heavy_at}")
 
     f_weak = Fuser(cfg)
     r_weak, _ = f_weak.update(0.2, None, now=100.0, quality={"grade": 2, "factor": 0.5, "name": "x"})

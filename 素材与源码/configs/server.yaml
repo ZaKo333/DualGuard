@@ -1,4 +1,4 @@
-﻿# 服务端配置
+# 服务端配置
 host: 0.0.0.0
 port: 8000
 
@@ -23,7 +23,11 @@ face:
   remote_url: "http://127.0.0.1:8100/analyze"
   timeout_ms: 400
   stale_s: 2.0              # 超过这么久没有新结果就丢弃，避免拿旧分数当结论
-  recheck_stale_s: 8.0      # recheck 档：复核结论超过 8s 未更新就当作"暂无结论"
+  # 结论过期时间：必须 > recheck.interval_s + 单轮耗时，否则两轮之间会闪成"没有分数"。
+  # 2026-11-30：interval 提到 8s、v2.1 单轮 p50 1.8~2.9s，原来的 12s 只剩 1~2s 余量，
+  # 一次上游偶发 invalid 就会把卡片打回"未接入"。放到 18s（≈2 个周期）留够余量。
+  recheck_stale_s: 18.0     # recheck 档：复核结论超过 12s 未更新就当作"暂无结论"
+                            # 必须 > interval_s + 单轮耗时，否则两轮之间会闪一下"未接入"
 
 audio:
   backend: "recheck"        # off | lfcc_cnn（P1） | recheck（tropa 复核）
@@ -35,6 +39,12 @@ fusion:
   enter_p: 0.80
   exit_p: 0.55
   enter_hits: 3
+  # 音频"定案"门槛：只有 ≥ 这个值音频才算证据，低于它只显示不参与融合。
+  # 依据：同一模型干净数据真人 0.008，会议链路真人 0.90~0.97（域失配，不是像 AI）。
+  # 2026-11-30 真机复测更糟：会议里真人说话稳定打到 0.989，静音段也会沿用旧结论，
+  # 于是"真人"和"假脸"都被音频推成可疑 —— 这一路在会议域当前是纯噪声。
+  # 1.01 = 关闭（阈值永远不可能达到），音频只显示分数、不进公式，等真/假样本标定后再改回。
+  audio_ai_threshold: 1.01
   cooldown_s: 10
 
 # 复核器：每 interval_s 拿最近 window_frames 帧去问"重模型"（默认上游 rh-ai-detector）。
@@ -45,7 +55,10 @@ recheck:
   url: "http://127.0.0.1:10091"
   key: ""                   # 正式部署走环境变量 SHENYING_RECHECK_KEY，别写进文件
   endpoint: "/api/v1/detect/cascade"
-  interval_s: 3.0           # 必须大于 timeout_ms/1000，否则每轮都在等上一轮超时
+  interval_s: 8.0           # 必须大于 timeout_ms/1000，否则每轮都在等上一轮超时
+                            # 2026-11-30 3.0→8.0：上游 torch 一轮 1.4~3.4s，每 3s 一轮
+                            # 等于让几个核常年 45% 占空，用户实测整机 CPU 82%。8s 一轮
+                            # 把占空压到 20% 上下；界面每 8s 刷新一次分数，做"长期可疑"够用。
   window_frames: 8          # 12fps 下 8 帧 = 0.67s，够看清一段表情
   min_new_frames: 8         # 窗口整个换一遍再问，避免反复看同一批画面
   timeout_ms: 6000          # CPU 上 8 帧实测 0.8~1.8s（热态），留 3 倍余量
@@ -60,7 +73,9 @@ audio_recheck:
   key: ""                   # 走环境变量 SHENYING_AUDIO_RECHECK_KEY
   endpoint: "/api/v1/detect/voice"
   window_s: 4.04            # tropa 写死 64600 样本 = 4.04s，别改
-  interval_s: 6.0           # 一轮 1.5~5.5s，间隔太短会一直排队
+  interval_s: 12.0          # 一轮 1.5~5.5s，间隔太短会一直排队
+                            # 2026-11-30 6.0→12.0：音频复核和视觉复核共用同一个上游进程，
+                            # 两边一起轰的时候谁都在排队；12s 一轮对"说话像不像合成"够用。
   min_new_s: 2.0            # 至少攒了 2s 新音频再问
   timeout_ms: 15000
   min_voiced: 0.12          # 发声帧占比低于 12% 直接跳过推理（省 5 秒 CPU）

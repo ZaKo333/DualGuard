@@ -384,6 +384,12 @@ async def healthz() -> dict:
 
 @app.get("/api/model-info")
 async def model_info() -> dict:
+    # 上游晚起（1.2GB 权重冷启 30~90 秒）时，启动那一刻的探测结论会一直缓存成
+    # available=false。这里做一次自愈重探：查状态本来就不该有副作用，但让"现在
+    # 到底通不通"反映的是此刻，而不是启动那一刻。
+    reprobe = getattr(RECHECK_BACKEND, "reprobe", None)
+    if not RECHECK_BACKEND.available and callable(reprobe):
+        await asyncio.to_thread(reprobe)
     rk = dict(RECHECK_CFG)
     rk.pop("key", None)  # 密钥不出现在任何响应里
     ak = dict(AUDIO_RECHECK_CFG)

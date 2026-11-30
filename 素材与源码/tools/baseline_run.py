@@ -1,4 +1,4 @@
-﻿"""基线批跑：把样本跑成 `p_fake_raw` / `p_fake_pipe` 两列，并给出 EER / BPCER。
+"""基线批跑：把样本跑成 `p_fake_raw` / `p_fake_pipe` 两列，并给出 EER / BPCER。
 
 口径与前一套实现一致，照抄不解释：
 
@@ -45,7 +45,7 @@ sys.path.insert(0, str(ROOT))
 from server.core.degradation import _SIZE_BANDS, estimate  # noqa: E402
 from server.core.fusion import FusionConfig, Fuser, VoteGate  # noqa: E402
 
-SMALL_FACE_PX = 96          # 与 server/core/session.py 的 SMALL_FACE_PX 保持一致
+SMALL_FACE_PX = 90          # 与 server/core/session.py 的 SMALL_FACE_PX 保持一致
 TROPA_WINDOW_S = 4.04       # tropa 写死的输入长度，切窗必须按它来
 AUDIO_SR = 16000
 
@@ -628,7 +628,9 @@ def main() -> int:
     ap.add_argument("--allow-suffix", action="store_true", help="连带扩展名的文件也收（默认只收无扩展名）")
     ap.add_argument("--stub", action="store_true", help="用确定性假模型，不需要服务端")
     ap.add_argument("--gen-url", default="http://127.0.0.1:10091")
-    ap.add_argument("--key", default="", help="X-API-Key（10091 与 10090 共用）")
+    ap.add_argument("--audio-url", default=None,
+                    help="音频复核服务地址；人脸与音频分进程部署时用（默认与 --gen-url 同址）")
+    ap.add_argument("--key", default="", help="X-API-Key（人脸与音频两套 upstream 共用）")
     ap.add_argument("--json-out", type=Path, default=None)
     ap.add_argument("--fps", type=float, default=4.0, help="视频抽帧率（默认 4fps，与生产复核节奏接近）")
     ap.add_argument("--frames", type=int, default=MAX_FRAMES_PER_CLIP, help="每条视频最多抽几帧")
@@ -645,7 +647,9 @@ def main() -> int:
         img_backend, aud_backend = StubBackend(), StubBackend()
     else:
         img_backend = GenDBackend(args.gen_url, args.key)
-        aud_backend = TropaBackend(args.gen_url, args.key)
+        # 人脸与音频可能是两个进程（10091 GenD / 10092 tropa），音频不能跟着
+        # 人脸地址走，否则会打到只加载了视觉模型的实例上。
+        aud_backend = TropaBackend(args.audio_url or args.gen_url, args.key)
 
     rows: list[Row] = []
     for path in files:
