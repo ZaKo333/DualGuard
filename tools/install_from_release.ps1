@@ -70,14 +70,41 @@ function Get-Sha256([string]$Path) {
 }
 
 function Find-7z {
+    # 1) 注册表：装在非默认目录时只有这里记得（本机是 E:\WORK\工具\zip\7-Zip）
+    foreach ($key in @('HKLM:\SOFTWARE\7-Zip', 'HKLM:\SOFTWARE\WOW6432Node\7-Zip', 'HKCU:\SOFTWARE\7-Zip')) {
+        if (Test-Path $key) {
+            $p = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).Path
+            if ($p) {
+                $exe = Join-Path $p '7z.exe'
+                if (Test-Path -LiteralPath $exe) { return $exe }
+            }
+        }
+    }
+    # 2) 常规位置
     $cands = @(
         "$env:ProgramFiles\7-Zip\7z.exe",
         "${env:ProgramFiles(x86)}\7-Zip\7z.exe",
         "$env:LOCALAPPDATA\Programs\7-Zip\7z.exe"
     )
     foreach ($c in $cands) { if (Test-Path -LiteralPath $c) { return $c } }
+    # 3) PATH
     $cmd = Get-Command 7z -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
+    # 4) 开始菜单快捷方式反查
+    foreach ($menu in @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\7-Zip",
+                        "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\7-Zip")) {
+        if (-not (Test-Path -LiteralPath $menu)) { continue }
+        $lnk = Get-ChildItem -LiteralPath $menu -Filter *.lnk -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $lnk) { continue }
+        try {
+            $sh = New-Object -ComObject WScript.Shell
+            $target = $sh.CreateShortcut($lnk.FullName).TargetPath
+            if ($target) {
+                $exe = Join-Path (Split-Path $target -Parent) '7z.exe'
+                if (Test-Path -LiteralPath $exe) { return $exe }
+            }
+        } catch { }
+    }
     return $null
 }
 
@@ -205,7 +232,13 @@ foreach ($asset in $manifest.assets) {
         }
         if (-not $sevenZip) {
             Say "这是 7z 分卷，但本机没装 7-Zip。" 'err'
-            Write-Host "  装一个：https://www.7-zip.org/download.html ，或者请打包的人用 zip 模式重打。" -ForegroundColor DarkGray
+            Write-Host @"
+  装一个就行（约 1 分钟）：
+    winget install --id 7zip.7zip -e
+  或者下载：https://www.7-zip.org/download.html
+  装完重跑本脚本，会自动找到（注册表/开始菜单/PATH 都会查）。
+  不想装 7-Zip 的话，让维护者用 -Format zip 重打一份，装的时候不需要任何工具。
+"@ -ForegroundColor DarkGray
             exit 2
         }
         New-Item -ItemType Directory -Path $dest -Force | Out-Null

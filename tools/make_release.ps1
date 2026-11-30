@@ -41,6 +41,7 @@
 param(
     [string]$OutDir = "",
     [int]$VolumeMB = 1900,
+    [ValidateSet('auto', '7z', 'zip')][string]$Format = 'auto',
     [switch]$SkipSuite,
     [switch]$SkipExe,
     [switch]$Force
@@ -153,14 +154,41 @@ function Split-File {
 }
 
 function Find-7z {
+    # 1) 注册表：7-Zip 装在哪都记在这儿，别只认 Program Files（本机就在 E:\WORK\工具\zip\7-Zip\）
+    foreach ($key in @('HKLM:\SOFTWARE\7-Zip', 'HKLM:\SOFTWARE\WOW6432Node\7-Zip', 'HKCU:\SOFTWARE\7-Zip')) {
+        if (Test-Path $key) {
+            $p = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).Path
+            if ($p) {
+                $exe = Join-Path $p '7z.exe'
+                if (Test-Path -LiteralPath $exe) { return $exe }
+            }
+        }
+    }
+    # 2) 常规安装位置
     $cands = @(
         "$env:ProgramFiles\7-Zip\7z.exe",
         "${env:ProgramFiles(x86)}\7-Zip\7z.exe",
         "$env:LOCALAPPDATA\Programs\7-Zip\7z.exe"
     )
     foreach ($c in $cands) { if (Test-Path -LiteralPath $c) { return $c } }
+    # 3) PATH
     $cmd = Get-Command 7z -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
+    # 4) 开始菜单快捷方式反查（绿色版常见：注册表里没有，只有个 .lnk）
+    foreach ($menu in @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\7-Zip",
+                        "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\7-Zip")) {
+        if (-not (Test-Path -LiteralPath $menu)) { continue }
+        $lnk = Get-ChildItem -LiteralPath $menu -Filter *.lnk -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $lnk) { continue }
+        try {
+            $sh = New-Object -ComObject WScript.Shell
+            $target = $sh.CreateShortcut($lnk.FullName).TargetPath
+            if ($target) {
+                $exe = Join-Path (Split-Path $target -Parent) '7z.exe'
+                if (Test-Path -LiteralPath $exe) { return $exe }
+            }
+        } catch { }
+    }
     return $null
 }
 
@@ -180,8 +208,17 @@ if (Test-Path -LiteralPath $OutDir) {
 }
 
 $sevenZip = Find-7z
-if ($sevenZip) { Say "7-Zip  {0}  → 用 -v$($VolumeMB)m 分卷" 'ok' $sevenZip }
-else { Say "7-Zip 没装  → 退回原生 zip + 按字节切分（同样能装，团队不需要装 7-Zip）" 'warn' }
+$use7z = $false
+switch ($Format) {
+    '7z' {
+        if (-not $sevenZip) { throw "-Format 7z 但本机没找到 7-Zip。装一个：winget install --id 7zip.7zip -e，或者用 -Format zip。" }
+        $use7z = $true
+    }
+    'zip' { $use7z = $false }
+    default { $use7z = [bool]$sevenZip }
+}
+if ($use7z) { Say ("7-Zip  {0}  →  用 -v{1}m 分卷（安装方需要装 7-Zip）" -f $sevenZip, $VolumeMB) 'ok' }
+else { Say "原生 zip + 按字节切分  →  安装方不需要任何工具" 'ok' }
 
 $assets = New-Object System.Collections.Generic.List[object]
 
@@ -203,14 +240,17 @@ if (-not $SkipSuite) {
 
     $suiteBytes = 0
     foreach ($p in $present) { $suiteBytes += (Get-ChildItem -LiteralPath $p -Recurse -File -Force | Measure-Object Length -Sum).Sum }
-    Test-FreeSpace $OutDir ($suiteBytes * 2 + 1GB) "临时 zip + 分卷（打完后删临时文件）"
+    if ($use7z) { Test-FreeSpace $OutDir ($suiteBytes + 1GB) "分卷" }
+    else { Test-FreeSpace $OutDir ($suiteBytes * 2 + 1GB) "临时 zip + 分卷（打完后删临时文件）" }
 
     if ($sevenZip) {
         $base = 'DualGuard-suite.7z'
         $target = Join-Path $OutDir $base
         Get-ChildItem -LiteralPath $OutDir -Filter "$base*" -ErrorAction SilentlyContinue | Remove-Item -Force
         Write-Host "   7z 压缩中（-mx1，onnx 压不动，快一点）..."
-        $args = @('a', '-t7z', '-mx1', "-v$($VolumeMB)m", $target) + ($present | ForEach-Object { $_.TrimEnd('\') + '\*' })
+        # 注意：必须传目录本身，不能传 "目录\*"。带 \* 时 7z 只存目录里的内容，
+        # 解出来 鉴真模型/ 这一层就没了，文件会散到工作区同级目录里去。
+        $args = @('a', '-t7z', '-mx1', "-v$($VolumeMB)m", $target) + $present
         $out = & $sevenZip @args 2>&1
         if ($LASTEXITCODE -ne 0) { throw "7z 失败（退出码 $LASTEXITCODE）：`n$($out -join "`n")" }
         $parts = Get-ChildItem -LiteralPath $OutDir -Filter "$base.0*" | Sort-Object Name
@@ -393,5 +433,5 @@ Write-Host @"
   3. 把 $OutDir 里**除 SHA256SUMS.txt 之外**的文件全部拖进附件区（分卷要全传）
   4. 发布后把 SHA256SUMS.txt 的内容贴进 Release 正文，方便别人自校验
 
-说明：本机没有 gh CLI，上传需要你在网页上手动拖。脚本不联网。
+说明：脚本不联网。装了 gh CLI 可以直接：gh release create v1.0.0 --title "v1.0.0" --notes-file <说明> <分卷...>
 "@ -ForegroundColor DarkGray
