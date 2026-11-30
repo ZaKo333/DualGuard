@@ -282,7 +282,7 @@ if (-not $SkipSuite) {
         role   = 'suite'
         format = $format
         base   = $base
-        dest   = 'parent'      # 装到工作区的同级目录
+        dest   = 'root'        # 装到工作区根（start_all.bat 与 check_env.py 都按这里找）
         parts  = $list
     }
     if ($whole) { $entry['archive_sha256'] = $whole }

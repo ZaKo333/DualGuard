@@ -204,8 +204,10 @@ foreach ($asset in $manifest.assets) {
     $parts = @()
     foreach ($p in $asset.parts) { $parts += [pscustomobject]@{ Path = (Join-Path $ReleaseDir $p.file); Name = $p.file } }
 
-    if ($asset.dest -eq 'parent') {
-        $dest = Split-Path $Workspace -Parent
+    if ($asset.dest -eq 'parent' -or $asset.dest -eq 'root') {
+        # 套件必须落在工作区根：start_all.bat 用 %ROOT%\鉴真模型，check_env.py 也查这里。
+        # 老的 MANIFEST 写的是 'parent'（装到工作区同级），会让 check_env 报"不存在"，两个都按根处理。
+        $dest = $Workspace
     } else {
         $dest = Join-Path $Workspace ($asset.dest -replace '/', '\')
     }
@@ -294,7 +296,7 @@ if ($VerifyOnly) {
 # ---------------------------------------------------------------- 4. 装完核对关键文件
 Say "核对关键文件" 'step'
 $checks = @(
-    @{ path = (Join-Path (Split-Path $Workspace -Parent) '鉴真模型'); what = '上游套件 鉴真模型/' },
+    @{ path = (Join-Path $Workspace '鉴真模型'); what = '上游套件 鉴真模型/' },
     @{ path = (Join-Path $Workspace '素材与源码\dist'); what = '客户端 dist/' }
 )
 foreach ($c in $checks) {
