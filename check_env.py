@@ -1,0 +1,251 @@
+﻿#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""DualGuard 环境自检：告诉新手「到底缺什么、缺了会怎样、怎么补」。
+
+    python check_env.py            # 人或 CI 看
+    python check_env.py --json     # 机器读
+
+退出码：0 = 没有致命缺失（可能仍有警告）；1 = 有 FAIL。
+
+放在仓库根、纯 ASCII 文件名，是为了让 `自检环境.bat` 能用 `%~dp0check_env.py`
+调用 —— .bat 里一旦出现中文路径字面量，控制台码页（936/65001）不同就会读错路径。
+
+设计原则：只说真话。没有模型就直说「只能跑演示模式」，不写「已就绪」。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+WORKSPACE = Path(__file__).resolve().parent
+SUITE_DIRS = ("鉴真模型", "鉴真模型2")
+RESULTS: list[dict] = []
+
+
+def _find_src() -> Path | None:
+    """定位源码目录：优先找含 server/api/main.py 的子目录，避免依赖中文名。"""
+    for cand in (WORKSPACE / "素材与源码", WORKSPACE / "src"):
+        if (cand / "server" / "api" / "main.py").is_file():
+            return cand
+    for child in WORKSPACE.iterdir():
+        if child.is_dir() and (child / "server" / "api" / "main.py").is_file():
+            return child
+    return None
+
+
+SRC = _find_src()
+
+
+def _configure_stdout() -> None:
+    """按控制台实际码页转码，避免 GBK 控制台打不出中文。
+
+    不看 isatty：被 cmd 管道接走时同样按控制台码页转，否则 PowerShell / 日志里是乱码。
+    真需要 UTF-8 文件输出就设 PYTHONIOENCODING=utf-8，这里不覆盖已有的显式设置。
+    """
+    if "PYTHONIOENCODING" in os.environ:
+        return
+    enc = "utf-8"
+    try:
+        import ctypes
+        cp = ctypes.windll.kernel32.GetConsoleOutputCP()
+        enc = {936: "gbk", 950: "big5", 65001: "utf-8"}.get(cp, "utf-8")
+    except Exception:
+        pass
+    try:
+        sys.stdout.reconfigure(encoding=enc, errors="replace")
+        sys.stderr.reconfigure(encoding=enc, errors="replace")
+    except Exception:
+        pass
+
+
+def add(level: str, item: str, detail: str, fix: str = "") -> None:
+    RESULTS.append({"level": level, "item": item, "detail": detail, "fix": fix})
+
+
+def port_open(port: int, timeout: float = 0.4) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def human(n: float) -> str:
+    for unit in ("B", "KB", "MB"):
+        if n < 1024:
+            return f"{n:.1f}{unit}"
+        n /= 1024.0
+    return f"{n:.1f}GB"
+
+
+def dir_size(path: Path) -> int:
+    total = 0
+    for p in path.rglob("*"):
+        try:
+            if p.is_file():
+                total += p.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
+def check_layout() -> None:
+    if SRC is None:
+        add("FAIL", "源码目录", "找不到含 server/api/main.py 的目录",
+            "确认解压完整；源码目录应含 client/ server/ shared/ configs/ tools/")
+    else:
+        add("OK", "源码目录", SRC.name)
+
+
+def check_python() -> None:
+    v = sys.version_info
+    if v < (3, 9):
+        add("FAIL", "Python 版本", f"{v.major}.{v.minor}，需要 ≥ 3.9",
+            "装 Python 3.10/3.11（推荐 conda 环境 shenying）")
+    else:
+        add("OK", "Python 版本", f"{v.major}.{v.minor}.{v.micro}  ({sys.executable})")
+
+
+def check_deps() -> None:
+    missing = []
+    for mod in ("fastapi", "uvicorn", "yaml", "numpy", "cv2"):
+        try:
+            __import__(mod)
+        except ImportError:
+            missing.append(mod)
+    if missing:
+        hint = "pip install -r requirements-server.txt"
+        if "envs" not in sys.executable.lower():
+            hint = ("当前解释器不是 conda 环境（看起来是系统 Python）。先激活 shenying："
+                    "conda activate shenying，或双击 自检环境.bat 让它自己挑解释器。"
+                    "确实要在本环境装就 " + hint)
+        add("FAIL", "服务端依赖", "缺 " + ", ".join(missing), hint)
+    else:
+        add("OK", "服务端依赖", "fastapi / uvicorn / yaml / numpy / cv2 都在")
+
+
+def check_yunet() -> None:
+    if SRC is None:
+        return
+    p = SRC / "models" / "yunet.onnx"
+    if p.is_file() and p.stat().st_size > 100_000:
+        add("OK", "YuNet 人脸检测模型", f"{human(p.stat().st_size)}（仓库里自带，只负责找脸，不判真假）")
+    else:
+        add("FAIL", "YuNet 人脸检测模型", "models/yunet.onnx 缺失或损坏",
+            "从 opencv_zoo 下 face_detection_yunet_2023mar.onnx 改名放回去（227KB）")
+
+
+def check_suite() -> None:
+    found = False
+    for name in SUITE_DIRS:
+        d = WORKSPACE / name
+        if not d.is_dir():
+            add("WARN", f"{name}/", "不存在",
+                "上游鉴真套件，各约 2.4GB，未随仓库分发。没有它 10091 起不来，"
+                "只能跑演示模式（假分数）")
+            continue
+        found = True
+        gend = next(iter(d.rglob("gend.onnx")), None)
+        voice = next((p for p in d.rglob("model.onnx") if "voice" in str(p).lower()), None)
+        if gend:
+            add("OK", f"{name}/ 视觉权重", f"{gend.name}  {human(gend.stat().st_size)}")
+        else:
+            add("WARN", f"{name}/ 视觉权重", "没找到 gend.onnx（1.16GB）", "套件不完整，视频复核不可用")
+        if voice:
+            add("OK", f"{name}/ 音频权重", f"{voice.name}  {human(voice.stat().st_size)}")
+        else:
+            add("WARN", f"{name}/ 音频权重", "没找到 voice/model.onnx（1.2GB）", "套件不完整，音频复核不可用")
+        add("OK", f"{name}/ 总体积", human(dir_size(d)))
+    if not found:
+        add("WARN", "运行模式", "只能跑演示模式：分数是哈希假值，界面会标「演示数据」",
+            "这不是 bug。要真实分数必须补上游套件，说明见 README §六")
+
+
+def check_secrets() -> None:
+    if SRC is None:
+        return
+    p = SRC / "secrets.bat"
+    if not p.is_file():
+        add("WARN", "secrets.bat", "不存在，会用默认 dev-token",
+            "复制 secrets.sample.bat 成 secrets.bat 并填真实值；"
+            "只用演示模式可以不建，连上游时必须建")
+        return
+    text = p.read_text(encoding="utf-8", errors="replace")
+    if "change-me" in text:
+        add("WARN", "secrets.bat", "还是模板占位符 change-me",
+            "把 SHENYING_TOKEN / SHENYING_RECHECK_KEY 等改成真实值")
+    else:
+        add("OK", "secrets.bat", "已配置（内容不打印，避免密钥出现在日志/截图里）")
+
+
+def check_ports() -> None:
+    for port, what, how in (
+        (8000, "服务端", "双击 启动服务.bat"),
+        (10091, "上游模型", "双击 启动客户端.bat（会自动拉起）"),
+    ):
+        if port_open(port):
+            add("OK", f"端口 {port}", f"{what}已在监听")
+        else:
+            add("INFO", f"端口 {port}", f"{what}没起", f"要跑就{how}")
+
+
+def check_samples() -> None:
+    d = WORKSPACE / "鉴真基线测试" / "视频"
+    n = len(list(d.rglob("*.mp4"))) if d.is_dir() else 0
+    if n:
+        add("OK", "基线样本", f"{n} 个 mp4（含真人画面，未随仓库分发）")
+    else:
+        add("INFO", "基线样本", "没有样本视频",
+            "样本是真人脸 + 声音，属生物特征，不公开。复现标定请自己用 "
+            "tools/record_take.py 录，或用生成式假样本")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="DualGuard 环境自检")
+    ap.add_argument("--json", action="store_true", help="输出 JSON")
+    args = ap.parse_args()
+
+    _configure_stdout()
+    check_layout()
+    check_python()
+    check_deps()
+    check_yunet()
+    check_suite()
+    check_secrets()
+    check_ports()
+    check_samples()
+
+    fails = [r for r in RESULTS if r["level"] == "FAIL"]
+    warns = [r for r in RESULTS if r["level"] == "WARN"]
+
+    if args.json:
+        print(json.dumps({"ok": not fails, "fail": len(fails), "warn": len(warns),
+                          "results": RESULTS}, ensure_ascii=False, indent=2))
+        return 0 if not fails else 1
+
+    print("=" * 70)
+    print(f"DualGuard 环境自检    {WORKSPACE}")
+    print("=" * 70)
+    order = {"FAIL": 0, "WARN": 1, "OK": 2, "INFO": 3}
+    for r in sorted(RESULTS, key=lambda x: order[x["level"]]):
+        print(f"[{r['level']:<4}] {r['item']:<20} {r['detail']}")
+        if r["fix"]:
+            print(f"         +- {r['fix']}")
+    print("-" * 70)
+    print(f"结果：{len(fails)} 个致命、{len(warns)} 个警告")
+    if fails:
+        print("→ 先解决 FAIL，否则跑不起来。")
+    elif warns:
+        print("→ 能跑，但能力打折；按 WARN 的建议补。")
+    else:
+        print("→ 齐了，可以开始。")
+    return 0 if not fails else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
