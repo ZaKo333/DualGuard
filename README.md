@@ -1,4 +1,4 @@
-# DualGuard · 声影鉴真
+﻿# DualGuard · 声影鉴真
 
 > 会议里对方的画面和声音，实时刻出来：**视频给一个结论、音频给一个结论**，各自独立。
 > 判不了就写"证据不足"，绝不假装"真人"。
@@ -27,7 +27,7 @@
 |---|---|---|---|
 | 源码（client / server / shared / tools / configs） | ✅ 128 文件 | —— | —— |
 | YuNet 人脸检测模型 227KB | ✅ | 找不到人脸，ROI 退化 | 自带，不用管 |
-| **上游套件 `鉴真模型/`、`鉴真模型2/`** | ❌ 各 2.4GB | **10091 起不来，只剩演示模式（假分数）** | 见 §六；或放同级目录后用 `SHENYING_SUITE_ROOT` 指过去 |
+| **上游套件 `鉴真模型/`、`鉴真模型2/`** | ❌ 各 2.4GB | **10091 起不来，只剩演示模式（假分数）** | 见 §六；或放别处后用 `SHENYING_SUITE_ROOT` 指过去 |
 | `secrets.bat` | ❌ 只有 `secrets.sample.bat` | 用默认 `dev-token`；连上游 401/403 | 复制模板改名填真实值（**别提交**） |
 | 客户端 exe `dist/` 191MB | ❌ | 得自己打包（`packaging\client.spec`） | 或直接 `启动客户端.bat` 从源码起 |
 | 基线样本 `鉴真基线测试/视频/` 186MB | ❌ | 跑不了基线标定复现 | **含真人脸+声音，属生物特征，决定不公开**；自己用 `tools/record_take.py` 录 |
@@ -257,7 +257,7 @@ powershell -ExecutionPolicy Bypass -File tools\make_release.ps1
 powershell -ExecutionPolicy Bypass -File install_from_release.ps1
 ```
 
-它会逐个分卷核对 SHA256 → 拼回压缩包 → 解到正确位置（套件放仓库同级，exe 放 `素材与源码/dist`）→ 缺 `secrets.bat` 就生成 → 跑 `check_env.py` 复检。
+它会逐个分卷核对 SHA256 → 拼回压缩包 → 解到正确位置（套件放仓库根，exe 放 `素材与源码/dist`）→ 缺 `secrets.bat` 就生成 → 跑 `check_env.py` 复检。
 只想查下载有没有坏：加 `-VerifyOnly`，只校验不落盘。
 
 样本视频**永远不发布**：真人画面与声音是生物特征，跟着仓库或 Release 传出去等于替他们发布人脸库。需要就跟负责人要。
