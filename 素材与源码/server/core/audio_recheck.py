@@ -1,4 +1,4 @@
-﻿"""音频复核器：把人声片段低频送进 tropa（上游 /api/v1/detect/voice）。
+"""音频复核器：把人声片段低频送进 tropa（上游 /api/v1/detect/voice）。
 
 设计与人脸复核器（`server/core/recheck.py`）对齐，但参数不同，原因是模型不同：
 
@@ -285,7 +285,7 @@ class AudioRechecker:
     def __init__(self, backend: AudioRecheckBackend, *, window_s: float = 4.04,
                  interval_s: float = 6.0, min_new_s: float = 2.0, timeout_s: float = 15.0,
                  min_voiced: float = 0.12, stale_s: float = 15.0, max_buffer_s: float = 9.0,
-                 silence_floor_dbfs: float = -55.0):
+                 silence_floor_dbfs: float = -55.0, hold_s: float = 5.0):
         self.backend = backend
         self.window_s = float(window_s)
         self.interval_s = float(interval_s)
@@ -304,6 +304,12 @@ class AudioRechecker:
         self._thread_alive = False
         self._latest: dict | None = None
         self._round_id = 0
+        # 最后一次收到 PCM 的时间。会议里对方闭嘴后客户端会按静音门控停发，但缓冲区里
+        # 还留着几十秒前的说话声——不复位就会每 6 秒拿同一段旧音频重算一次，界面上于是
+        # 出现"−240 dBFS 却 p=0.99"（实测踩到，别再靠 stale_s 兜底：它只管结果新旧，
+        # 不管"输入是不是还在更新"）。
+        self._last_recv = 0.0
+        self.hold_s = float(hold_s)
         self.stats = AudioRecheckStats()
 
     # ------------------------------------------------------------ 输入
@@ -315,6 +321,13 @@ class AudioRechecker:
             return
         self._buf = np.concatenate([self._buf, arr])[-self.max_samples:]
         self._since_last += arr.size
+        self._last_recv = time.time()
+
+    def _stale_input(self, now: float | None = None) -> bool:
+        """输入已经断流（静音门控在起作用）——此刻的"分数"是拿旧音频算的，不能当证据。"""
+        if not self._last_recv:
+            return True
+        return (now or time.time()) - self._last_recv > self.hold_s
 
     @property
     def buffered_s(self) -> float:
@@ -328,6 +341,8 @@ class AudioRechecker:
     def maybe_start(self) -> bool:
         if self.backend is None or not self.backend.available:
             return False
+        if self._stale_input():
+            return False                                   # 没在收新音频，别拿旧缓冲重算
         if self._buf.size < int(self.window_samples * 0.85):
             return False                                   # 不满 3.4s，模型也只会补零
         if self._since_last < int(self.min_new_s * SR):
@@ -416,7 +431,21 @@ class AudioRechecker:
         return out
 
     def p_now(self) -> float | None:
-        """当前可用的音频分：太旧就返回 None（旧结论不能冒充此刻）。"""
+        """当前可用的音频分：太旧、输入已断流、或此刻其实没声音，都返回 None。
+
+        第三条是 2026-11-30 补的：客户端静音门控每秒还会发一包"心跳"静音，所以
+        `_stale_input()` 判不出来（输入确实在更新，只是内容是零）；此时缓冲区尾部
+        全是静音，可上一次说话段的分还挂在 stale_s 里，界面上就是"−240 dBFS 却
+        p=0.95"，还会被融合当成"音频说它是 AI"。用尾部 1.5s 的电平兜住这一档。
+        """
+        if self._stale_input():
+            return None
+        tail = self._buf[-int(SR * 1.5):] if self._buf.size else self._buf
+        if tail.size == 0:
+            return None
+        rms = float(np.sqrt(np.mean(np.square(tail.astype(np.float32) / 32768.0))) + 1e-12)
+        if 20.0 * float(np.log10(rms)) < self.silence_floor_dbfs:
+            return None
         latest = self.latest()
         if not latest:
             return None

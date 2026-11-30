@@ -30,13 +30,16 @@ from .fusion import FusionConfig, Fuser, VoteGate
 from .liveness import LivenessGate, parse_frames
 from .recheck import Rechecker
 
-# 人脸短边低于这个像素就不该给"确定"的结论。这个阈值和客户端
-# `configs/client.yaml` 的 `capture.min_face_px` 保持同一个数：
-# 客户端用它提示用户，服务端用它标记"这一分仅供参考"。
-# 2026-11-29 从 96 提到 160：真实会议里 ROI 会随人走动在 160~420 之间跳，
-# 掉到 120~150 时判据分不清"分辨率不足"和"被磨皮"，于是把整段都报成"明显磨皮"。
-# 测不准就说测不准，比给个错档位强。
-SMALL_FACE_PX = 160
+# 人脸短边的两档门槛，和客户端 `configs/client.yaml` 的 `capture.min_face_px`
+# 保持同一个数：客户端用它提示用户，服务端用它标记"这一分仅供参考"。
+#
+# 90px：低于这个值就**不再做退化估计**，只标"分辨率过低、判定不可靠"。
+#   为什么不再往上抬：抬到 160 时大量真实会议帧被整段判"未评估"，用户看到的是
+#   "什么都没测"；90px 这条线以下的画面本来就没有可用证据，不如老实说测不出。
+# 160px：90~159 之间仍然测、仍然给分，但界面要提示"偏小、仅供参考"——
+#   不是不能判，是判错的代价更高。
+SMALL_FACE_PX = 90
+TINY_FACE_PX = 160
 
 
 @dataclass
@@ -58,6 +61,9 @@ class SessionStats:
     small_face_frames: int = 0
     # 脸太小以致于判不了退化档位的帧数（既不算清晰也不算被磨皮）
     grade_skipped: int = 0
+    # 画面静止超过阈值的帧数：这些帧不是"证据弱"，而是"这段画面根本不是实时的"
+    static_frames: int = 0
+    max_static_s: float = 0.0
     latency_ms: deque = field(default_factory=lambda: deque(maxlen=200))
 
     def snapshot(self) -> dict:
@@ -86,6 +92,8 @@ class SessionStats:
                                      / max(1, sum(self.grades.values())), 3)),
             "small_face_frames": self.small_face_frames,
             "grade_skipped": self.grade_skipped,
+            "static_frames": self.static_frames,
+            "max_static_s": round(self.max_static_s, 2),
         }
 
 
@@ -127,6 +135,9 @@ class Session:
         # 有状态后端（时序支路）要的两样东西：会话内单调递增的帧号，以及"上一帧被丢过"的标记。
         self._face_idx = 0
         self._gap_pending = False
+        # 画面静止秒数：客户端在缩放之前量 64x64 灰度帧间差，静止越久越大。
+        # 它是"物理事实"而不是模型猜测，所以单独一条判决轴（见 fusion.update 的 static_s）。
+        self._static_s = 0.0
         # 人脸后端若是"复核器档"，把本会话的复核器绑上去（窗口是会话私有的，
         # 所以绝不能绑到模块级共享的 analyzer 上）
         bind = getattr(self.chain.analyzer, "bind", None)
@@ -218,6 +229,11 @@ class Session:
         会让 `enter_hits=3` 在一个复核周期内就"连续命中"，告警节奏变成帧率节奏。
         """
         if not self.gate.due(time.time()):
+            # 静止判决不依赖复核轮次：它是物理事实，每一帧都成立。若只在"有票"时
+            # 才更新融合，画面彻底不动（模型也没分数）这条最该报的结论永远出不来。
+            if (self._static_s >= self.fuser.cfg.static_limit_s
+                    and not self.gate.has_pending()):
+                self._tick_static()
             return
         payload = self.gate.take()
         if payload is None:
@@ -225,6 +241,7 @@ class Session:
         fused, alert = self.fuser.update(
             payload.get("face"), payload.get("audio"), time.time(),
             quality=payload.get("quality") or quality,
+            static_s=self._static_s,
         )
         # 复核器只做一件事：轻量通道拿不准（grey/low）而重模型说"这是 AI"时，
         # 把这一轮升级成高危。反过来"重模型说真人"不降级——找不到伪造痕迹
@@ -240,6 +257,15 @@ class Session:
         self._last_fused = fused
         self._last_alert = alert
         self._votes += 1
+
+    def _tick_static(self) -> None:
+        """只凭"画面静止"给出一次判决（不占复核轮次，不计票数）。"""
+        fused, alert = self.fuser.update(
+            None, None, time.time(), static_s=self._static_s
+        )
+        fused["rounds"] = {"face": None, "audio": None}
+        self._last_fused = fused
+        self._last_alert = alert
 
     def _audio_p(self) -> float | None:
         """音频通道当前可用的分数。
@@ -257,33 +283,30 @@ class Session:
 
     @staticmethod
     def _face_region(img, meta: dict):
-        """退化估计只放在**人脸**上算。
+        """退化估计在**我们真正上传的那块图**上算，尺寸口径用人脸的真实短边。
 
-        ROI 是"人脸 + 边距 + 肩膀"，背景的硬边缘会把 `edge_density` 抬回清晰区，
-        磨皮就被量成"轻微平滑"（实测 beauty=18% 的靶子仍判档位 1）。客户端现在把
-        人脸框一起发上来，有框就只量框里那块。
+        两次踩坑，记录在此免得再翻：
+        1. 一开始拿整块 ROI（人脸+肩膀）算，背景硬边缘把 `edge_density` 抬回清晰区，
+           18% 磨皮的靶子还能被判"轻微平滑"；
+        2. 随后改成"把人脸框抠出来只量脸皮"——但 `_SIZE_BANDS` 是用 ROI 口径标定的，
+           只量脸皮读数掉到 0.02~0.05，2026-11-30 真实会议里真人被一路判"重度平滑"，
+           界面直接报"证据不足"。量尺换了却没换刻度，等于自欺。
+        现在：量上传的整块补丁（人脸 + 22% 边距），阈值沿用 ROI 口径（两者都带非皮肤
+        边缘，量级接近）；尺寸用 `meta.face_px`——那是检测器给的人脸短边，不是补丁短边
+        （补丁约 1.44 倍，混用会把 91px 的脸报成 131px，挑错阈值带）。
 
-        返回 `(裁剪图, 短边像素)`；量不了时返回 `None`：
-        脸太小的时候，"磨皮"和"分辨率不够"在频域里长得一模一样（实测同一个清晰
-        人脸缩到 66px，`hf_ratio` 直接掉到 0，会被判成重度磨皮）。
+        返回 `(图, 人脸短边像素)`；脸小于 `SMALL_FACE_PX` 返回 `None`（分辨率不够时，
+        "磨皮"和"看不清"在频域里长得一模一样，不能硬判）。
         """
-        box = meta.get("face_box")
-        if not box or not isinstance(box, (list, tuple)) or len(box) != 4:
-            return (img, min(img.shape[:2]))
         try:
-            x, y, w, h = (int(round(float(v))) for v in box)
+            face_px = int(float(meta.get("face_px") or 0))
         except (TypeError, ValueError):
-            return (img, min(img.shape[:2]))
-        H, W = img.shape[:2]
-        x = max(0, min(x, W - 1))
-        y = max(0, min(y, H - 1))
-        w = min(w, W - x)
-        h = min(h, H - y)
-        if w < 16 or h < 16:
-            return (img, min(img.shape[:2]))
-        if min(w, h) < SMALL_FACE_PX:
+            face_px = 0
+        if face_px <= 0:
+            face_px = int(min(img.shape[:2]))
+        if face_px < SMALL_FACE_PX:
             return None
-        return (img[y:y + h, x:x + w], min(w, h))
+        return (img, face_px)
 
     # 复核器要的是"能看清的脸"，不是"我们收到的 ROI"：上行 ROI 里人脸实测只有
     # 68px，直接送上游会被判 `code=2102 未检测到人脸`，复核永远拿不到分。
@@ -333,6 +356,19 @@ class Session:
     async def _on_face(self, frm: Frame) -> str:
         self.stats.frames_face += 1
         t0 = time.perf_counter()
+
+        # 画面静止秒数（客户端在缩放前量的帧间差累积）：物理事实，与模型分无关。
+        # **必须放在"人脸通道未接入"的提前 return 之前**——后端 off 时照样要能判非实时，
+        # 否则模型没接的时候这条最有力的证据就永远不生效。
+        try:
+            cur_static = float((frm.meta or {}).get("static_s") or 0.0)
+        except (TypeError, ValueError):
+            cur_static = 0.0
+        if cur_static > 0:
+            self._static_s = cur_static
+            self.stats.max_static_s = max(self.stats.max_static_s, cur_static)
+            if cur_static >= self.fuser.cfg.static_limit_s:
+                self.stats.static_frames += 1
 
         if not self.chain.available:
             self.stats.faces_no_result += 1
@@ -459,9 +495,18 @@ class Session:
                 face_px = 0
             if face_px:
                 face_payload["quality"]["face_px"] = face_px
+                # 两档：低于 90 说"判定不可靠"，90~159 说"偏小、仅供参考"。
+                # 前端拿 tier 决定文案，免得两边各自写一套阈值。
                 if face_px < SMALL_FACE_PX:
                     face_payload["quality"]["small_face"] = True
+                    face_payload["quality"]["face_tier"] = "too_small"
                     self.stats.small_face_frames += 1
+                elif face_px < TINY_FACE_PX:
+                    face_payload["quality"]["small_face"] = True
+                    face_payload["quality"]["face_tier"] = "small"
+                    self.stats.small_face_frames += 1
+                else:
+                    face_payload["quality"]["face_tier"] = "ok"
             # 回传帧号，方便对着客户端日志核对"这一分是哪一帧的"
             face_payload["frame_idx"] = meta.get("frame_idx")
         self._maybe_demo(face_payload, frm.seq)

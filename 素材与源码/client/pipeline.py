@@ -35,12 +35,19 @@ class Snapshot:
     fused_p: float | None = None
     fused_level: str = ""
     fused_state: str = ""
+    # 服务端判的"实时性"：live | static（画面静止，非实时采集）
+    fused_live: str = ""
+    # 这一轮真正参与加权的通道（服务端 basis）；音频低置信被排除时只剩 face
+    fused_basis: list[str] = field(default_factory=list)
+    audio_weak: bool = False
     # 对端画面退化档位：0 清晰 / 1 轻微平滑 / 2 明显磨皮或降噪；-1 表示还没收到
     degrade_grade: int = -1
     degrade_name: str = ""
     # 人脸短边像素（客户端量、服务端回显）：太小就别把分数当结论看
     face_px: int = 0
     small_face: bool = False
+    # "ok" / "small"(90~159px，偏小但可用) / "too_small"(<90px，判定不可靠)
+    face_tier: str = ""
     static_s: float = 0.0
     # 复核器（重模型）的第二意见：每 2s 一次，比逐帧分数慢但更稳
     recheck_p: float | None = None
@@ -121,7 +128,9 @@ class Pipeline:
             face_patch=bool(get(self.cfg, "capture.face_patch", True)),
             throttle_divisor=float(get(self.cfg, "capture.throttle_divisor", 3.0)),
             min_roi_px=int(get(self.cfg, "capture.min_roi_px", 160)),
-            min_face_px=int(get(self.cfg, "capture.min_face_px", 96)),
+            min_face_px=int(get(self.cfg, "capture.min_face_px", 90)),
+            tiny_face_px=int(get(self.cfg, "capture.tiny_face_px", 160)),
+            detect_every=int(get(self.cfg, "capture.detect_every", 3)),
         )
         if str(get(self.cfg, "audio.backend", "loopback")).lower() != "none":
             self.audio = AudioSource(
@@ -291,6 +300,7 @@ class Pipeline:
             self.snap.degrade_name = str(q.get("name") or "")
             self.snap.face_px = int(q.get("face_px") or 0)
             self.snap.small_face = bool(q.get("small_face"))
+            self.snap.face_tier = str(q.get("face_tier") or "")
         if audio.get("p_fake") is not None:
             self.snap.audio_p = audio.get("p_fake")
         # 人脸帧与音频帧的回包交替到达，融合结果只在"有判定"时更新，避免界面闪烁
@@ -298,6 +308,13 @@ class Pipeline:
             self.snap.fused_p = fused.get("ema") if fused.get("ema") is not None else fused.get("p")
             self.snap.fused_level = str(fused.get("level") or "")
             self.snap.fused_state = str(fused.get("state") or "")
+            # 非实时判决是独立的一条轴：分数可以低，画面却原地不动
+            self.snap.fused_live = str(fused.get("live") or "")
+            # basis/audio_weak 决定界面写"单模态"还是"双模态"：音频被判低置信
+            # 排除时它根本没进公式，不能算双模态
+            basis = fused.get("basis")
+            self.snap.fused_basis = [str(b) for b in basis] if isinstance(basis, list) else []
+            self.snap.audio_weak = bool(fused.get("audio_weak"))
         if fused.get("state") == "gated":
             self.snap.alerts += 1
         rc = obj.get("recheck")

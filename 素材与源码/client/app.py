@@ -127,11 +127,18 @@ class App:
             # 只在这条消息**刚进入** gated 时报一次：融合状态会跟着每一帧回包重复下发，
             # 逐条打会刷出几十行"告警"，把真正的告警淹掉。
             self.alerts += 1
-            basis = "+".join(fused.get("basis") or []) or "-"
+            basis_list = fused.get("basis") or []
+            basis = "+".join(basis_list) or "-"
+            # 静止告警与"合成"是两件事：一个是画面不是活的，一个是画面里是假的。
+            # 混成"判定为合成"会让人以为模型认出了伪造，其实模型根本没参与。
+            if fused.get("live") == "static":
+                verdict = fused.get("live_note") or "画面静止，非实时采集"
+            else:
+                verdict = fused.get("note") or "判定为合成"
             kind = "单模态" if fused.get("single_modal") else "双模态"
             print(f"[ALERT] seq={obj.get('seq')} fused={fused.get('ema')} "
                   f"face={self.last_face_p} audio={audio.get('p_fake')} "
-                  f"依据={basis} {kind} → {fused.get('note') or '判定为合成'}")
+                  f"依据={basis} {kind} → {verdict}")
 
     async def _report(self, seconds: float) -> None:
         t0 = time.perf_counter()

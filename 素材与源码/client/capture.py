@@ -35,6 +35,9 @@ class CaptureStats:
     video_throttled: int = 0
     # 当前 ROI 里最大人脸的短边（像素）：ROI 够大不代表脸够大，这个数决定"能不能判"
     face_px: int = 0
+    # 实际上行那块"脸+22% 边距"补丁的短边。只用于日志/排查，**不要拿它当人脸尺寸**：
+    # 它比 face_px 大约 1.44 倍，混用会把 91px 的脸报成 131px。
+    patch_px: int = 0
     # 人脸在**裁剪图**里的矩形（相对 ROI 左上角）。服务端要按它在脸上算退化，
     # 整块 ROI 里还带着肩膀和背景，背景边缘会把磨皮掩盖掉。
     face_box: tuple[int, int, int, int] | None = None
@@ -62,8 +65,14 @@ class VideoSource:
     # 送过去模型只会给"看不清"。宁可在检测框外多要一圈背景/肩膀，也别把脸裁成一小块。
     min_roi_px: int = 160
     # 人脸短边低于这个像素就别指望模型给准结论：此时仍然继续传（用户可能只是暂时
-    # 坐得远），但界面和服务端都会收到这个数，用来把结论标成"仅供参考"。
-    min_face_px: int = 96
+    # 坐得远），但界面和服务端都会收到这个数，用来把结论标成"判定不可靠"。
+    min_face_px: int = 90
+    # "偏小但可用"的上档：90~159 照常检测，只标"仅供参考"，不必让用户以为测不出来。
+    tiny_face_px: int = 160
+    # 自动定位抽帧：每 N 帧才跑一次人脸检测，其余帧沿用上一次的框。
+    # 12fps 下 N=3 = 每 0.25s 更新一次，布局切换/人走动都跟得上；而这是客户端单帧
+    # 最贵的一步（YuNet + 运动掩膜约 16ms），every=1 会稳定占掉约 1/5 个核。
+    detect_every: int = 3
     # 只传人脸本身（不传人头所在的整块 ROI）。实测同一张 AI 人像：原生 224 送 GenD
     # 得 0.77，经"整块 ROI→384 宽→q75"再放大回 224 只剩 0.23，比真人的 0.20 还低。
     # 关掉它就退回老行为（传整块 ROI），留着是为了能 A/B 复现这个结论。
@@ -274,7 +283,7 @@ class VideoSource:
                     if self._roi_cache is None:
                         from client.roi import RoiCache
 
-                        self._roi_cache = RoiCache(every=1)
+                        self._roi_cache = RoiCache(every=max(1, int(self.detect_every)))
                     if self._roi_norm is not None:
                         self._roi_norm = None  # 自动模式不用归一化坐标
                     box = self._roi_cache.feed(np.ascontiguousarray(buf[:, :, :3]))
@@ -290,10 +299,14 @@ class VideoSource:
                             self.stats.face_box = (fx - self.roi[0], fy - self.roi[1], fw, fh)
                         else:
                             self.stats.face_box = None
-                        if box.faces and box.face_px and box.face_px < self.min_face_px:
-                            # ROI 够大、脸太小：这是"人坐得远"或"格子本身小"，
-                            # 唯一诚实的做法是明确告诉用户结果不可靠，而不是照样给个分
-                            self.roi_note += f"（人脸仅 {box.face_px}px，偏小）"
+                        if box.faces and box.face_px and box.face_px < self.tiny_face_px:
+                            # 两档提示，和服务端 SMALL_FACE_PX(90) / TINY_FACE_PX(160) 对齐：
+                            # <90 明说判不了；90~159 照常检测但标"仅供参考"。
+                            self.roi_note += (
+                                f"（人脸仅 {box.face_px}px，分辨率过低、判定不可靠）"
+                                if box.face_px < self.min_face_px
+                                else f"（人脸 {box.face_px}px，偏小、仅供参考）"
+                            )
                     if box is not None and box.faces > 0:
                         self._miss = 0
                         self._throttle = False
@@ -327,9 +340,14 @@ class VideoSource:
                         y1 = min(bgr.shape[0], fy + fh + pad)
                         if x1 - x0 >= 64 and y1 - y0 >= 64:
                             bgr = np.ascontiguousarray(bgr[y0:y1, x0:x1])
-                            # 坐标随裁剪一起归零，服务端拿到的就是"人脸图 + (0,0,w,h)"
-                            self.stats.face_box = (0, 0, bgr.shape[1], bgr.shape[0])
-                            self.stats.face_px = int(min(bgr.shape[1], bgr.shape[0]))
+                            # 人脸框跟着换算到补丁内部，**不能写成 (0,0,w,h)**：
+                            # 那等于告诉服务端"整块补丁就是脸"，它会把肩膀和背景一起量进
+                            # edge_density，磨皮就被背景硬边缘盖住了。
+                            self.stats.face_box = (fx - x0, fy - y0, fw, fh)
+                            # 补丁短边单独记，别覆盖 face_px——face_px 是检测器给的
+                            # **人脸**短边，服务端拿它查 `_SIZE_BANDS`、界面上写"人脸 xxpx"，
+                            # 一旦写成补丁尺寸（约 1.44×）就会把 91px 的脸当 131px 报。
+                            self.stats.patch_px = int(min(bgr.shape[1], bgr.shape[0]))
                 else:
                     bgr = np.ascontiguousarray(buf[:, :, :3])
 
@@ -439,6 +457,7 @@ class VideoSource:
                     "w": int(bgr.shape[1]),
                     "h": int(bgr.shape[0]),
                     "face_px": int(self.stats.face_px),
+                    "patch_px": int(self.stats.patch_px),
                     "face_box": list(face_box) if face_box else None,
                     "static_s": round(float(self.stats.static_s), 2),
                 }))
@@ -552,8 +571,6 @@ class AudioSource:
                     pcm = (np.clip(mono, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
                     self.stats.audio_chunks += 1
                     self._push(pcm)
-        except Exception as e:  # noqa: BLE001
-            self.stats.last_error = f"音频采集失败：{type(e).__name__}: {e}"
         except Exception as e:  # noqa: BLE001
             self.stats.last_error = f"音频采集失败：{type(e).__name__}: {e}"
 

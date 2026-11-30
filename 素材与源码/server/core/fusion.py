@@ -19,6 +19,19 @@ class FusionConfig:
     exit_p: float = 0.55
     enter_hits: int = 3
     cooldown_s: float = 10.0
+    # 人脸证据更"硬"（融合边界/纹理是生成器的硬伤），音频更容易被降噪、
+    # 网络抖动、外放回声污染，所以压到 0.7/0.3。改这个要同步文档里的表格。
+    face_weight: float = 0.7
+    audio_weight: float = 0.3
+    # 音频单独"定案"的门槛，比人脸高得多。理由（2026-11-30 真实会议实测）：
+    # 同一个模型在干净数据上真人给 0.008，换到会议链路（H.264 + 回环 + 编码）真人却给
+    # 0.90~0.97——这是域失配，不是"这个人像 AI"。所以音频只有 ≥0.98 才允许当证据用，
+    # 0.90~0.97 一律按"低置信"处理：界面照样显示分数，但不参与融合、不推动告警。
+    audio_ai_threshold: float = 0.98
+    # 画面静止多久算"非实时"。真人摄像头永远有传感器噪声，帧间差不会贴着 0；
+    # AI 图冒充摄像头、截图回放、冻结帧的共同特征就是完全不动。
+    # 这是物理事实，不依赖模型，所以单独成一条判决轴（live），不混进 p_fake。
+    static_limit_s: float = 3.0
 
 
 @dataclass
@@ -28,6 +41,7 @@ class FusionState:
     alerted: bool = False
     last_alert_t: float = 0.0
     level: str = "unknown"  # unknown | low | grey | high
+    static_alerted: bool = False
     history: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -50,6 +64,7 @@ class Fuser:
         audio_p: float | None,
         now: float,
         quality: dict | None = None,
+        static_s: float = 0.0,
     ) -> tuple[dict, bool]:
         """返回 (融合结果 dict, 是否应当触发告警)。
 
@@ -58,6 +73,8 @@ class Fuser:
         `quality` 是退化估计（`server.core.degradation.estimate` 的输出）：对端开了
         美颜/降噪时，人脸分数本身不可信，这里按 `factor` 把分数往 0.5 拉，并把
         依据记进结果，界面据此显示"证据不足"而不是照常报高危。
+        `static_s` 是客户端量的"画面连续静止秒数"，超过 `static_limit_s` 直接判非实时；
+        这条与 p_fake 无关，属于独立的判决轴（live），见返回里的 `live` 字段。
         """
         factor = 1.0
         grade = 0
@@ -71,11 +88,41 @@ class Fuser:
         if face_p is not None and factor < 1.0:
             face_p = 0.5 + (float(face_p) - 0.5) * factor
 
+        static = float(static_s or 0.0) >= self.cfg.static_limit_s
+        # 复位放在最前面：下面几条路径都可能提前 return（比如"无分数、也不静止"），
+        # 复位若写在末尾，画面恢复流动那一条永远走不到，静止告警就只响一辈子一次。
+        if not static and float(static_s or 0.0) < self.cfg.static_limit_s * 0.5:
+            self.st.static_alerted = False
+
         src = {"face": face_p, "audio": audio_p}
+        # 音频低于"定案门槛"时不算证据：会议链路的域失配会让真人拿到 0.9+，
+        # 把它塞进加权平均等于用环境噪声指控人。分数仍然原样回给界面显示。
+        audio_weak = audio_p is not None and float(audio_p) < self.cfg.audio_ai_threshold
+        if audio_weak:
+            src["audio"] = None
         present = {k: v for k, v in src.items() if v is not None}
-        if not present:
+        if not present and not static:
             self.st.level = "unknown"
             return {"state": "insufficient", "basis": [], "note": "两路均未接入/无有效判定"}, False
+
+        if not present:
+            # 只有"画面静止"这一条证据：分数无所谓，结论照样给
+            out = {
+                "state": "gated" if not self.st.static_alerted else "ok",
+                "ema": None,
+                "level": "high",
+                "basis": ["static"],
+                "single_modal": True,
+                "hits": 0,
+                "need_hits": self.cfg.enter_hits,
+                "live": "static",
+                "live_note": f"画面静止 {float(static_s):.1f}s，非实时采集",
+                "static_s": round(float(static_s), 2),
+            }
+            alert = not self.st.static_alerted
+            self.st.static_alerted = True
+            self.st.level = "high"
+            return out, alert
 
         # 缺一路时给另一路降权：单模态结论不足以支撑红色告警
         if len(present) == 1:
@@ -84,8 +131,9 @@ class Fuser:
             basis = [k]
             single = True
         else:
-            # 加权平均：人脸伪造证据更"硬"（纹理/边界），音频更容易被噪声污染
-            fused = 0.6 * float(face_p) + 0.4 * float(audio_p)
+            # 加权平均：人脸伪造证据更"硬"（纹理/边界），音频更容易被噪声污染。
+            # 权重按实测压到 0.7/0.3（原来是 0.6/0.4，音频误报偏多）。
+            fused = self.cfg.face_weight * float(face_p) + self.cfg.audio_weight * float(audio_p)
             basis = ["face", "audio"]
             single = False
 
@@ -121,7 +169,18 @@ class Fuser:
             "single_modal": single,
             "hits": self.st.hits,
             "need_hits": need_hits,
+            "live": "static" if static else "live",
+            "static_s": round(float(static_s or 0.0), 2),
         }
+        if static:
+            # 非实时是独立判决：分数可以低，画面却在原地不动，那这段视频本身就不可信。
+            # 用边沿触发（静止→首次告警一次），恢复流动后才复位。
+            out["level"] = "high"
+            out["live_note"] = f"画面静止 {float(static_s):.1f}s，非实时采集"
+            out["note"] = "检测到画面静止：对方画面不是实时采集（静态图/回放/冻结帧）"
+            if not self.st.static_alerted:
+                alert = True
+                self.st.static_alerted = True
         if grade:
             # 界面上要能说清"为什么这次不像之前那么确信"
             out["degraded"] = {"grade": grade, "factor": round(factor, 3),
@@ -131,6 +190,13 @@ class Fuser:
             # 这个标记让界面把"正常"改口成"证据不足"，避免用户把沉默当结论。
             out["evidence"] = "weak"
             out["note"] = "画面被明显磨皮/降噪，本帧证据已衰减"
+        if audio_weak:
+            # 让界面能说清"这个音频分我看到了，但没拿它定案"
+            out["audio_weak"] = True
+            out["audio_weak_note"] = (
+                f"音频 p={float(audio_p):.3f} < {self.cfg.audio_ai_threshold:.2f}，"
+                "属会议链路噪声区，未参与判定"
+            )
         return out, alert
 
 
@@ -222,3 +288,8 @@ class VoteGate:
             "pending": sorted(self._pending),
             "voted": dict(self._voted),
         }
+
+    def has_pending(self) -> bool:
+        """有没有"还没投票"的新证据。静止判决要在没有新证据时也能出结论，
+        所以需要这个查询——否则 `due()` 一直 False，静止永远走不到融合。"""
+        return bool(self._pending)

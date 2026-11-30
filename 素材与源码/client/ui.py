@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
@@ -46,6 +47,47 @@ from PySide6.QtWidgets import (
 from client import consent
 from client.pipeline import Pipeline, Snapshot
 from shared.config import get, load_client
+
+
+class ElidedLabel(QLabel):
+    """单行标签，放不下时用"…"截断，绝不把窗口撑宽。
+
+    为什么需要它：音频卡片那行会把分数、解释、状态串在一条里
+    （`-240 dBFS · p=0.989（未参与判定…）（静音中…）`），QLabel 默认按整串
+    算 sizeHint，窗口就被这一行越拉越宽（2026-11-30 实测 996→1332px）。
+    截断而不是换行：这几行是"扫一眼"的信息，换行会把三张卡片的高度拉得不齐。
+    完整内容放在 tooltip 里，需要时鼠标停一下就能看全。
+    """
+
+    def __init__(self, text: str = "", parent=None) -> None:
+        super().__init__("", parent)
+        self._full = ""
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setMinimumWidth(0)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:  # noqa: N802 —— Qt 命名
+        self._full = text or ""
+        self.setToolTip(self._full)
+        self._apply()
+
+    def full_text(self) -> str:
+        return self._full
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802
+        super().resizeEvent(ev)
+        self._apply()
+
+    def _apply(self) -> None:
+        if not self._full:
+            super().setText("")
+            return
+        fm = self.fontMetrics()
+        avail = max(0, self.width() - 2)
+        if avail <= 0:
+            super().setText(self._full)
+            return
+        super().setText(fm.elidedText(self._full, Qt.ElideRight, avail))
 
 ACCENT = "#4fc3f7"
 OK = "#2ecc71"
@@ -659,16 +701,17 @@ class MainWindow(QMainWindow):
         f_frame, f_lay = self._card("人脸通道 p(合成)")
         self.face_val = QLabel("—")
         self.face_val.setObjectName("v")
-        self.face_sub = QLabel("未连接")
+        # 这几行内容不定长（分数 + 解释 + 状态），必须能截断，否则窗口被撑宽
+        self.face_sub = ElidedLabel("未连接")
         self.face_sub.setObjectName("k")
         f_lay.addWidget(self.face_val)
         f_lay.addWidget(self.face_sub)
         metrics.addWidget(f_frame)
 
         a_frame, a_lay = self._card("音频通道")
-        self.audio_val = QLabel("—")
+        self.audio_val = ElidedLabel("—")
         self.audio_val.setObjectName("v")
-        self.audio_sub = QLabel("未连接")
+        self.audio_sub = ElidedLabel("未连接")
         self.audio_sub.setObjectName("k")
         a_lay.addWidget(self.audio_val)
         a_lay.addWidget(self.audio_sub)
@@ -677,7 +720,7 @@ class MainWindow(QMainWindow):
         # 固定免责说明：不做成会消失的日志，因为它描述的是这台程序**一直**的判定方式。
         # 用户看到 0.9x 的数字时，必须同时看到"这是 3 秒一批的复核，不是逐帧"。
         self.banner = QLabel(
-            "AI 人脸鉴伪：3s 间隔复核，非逐帧实时判定；阈值为经验值，待数据集标定"
+            "人脸/音频都靠复核器（每 8~12 秒一批），不是逐帧实时判定；阈值为经验值，待数据集标定"
         )
         self.banner.setWordWrap(True)
         self.banner.setStyleSheet("color:#8a9199; font-size:11px; padding:2px 4px;")
@@ -686,7 +729,7 @@ class MainWindow(QMainWindow):
         s_frame, s_lay = self._card("融合判定")
         self.fused_val = QLabel("待监测")
         self.fused_val.setObjectName("v")
-        self.fused_sub = QLabel("")
+        self.fused_sub = ElidedLabel("")
         self.fused_sub.setObjectName("k")
         s_lay.addWidget(self.fused_val)
         s_lay.addWidget(self.fused_sub)
@@ -929,7 +972,13 @@ class MainWindow(QMainWindow):
                 self._last_src_t = now
                 fps_txt = f"{s.video_fps:.1f}fps" if s.video_fps > 0 else "启动中"
                 self.info(f"采集画面：{s.video_src} · {fps_txt}")
-        self.face_val.setText("未接入" if s.face_p is None else f"{s.face_p:.2f}")
+        # "未接入"只在真的没有后端时说。复核器（v2.1 起是默认后端）每 8 秒才出一次
+        # 结论，中间空窗期是正常的：写"未接入"会让人以为服务挂了（2026-11-30 实测误报）。
+        if s.face_p is None:
+            txt = "等待复核" if s.face_sent > 0 else "未接入"
+        else:
+            txt = f"{s.face_p:.2f}"
+        self.face_val.setText(txt)
         self.face_val.setStyleSheet(f"color:{self._heat(s.face_p)};")
         sub = f"发帧 {s.face_sent} · 回包 {s.replies} · RTT {s.rtt_ms:.0f}ms"
         if s.degrade_grade >= 1:
@@ -937,9 +986,12 @@ class MainWindow(QMainWindow):
             # 否则用户会把"证据不足"读成"对方很干净"
             sub += f" · 画面{s.degrade_name}，分数已下调"
         if s.small_face:
-            # 脸太小是另一回事：这时不是"证据被抹掉"，而是"根本看不清"，
-            # 分数只能是参考——不说这句，用户会把 0.9 当成定论
-            sub += f" · 人脸仅 {s.face_px}px，仅供参考"
+            # 两档分开说：<90px 是"根本看不清"，90~159px 是"偏小、分数只能当参考"。
+            # 不分档的话，用户会对 120px 的 0.9 和 60px 的 0.9 一视同仁。
+            if s.face_tier == "too_small" or (s.face_px and s.face_px < 90):
+                sub += f" · 人脸仅 {s.face_px}px，分辨率过低，判定不可靠"
+            else:
+                sub += f" · 人脸 {s.face_px}px 偏小，仅供参考"
         if s.static_s >= 3.0:
             # 真人镜头永远有噪声，画面完全不动只有三种可能：AI 图冒充摄像头、
             # 截图/录像回放、或者流断了。模型看不出伪造时，这条比分数有用。
@@ -950,30 +1002,71 @@ class MainWindow(QMainWindow):
         )
 
         dev = s.audio_device.split("(")[0][:22] or "—"
-        # 原始分与判定分必须同时可见：只显示打折后的 0.90，用户会以为模型只敢给这么高
+        # 大字那行只放"结论本身"（分数），把 dBFS 和解释挪到小字行。
+        # 原因：这行是 28px 大字号，塞进 dBFS + 分数 + 括注必然被截断成"（未参与…"，
+        # 读者看到的是一串省略号，反倒比不写更糟（2026-11-30 实测 996px 卡片撑不住）。
+        notes: list[str] = []
+        excluded = s.audio_weak or (bool(s.fused_basis) and "audio" not in s.fused_basis)
         if s.audio_p is not None:
-            val = f"{s.audio_dbfs:.0f} dBFS · p={s.audio_p:.3f}"
-            if s.fused_state and s.fused_p is not None and s.fused_p < s.audio_p - 0.002:
-                val += f"（判定用 {s.audio_p * 0.9:.3f}）"
+            val = f"p={s.audio_p:.3f}"
+            if excluded:
+                # 音频被融合排除时（会议域未标定 / 低置信），不能写"判定用 x.xxx"——
+                # 那个数根本没进公式，写出来等于暗示它影响了结论。
+                notes.append("未参与判定（会议域待标定）")
+            elif s.fused_state and s.fused_p is not None and s.fused_p < s.audio_p - 0.002:
+                notes.append(f"判定用 {s.audio_p * 0.9:.3f}")
+            # 此刻没声音、手上还有分：这个分来自几秒前的说话段（服务端 hold 5s）。
+            # 不标出来，用户会拿"这会儿没人说话"去质疑这个 0.99。
+            if s.audio_dbfs <= -50:
+                notes.append("静音中，这是上一次说话段的分")
         else:
-            val = f"{s.audio_dbfs:.0f} dBFS"
+            # 没有分数时不要把上一轮的数字留着：静音段客户端不发音频，服务端也已把
+            # 陈旧结论摘掉（input hold），这里就直说"无声音"，别让人以为还在分析。
+            val = "无声音" if s.audio_dbfs <= -50 else f"p=—"
+            if s.audio_dbfs <= -50:
+                notes.append("音频通道未参与判定")
         self.audio_val.setText(val)
         self.audio_val.setStyleSheet(f"color:{OK if s.audio_dbfs > -50 else MUTED};")
-        self.audio_sub.setText(f"{dev} · 门控跳过 {s.audio_gated}" if s.audio_gated else dev)
+        head = f"{s.audio_dbfs:.0f} dBFS · {dev}"
+        if s.audio_gated:
+            head += f" · 门控跳过 {s.audio_gated}"
+        self.audio_sub.setText(" · ".join([head, *notes]))
 
-        if s.fused_state in ("ok", "watching", "gated"):
-            word = {"low": "正常", "grey": "可疑", "high": "高危"}.get(s.fused_level, "—")
-            color = {"low": OK, "grey": WARN, "high": BAD}.get(s.fused_level, MUTED)
+        if s.fused_live == "static":
+            # 非实时是独立判决：分数可能一片正常，但画面根本不动——此时
+            # "正常"是最危险的读法，所以盖掉上面所有分数结论。
+            self.fused_val.setText("非实时")
+            self.fused_val.setStyleSheet(f"color:{BAD};")
+            self.fused_sub.setText(
+                f"画面静止 {s.static_s:.1f}s，对方画面不是实时采集（静态图/回放/冻结帧）"
+            )
+        elif s.fused_state in ("ok", "watching", "gated"):
+            # 灰区不叫"可疑"。理由（2026-11-30 真机）：同一位真人，人脸复核在 0.31~0.77
+            # 之间来回，正好落进灰区；写"可疑"等于用模型的抖动给人扣帽子。灰区真正的
+            # 含义是"这个模型在这一档给不出判断"，所以如实写"未定"，把分数留给用户看。
+            word = {"low": "正常", "grey": "未定", "high": "高危"}.get(s.fused_level, "—")
+            color = {"low": OK, "grey": MUTED, "high": BAD}.get(s.fused_level, MUTED)
             # 退化联动：重度磨皮下 "low" 只代表"没看见证据"，不代表"看见清白"。
             # 直接写"正常"会让人以为已经验过且没问题——这是最危险的一种误读。
             if s.fused_level == "low" and s.degrade_grade >= 2:
                 word, color = "证据不足", MUTED
             self.fused_val.setText(word if s.fused_state != "gated" else "告警")
             self.fused_val.setStyleSheet(f"color:{BAD if s.fused_state == 'gated' else color};")
-            base = (f"融合 p={'-' if s.fused_p is None else round(s.fused_p, 2)} · "
-                    f"{'双模态' if s.face_p is not None and s.audio_p is not None else '单模态'}")
+            # 口径必须跟服务端的 basis 走：音频被判低置信排除时，界面还写"双模态"
+            # 就是在骗人——那一路根本没进公式（2026-11-30，audio_ai_threshold 上线后暴露）。
+            if s.fused_basis:
+                kind = "双模态" if {"face", "audio"} <= set(s.fused_basis) else "单模态"
+            else:
+                kind = "双模态" if s.face_p is not None and s.audio_p is not None else "单模态"
+            base = (f"融合 p={'-' if s.fused_p is None else round(s.fused_p, 2)} · {kind}")
+            if s.audio_weak:
+                # 音频卡片已经把"未参与"写在分旁边了，这里不再重复一句——
+                # 融合行也要留给分数、模态和复核结论，重复会把它挤成省略号。
+                pass
             if s.fused_level == "low" and s.degrade_grade >= 2:
                 base += " · 画面被抹平，本帧不足以判断"
+            if s.fused_level == "grey":
+                base += f" · 分数落在灰区（{s.fused_p and round(s.fused_p, 2)}），未达告警门槛 {0.80:.2f}"
             # 复核是"第二意见"：慢（每 2s 一次）但更稳。必须带年龄，否则 8 秒前的
             # 结论会被当成此刻的判断——那正是最容易误导人的地方。
             if s.recheck_verdict:
@@ -997,8 +1090,16 @@ class MainWindow(QMainWindow):
             extra = ""
             if s.degrade_grade >= 1:
                 extra = f"\n注意：对方画面{s.degrade_name}，本条结论的可靠性已下调。"
-            self.alert.flash(f"融合概率 {s.fused_p} · 人脸 {s.face_p} · 音频 {s.audio_p}{extra}\n"
-                             f"请暂停核对对方身份，不要仅凭此结论做判断。")
+            if s.fused_live == "static":
+                # 非实时与"合成"是两件事，别混成一句：一个是画面不是活的，
+                # 一个是画面里的内容是假的。混在一起会让用户分不清该重连还是该怀疑。
+                self.alert.flash(
+                    f"画面静止 {s.static_s:.1f}s：对方画面不是实时采集\n"
+                    f"（静态图 / 录像回放 / 冻结帧）。请让对方动一下或有线人确认。"
+                )
+            else:
+                self.alert.flash(f"融合概率 {s.fused_p} · 人脸 {s.face_p} · 音频 {s.audio_p}{extra}\n"
+                                 f"请暂停核对对方身份，不要仅凭此结论做判断。")
             self.info(f"[ALERT] 第 {s.alerts} 次触发红色告警")
 
         if s.note and not s.note.startswith("[MOCK]"):
@@ -1040,10 +1141,23 @@ def main() -> int:
     ap.add_argument("--autostart", action="store_true", help="启动即开始监测（打包冒烟测试用）")
     ap.add_argument("--i-consent", action="store_true",
                     help="自动化测试用：跳过授权弹窗并记录同意（人跑界面时不要加这个参数）")
+    ap.add_argument("--services", action="store_true",
+                    help="顺便拉起整套服务（在一个控制台窗口里），服务已在跑时不动")
     args = ap.parse_args()
     log_path = setup_logging()
     log.info("==== 启动 %s ====", "packaged" if getattr(sys, "frozen", False) else "source")
-    log.info("参数 title=%r autostart=%s i_consent=%s", args.title, args.autostart, args.i_consent)
+    log.info("参数 title=%r autostart=%s i_consent=%s services=%s",
+             args.title, args.autostart, args.i_consent, args.services)
+    svc_msg = ""
+    if args.services:
+        # 服务没起时界面照样能打开，只是连不上；与其让人对着"未接入"猜，不如自己拉起来。
+        from shared.svc_launch import ensure_services
+
+        ok, why = ensure_services(log=lambda m: log.info("[服务] %s", m))
+        svc_msg = {
+            "already": "服务端已在运行，直接连接。",
+            "spawned": "已打开服务窗口：上游要加载 2.4GB 权重，约 60~90 秒就绪；现在点「开始监测」会自动重连，就绪后自己接上。",
+        }.get(why, why)
     if args.i_consent and not consent.is_accepted():
         consent.save_accepted({"server": str(get(load_client(), "server.url", "")), "via": "cli"})
         log.info("已按 --i-consent 记录授权：%s", consent.consent_path())
@@ -1051,6 +1165,8 @@ def main() -> int:
     app = QApplication(sys.argv[:1])
     app.setFont(QFont("Microsoft YaHei UI", 9))
     win = MainWindow(load_client(), prefer_title=args.title, autostart=args.autostart)
+    if svc_msg:
+        win.info(f"[服务] {svc_msg}")
     win.show()
     log.info("日志文件：%s", log_path)
     return app.exec()
