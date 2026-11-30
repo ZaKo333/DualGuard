@@ -56,3 +56,6 @@ desktop.ini
 
 # 会话原文与协作存档只留在本地
 鉴真基线测试/AI声音人脸鉴别.md
+# ---- Release artifacts (4.9GB, generated locally, never committed) ----
+release/
+release_test/

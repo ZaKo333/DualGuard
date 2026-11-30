@@ -231,6 +231,39 @@ python tools\baseline_run.py --input ..\鉴真基线测试\视频 --url http://1
 
 ---
 
-## 九、许可
+## 九、发版：Release 附件怎么打
+
+上游套件 4.7GB + 客户端 191MB，都超过 GitHub 对仓库的大小限制，所以**不放在仓库里**，走 Release 附件。
+
+打（维护者，一条命令）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\make_release.ps1
+```
+
+产出在 `release/`，可以直接拖到 Release 页面上传：
+
+| 文件 | 说明 |
+|---|---|
+| `DualGuard-suite.zip.001/.002/.003` | 鉴真模型/ + 鉴真模型2/，按 1900MB 切卷（有 7-Zip 时改用 `.7z.001`） |
+| `DualGuard-client-exe.zip` | 素材与源码/dist，含 ShenYingGuard.exe |
+| `install_from_release.ps1` | 装的时候用它，团队不需要装 7-Zip |
+| `SHA256SUMS.txt` / `MANIFEST.json` | 分卷哈希与清单，装之前自动核对 |
+| `使用说明.md` | 跟着附件一起发出去的说明书 |
+
+装（拿到附件的人，也一条命令）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install_from_release.ps1
+```
+
+它会逐个分卷核对 SHA256 → 拼回压缩包 → 解到正确位置（套件放仓库同级，exe 放 `素材与源码/dist`）→ 缺 `secrets.bat` 就生成 → 跑 `check_env.py` 复检。
+只想查下载有没有坏：加 `-VerifyOnly`，只校验不落盘。
+
+样本视频**永远不发布**：真人画面与声音是生物特征，跟着仓库或 Release 传出去等于替他们发布人脸库。需要就跟负责人要。
+
+---
+
+## 十、许可
 
 本项目自身代码 MIT（见 [LICENSE](LICENSE)）。上游模型：GenD（CLIP ViT-L/14 基座，MIT；训练集 FaceForensics++ 为研究许可，商用需自行评估）、tropa（wav2vec2 基座，Apache-2.0；训练数据未公开，精度可能偏乐观）。
