@@ -63,8 +63,11 @@ def main() -> int:
     check(abs(dg.shrink(0.9, 0) - 0.9) < 1e-9, "档位 0 不动分数", f"{dg.shrink(0.9, 0)}")
     check(dg.shrink(0.9, 2) < dg.shrink(0.9, 1) < 0.9, "档位越高分数越低",
           f"g1={dg.shrink(0.9, 1):.3f} g2={dg.shrink(0.9, 2):.3f}")
-    check(abs(dg.shrink(0.1, 2) - 0.26) < 1e-9, "低分向 0.5 抬起而不是压成 0",
-          f"shrink(0.1,2)={dg.shrink(0.1, 2)}")
+    # 2026-12-01 口径：2 档系数从 0.60 放宽到 0.85（"糊≠假"），期望值按常量算，
+    # 别再写死 0.26——那样每次调系数都要改测试，等于把测试当第二个真值来源。
+    want = 0.5 + (0.1 - 0.5) * dg.GRADE_FACTOR[2]
+    check(abs(dg.shrink(0.1, 2) - want) < 1e-9, "低分向 0.5 抬起而不是压成 0",
+          f"shrink(0.1,2)={dg.shrink(0.1, 2):.3f} want={want:.3f}")
 
     # --- 融合：同样的 face_p，退化帧不该推出同样高的融合分
     cfg = FusionConfig()
@@ -115,9 +118,11 @@ def main() -> int:
 
     f_weak = Fuser(cfg)
     r_weak, _ = f_weak.update(0.2, None, now=100.0, quality={"grade": 2, "factor": 0.5, "name": "x"})
-    check(r_weak.get("evidence") == "weak", "重度退化时结果带 evidence=weak",
+    # 2026-12-01 起不再叫 evidence=weak：糊会被模型读成"合成"，再因为它把分数判成
+    # 不可信就是罚两次。现在标 soft（提示项），结论仍由特征检测主导。
+    check(r_weak.get("evidence") == "soft", "重度退化时结果带 evidence=soft",
           str(r_weak.get("evidence")))
-    check("证据" in (r_weak.get("note") or ""), "并给出可读原因", str(r_weak.get("note")))
+    check("偏软" in (r_weak.get("note") or ""), "并给出可读原因", str(r_weak.get("note")))
     f_mild = Fuser(cfg)
     r_mild, _ = f_mild.update(0.2, None, now=100.0, quality={"grade": 1, "factor": 0.85, "name": "x"})
     check("evidence" not in r_mild, "轻微平滑不标 weak（只是打折，不是不可判）", str(r_mild.keys()))
