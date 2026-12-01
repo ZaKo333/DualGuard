@@ -87,7 +87,10 @@ def main() -> int:
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--url", default="http://127.0.0.1:20091/api/v1/detect/cascade")
     ap.add_argument("--fps", type=float, default=2.0)
+    # 默认写固定文件名；全量跑时用 --out 另存，别把之前 82 条的初版覆盖掉
+    ap.add_argument("--out", default=str(OUT))
     args = ap.parse_args()
+    out_path = Path(args.out)
 
     key = read_key()
     if not key:
@@ -153,11 +156,12 @@ def main() -> int:
                   f"face={row['face_px']}px p50={row['p50']:.3f} p75={row['p75']:.3f}")
 
     if rows:
-        with OUT.open("w", newline="", encoding="utf-8-sig") as f:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with out_path.open("w", newline="", encoding="utf-8-sig") as f:
             w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             w.writeheader()
             w.writerows(rows)
-        print(f"\n[ok] {len(rows)} 条 → {OUT}")
+        print(f"\n[ok] {len(rows)} 条 → {out_path}")
         print("\n按工具汇总（p75）：")
         for tool in sorted({r["tool"] for r in rows}):
             v = sorted(r["p75"] for r in rows if r["tool"] == tool)
