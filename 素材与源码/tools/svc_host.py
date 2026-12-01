@@ -238,7 +238,11 @@ def build_services(args: argparse.Namespace) -> tuple[list[Svc], dict[str, str]]
     else:
         svcs.append(Svc(
             "上游 rh-ai-detector（视觉+音频）", "up", det, [py_rhai, "app.py"],
-            {**with_threads, "RHAI_API_KEY": key, "RHAI_PORT": str(port_face)},
+            {**with_threads, "RHAI_API_KEY": key, "RHAI_PORT": str(port_face),
+             # 上游的判定线：默认 0.90（v2.1 出厂值），从 secrets.bat 可覆盖，
+             # 用于做 0.90 vs 0.942 的对照实验，不必改上游源码。
+             **({"RHAI_HEAVY_THRESHOLD": str(secrets.get("RHAI_HEAVY_THRESHOLD"))}
+                if secrets.get("RHAI_HEAVY_THRESHOLD") else {})},
             "svc_genD.log",
         ))
 
