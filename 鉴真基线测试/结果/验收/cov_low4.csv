@@ -1,0 +1,5 @@
+file,group,status,frames,fps,detect_ratio,face_px,motion_energy,mouth_motion,yaw_proxy,yaw_spread,mean_db
+FR-dlc-na-p06-x-6f0acc.mp4,FR,ok,336,11.35,1.0,375.282,8.859,8.076,0.019,0.051,-16.4
+FR-dlc-na-p04-x-36e3ac.mp4,FR,ok,336,11.35,1.0,276.391,4.289,4.379,-0.027,0.027,-16.8
+FF-dlc-gptsov-p04-s2-c0fcae.mp4,FF,ok,228,11.35,1.0,295.603,4.077,5.497,-0.035,0.023,-17.4
+F_p01_on_p04_voicep02_seg2.mp4,F_换脸换声,ok,239,12.0,0.992,299.459,4.305,5.457,-0.022,0.023,-17.4

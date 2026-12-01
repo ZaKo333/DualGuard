@@ -26,11 +26,11 @@ TOOLS = ROOT / "tools"
 PY = sys.executable
 TIMEOUT_S = 600
 
-# 已知会红、且原因已记录的脚本：不算失败，但要显眼地挂在最后一行，
-# 免得有人以为"全绿"就等于"活体链路没问题"。
-KNOWN_RED = {
-    "test_liveness_flow": "ACTIONS_PER_CHALLENGE=1 之后用例没跟上（活体已停用，待定口径）",
-}
+# 已知会红、且原因已记录的脚本：不算失败，但要显眼地挂在最后一行。
+# 2026-12-01 起为空——`test_liveness_flow` 已按"动作数由 ACTIONS_PER_CHALLENGE 决定"
+# 的口径改过（活体不在产品链路，测试只保证服务还能跑），现在 20/20 全绿。
+# 若以后又出现"确实是已知问题"的红，把条目加回来并写清原因，别直接放宽断言。
+KNOWN_RED: dict[str, str] = {}
 
 
 def discover(filters: list[str]) -> list[Path]:

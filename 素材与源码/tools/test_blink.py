@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -115,6 +116,97 @@ def main() -> int:
     tr = BlinkTracker(fps=fps, window_s=30.0)
     feed(tr, [100.0] * int(fps * 25))
     check("看清了但没眨=none", tr.state()["state"] == "none", str(tr.state()))
+
+    # 14. 整体位移（手机举着拍、画面抖）不能算眨眼：绝对能量会跟着抖，
+    #     比值（眼区 / 脸颊参照带）必须基本不变。这是 2026-12-01 用户实测的假阳性。
+    def face_frame(shift_y: int = 0, blink: bool = False) -> tuple[np.ndarray, list, tuple]:
+        """合成一张"脸"：眼区横纹（睫毛/眼睑）、脸颊竖纹（参照带），整体亮度渐变。
+
+        `blink=True` 表示闭眼：**把眼纹抹平**（真实闭眼是边缘消失），不是单纯调暗
+        ——调暗会改变条纹与背景的对比方向，|Sobel| 反而不会降。
+        """
+        img = np.full((160, 160), 120, dtype=np.uint8)
+        for x in range(30, 130, 8):
+            img[95:150, x:x + 3] = 170
+        if not blink:
+            for y in range(52, 66, 4):
+                img[y:y + 2, 40:120] = 210
+        eyes = [(60, 58), (100, 58)]
+        rect = (30.0, 20.0, 100.0, 130.0)
+        if shift_y:
+            img = np.roll(img, shift_y, axis=0)
+            if shift_y > 0:
+                img[:shift_y, :] = 120
+            else:
+                img[shift_y:, :] = 120
+            # 关键：真实检测器会把框/关键点一起移过去，测试里也必须一起移
+            eyes = [(x, y + shift_y) for x, y in eyes]
+            rect = (rect[0], rect[1] + shift_y, rect[2], rect[3])
+        return img, eyes, rect
+
+    base, eyes, rect = face_frame()
+    e0 = eye_energy(base, eyes, rect)
+    moved = [eye_energy(*face_frame(shift_y=s)) for s in (1, 2, 1, 2, 1)]
+    ratio_max = max(moved) / max(e0, 1e-6)
+    ratio_min = min(moved) / max(e0, 1e-6)
+    check(
+        "整体位移不改变比值",
+        0.90 <= ratio_min and ratio_max <= 1.10,
+        f"比值在 {ratio_min:.2f}~{ratio_max:.2f}（应贴近 1.0）",
+    )
+    # 喂进追踪器：抖动序列不该产生任何一次"眨眼"
+    tr = BlinkTracker(fps=fps, window_s=30.0)
+    for i in range(int(fps * 20)):
+        tr.push(eye_energy(*face_frame(shift_y=(i % 4) - 1)))
+    check("手持抖动不报眨眼", tr.state()["count"] == 0, str(tr.state()))
+
+    # 15. 真眨眼（眼纹消失、脸颊不动）仍然要记 1 次
+    tr = BlinkTracker(fps=fps, window_s=30.0)
+    for _ in range(int(fps * 3)):
+        tr.push(eye_energy(*face_frame()))
+    for _ in range(2):
+        tr.push(eye_energy(*face_frame(blink=True)))
+    for _ in range(int(fps * 2)):
+        tr.push(eye_energy(*face_frame()))
+    check("真眨眼仍记 1 次", tr.state()["count"] == 1, str(tr.state()))
+
+    # 16. 没有脸框时退回绝对能量（老行为），不抛异常
+    check("缺脸框仍可用", eye_energy(base, eyes) > 1.0, f"{eye_energy(base, eyes)}")
+
+    # 17. 位移估计：整体平移 3px 要估出来（眼框靠它跟随，否则会采到眉毛）
+    from shared.blink import estimate_shift, shift_eyes
+
+    base160 = np.full((160, 160), 120, dtype=np.uint8)
+    for y in range(52, 66, 4):
+        base160[y:y + 2, 40:120] = 210
+    for x in range(30, 130, 8):
+        base160[95:150, x:x + 3] = 170
+    moved = np.roll(base160, 3, axis=1)
+    moved[:, :3] = 120
+    small_a = cv2.resize(base160, (96, 96), interpolation=cv2.INTER_AREA)
+    small_b = cv2.resize(moved, (96, 96), interpolation=cv2.INTER_AREA)
+    dx, dy, ok = estimate_shift(small_a, small_b)
+    check("位移估计方向正确", ok and dx > 0.5 and abs(dy) < 1.5, f"dx={dx:.2f} dy={dy:.2f} ok={ok}")
+    eyes2, rect2 = shift_eyes([(60.0, 58.0), (100.0, 58.0)], (30.0, 20.0, 100.0, 130.0), 5.0, -2.0)
+    check("平移眼框一致", eyes2 == [(65.0, 56.0), (105.0, 56.0)] and rect2[:2] == (35.0, 18.0),
+          f"{eyes2} {rect2}")
+
+    # 18. 端到端模拟：手机每帧漂移 2px、脸本身不眨眼 → 锚定后仍应 0 次
+    tr = BlinkTracker(fps=fps, window_s=30.0)
+    eyes_cur = [(60.0, 58.0), (100.0, 58.0)]
+    rect_cur = (30.0, 20.0, 100.0, 130.0)
+    prev_small = None
+    for i in range(int(fps * 15)):
+        shift = 2
+        img_i = np.roll(base160, (i * shift) % 12, axis=1)
+        img_i[:, :(i * shift) % 12] = 120
+        small_i = cv2.resize(img_i, (96, 96), interpolation=cv2.INTER_AREA)
+        d_x, d_y, ok_i = estimate_shift(prev_small, small_i)
+        if ok_i:
+            eyes_cur, rect_cur = shift_eyes(eyes_cur, rect_cur, d_x * 160 / 96, d_y * 160 / 96)
+        prev_small = small_i
+        tr.push(eye_energy(img_i, eyes_cur, rect_cur))
+    check("漂移 15 秒不误报", tr.state()["count"] == 0, str(tr.state()))
 
     print(f"\n{'=' * 60}")
     print(f"PASS {len(PASS)} / {len(PASS) + len(FAIL)}")

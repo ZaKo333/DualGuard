@@ -1,0 +1,212 @@
+# -*- coding: utf-8 -*-
+"""本地端到端冒烟：一条命令验证"整条链路能不能在本机跑通"。
+
+不测准确率（那是 baseline_run 的事），只测**流程**：
+
+  服务起来了吗 → 上游可用吗 → 客户端连上了吗 → 帧在传吗
+  → 复核出结论了吗 → 频域/眨眼这些证据字段在吗
+
+为什么要有它：这套东西有 3 个进程、2 套端口、1 个 exe、若干配置档案，
+"跑通了"这三个字每次都要人工点一遍太贵，而且很容易漏掉某一环
+（比如服务端没重启、档案切了但端口还是旧的）。这个脚本把那些检查写死。
+
+用法：
+  python tools\\smoke_local.py                 # 标准冒烟（用合成靶子窗当采集源）
+  python tools\\smoke_local.py --title Hrgge    # 用真实会议窗
+  python tools\\smoke_local.py --with-audio     # 顺带播一段 wav 验证音频链路
+  python tools\\smoke_local.py --seconds 45     # 采集时长
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+OUT = ROOT / "out"
+LOG_OURS = OUT / "svc_ours.log"
+LOG_UP = OUT / "svc_genD.log"
+CLIENT_LOG = Path.home() / "AppData" / "Local" / "ShenYingGuard" / "client.log"
+EXE = ROOT / "dist" / "ShenYingGuard" / "ShenYingGuard.exe"
+
+results: list[tuple[bool, str, str]] = []
+
+
+def check(ok: bool, name: str, detail: str = "") -> bool:
+    results.append((bool(ok), name, detail))
+    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
+    return bool(ok)
+
+
+def read_secret(name: str) -> str:
+    """从 secrets.bat 读一个变量（gbk 编码，别用 utf-8 读，会乱码）。"""
+    p = ROOT / "secrets.bat"
+    if not p.exists():
+        return ""
+    txt = p.read_text(encoding="gbk", errors="replace")
+    m = re.search(rf'set\s+"{name}=([^"]*)"', txt)
+    return m.group(1) if m else ""
+
+
+def http_json(path: str, token: str, timeout: float = 5.0) -> dict | None:
+    req = urllib.request.Request(f"http://127.0.0.1:8000{path}")
+    req.add_header("Authorization", f"Bearer {token}")
+    req.add_header("X-API-Key", token)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError):
+        return None
+
+
+def port_listening(port: int) -> bool:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.4)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def ensure_services(py: str) -> bool:
+    """端口不在就把服务拉起来，最多等 120 秒。"""
+    if port_listening(8000) and port_listening(20091):
+        check(True, "服务已在运行（8000 + 20091 均监听）")
+        return True
+    print("[..] 端口未就绪，启动 svc_host（单窗口服务台）…")
+    creationflags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+    subprocess.Popen([py, str(ROOT / "tools" / "svc_host.py")],
+                     cwd=str(ROOT), creationflags=creationflags,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(60):
+        if port_listening(8000) and port_listening(20091):
+            check(True, "服务自启成功（120s 内就绪）")
+            return True
+        time.sleep(2)
+    return check(False, "服务自启", "等了 120 秒仍未就绪，看 out\\svc_*.log")
+
+
+def ensure_target(title: str) -> str:
+    """保证有一个可抓的采集源；返回实际用的 --title 关键词。"""
+    if not title.startswith("SY-SMOKE"):
+        return title
+    py = sys.executable
+    subprocess.Popen([py, str(ROOT / "tools" / "make_face_window.py"),
+                      "--seconds", "300", "--title", "SY-SMOKE-靶子"],
+                     cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(4)
+    check(True, "合成靶子窗已启动", "SY-SMOKE-靶子")
+    return "SY-SMOKE"
+
+
+def tail(path: Path, n: int = 400) -> str:
+    if not path.exists():
+        return ""
+    with path.open("r", encoding="utf-8", errors="replace") as f:
+        return "".join(f.readlines()[-n:])
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--title", default="SY-SMOKE", help="采集目标窗口标题关键词")
+    ap.add_argument("--seconds", type=int, default=32)
+    ap.add_argument("--with-audio", action="store_true")
+    args = ap.parse_args()
+
+    py = sys.executable
+    token = read_secret("SHENYING_TOKEN")
+    if not check(bool(token), "读到访问令牌", "secrets.bat: SHENYING_TOKEN"):
+        return 2
+
+    if not ensure_services(py):
+        return 2
+
+    info = http_json("/api/model-info", token)
+    face = (info or {}).get("face") or {}
+    audio = (info or {}).get("audio") or {}
+    fusion = (info or {}).get("fusion") or {}
+    check(bool(info), "服务端 /api/model-info 可访问")
+    # 字段就在 face/audio 顶层（`face.recheck.available` 那个形状是旧版，别照抄）
+    check(face.get("backend") == "recheck", "人脸后端 = recheck", str(face.get("backend")))
+    check(bool(face.get("available")), "人脸复核器可用（真打上游）", str(face.get("reason"))[:60])
+    check(bool(audio.get("available")), "音频复核器可用",
+          str((audio.get("config") or {}).get("url")))
+    check(bool(fusion), "融合参数已下发",
+          f"enter={fusion.get('enter_p')} exit={fusion.get('exit_p')} "
+          f"audio_ai={fusion.get('audio_ai_threshold')}")
+
+    title = ensure_target(args.title)
+    if not EXE.exists():
+        check(False, "找到客户端 exe", str(EXE))
+        return 2
+    subprocess.run(["taskkill", "/F", "/IM", "ShenYingGuard.exe"],
+                   capture_output=True, text=True)
+    mark = len(tail(LOG_OURS, 20000))
+    t0 = time.time()
+    subprocess.Popen([str(EXE), "--title", title, "--i-consent", "--autostart"])
+    print(f"[..] 客户端已启动，采集 {args.seconds} 秒…")
+    if args.with_audio:
+        wav = OUT / "speech_real_16k.wav"
+        if wav.exists():
+            subprocess.Popen([py, "-c",
+                              "import winsound,sys;winsound.PlaySound(sys.argv[1], winsound.SND_FILENAME)",
+                              str(wav)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            check(True, "已播放 wav（走回环）", wav.name)
+        else:
+            check(False, "找音频夹具", str(wav))
+    time.sleep(max(8, args.seconds))
+
+    # 判定"链路通了"看**服务端日志**：客户端 UI 的那几行写在窗口里、不进 log 文件，
+    # 之前照客户端日志查"会话/复核结论"全是空，是查错了地方。
+    ours = tail(LOG_OURS, 40000)[mark:]
+    spsl = re.findall(r"\[spsl\][^\n]+", ours)
+    check(bool(spsl), "服务端在跑人脸复核（有 [spsl] 输出）",
+          (spsl[-1][:80] if spsl else "—"))
+
+    # "复核出结论了吗"以 `/api/sessions` 的计数为准：会话统计里
+    # `recheck.runs/ok` 才是真的跑过一轮；日志里那句"复核结论"是客户端
+    # 打在**窗口日志窗格**里的，不进 client.log，照它查永远是空。
+    sess = http_json("/api/sessions", token) or {}
+    live = sess.get("live") or []
+    check(bool(live), "有活跃会话", (live[0].get("sid") if live else "—"))
+    if live:
+        s0 = live[0]
+        rc = s0.get("recheck") or {}
+        check(int(rc.get("runs") or 0) > 0, "复核器真的跑过（runs>0）",
+              f"runs={rc.get('runs')} ok={rc.get('ok')} p50={rc.get('latency_p50_ms')}ms")
+        check(int(s0.get("face_frames") or 0) > 0, "人脸帧在传",
+              f"{s0.get('face_frames')} 帧 / {s0.get('face_fps')} fps / {s0.get('kbps_in')} kbps")
+        check(int(s0.get("contract_errors") or 0) == 0, "契约零错误",
+              f"errors={s0.get('contract_errors')}")
+    # 音频：日志里 `[audio]` 只在上游真跑了一次之后才出现；静音时它本来就不该跑，
+    # 所以只在 `--with-audio` 下要求出现。
+    audios = re.findall(r"\[audio\][^\n]+", ours)
+    if args.with_audio:
+        check(bool(audios), "音频复核有输出（--with-audio）",
+              (audios[-1][:70] if audios else "—"))
+    else:
+        check(True, "音频链路（未播放音频，跳过判定）",
+              (audios[-1][:50] if audios else "本次无音频"))
+
+    ok = sum(1 for r in results if r[0])
+    print("\n" + "=" * 60)
+    print(f"{'本地链路打通' if ok == len(results) else '有环节没通'}　{ok}/{len(results)} 通过　"
+          f"用时 {time.time() - t0:.0f}s")
+    for good, name, detail in results:
+        if not good:
+            print(f"  [FAIL] {name} —— {detail}")
+    print("=" * 60)
+    return 0 if ok == len(results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

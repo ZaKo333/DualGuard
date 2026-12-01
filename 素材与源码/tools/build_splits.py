@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 from collections import defaultdict
 from pathlib import Path
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BASE = ROOT.parent / "鉴真基线测试"
 VIDEO = BASE / "视频"
 OUT = BASE / "splits.json"
+STATS_CSV = BASE / "统计" / "L0-批次统计.csv"  # 实测批次统计（tools/stats_l0_perframe.py 产出）
 
 GRADES = ("L0", "L1", "L2")  # 依次为"原始 / 轻磨皮 / 重磨皮+降噪"
 BASE_GRADE = "L0"
@@ -35,6 +37,58 @@ FPS_IN_VIDEO = 12.0  # record_take.py 请求的帧率；批数按它估，实际
 
 def unit_id(grade: str, kind: str, person: str, segment: int) -> str:
     return f"{grade}-{kind}-{person}-s{segment}"
+
+
+def load_measured() -> dict[str, dict]:
+    """读实测批次统计，返回 {unit_id: {batches, frames, fps, p75_median}}。
+
+    为什么需要它：`batches_per_unit` 原来是"段长 × 12fps ÷ 8"的**估算**，
+    而实测表是按 4fps 抽样跑出来的（28 秒段 = 14 批 = 112 帧）。
+    两个数差 3 倍不是谁错了，是**抽样率不同**——所以两个都记下来、并标明各自的 fps，
+    免得后面有人拿 14 去当"生产链路 28 秒只有 14 批"。
+    """
+    if not STATS_CSV.exists():
+        return {}
+    out: dict[str, dict] = defaultdict(lambda: {"batches": 0, "frames": 0, "sent": 0, "p75": []})
+    with STATS_CSV.open(encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            uid = (row.get("unit") or "").strip()
+            if not uid:
+                continue
+            rec = out[uid]
+            rec["batches"] += 1
+            for key, col in (("frames", "n_frames"), ("sent", "n_sent")):
+                try:
+                    rec[key] += int(row.get(col) or 0)
+                except ValueError:
+                    pass
+            try:
+                rec["p75"].append(float(row.get("p75") or "nan"))
+            except ValueError:
+                pass
+    return dict(out)
+
+
+def apply_measured(units: list[dict], measured: dict[str, dict]) -> list[str]:
+    """把实测值贴到 unit 上，并回报没测到的单元。"""
+    misses: list[str] = []
+    for u in units:
+        rec = measured.get(u["id"])
+        if not rec or not rec["batches"]:
+            u["batches_measured"] = None
+            u["sent_fps"] = None
+            u["returned_fps"] = None
+            misses.append(u["id"])
+            continue
+        u["batches_measured"] = rec["batches"]
+        secs = max(1e-6, float(u["seconds"]))
+        # 两个 fps 分开记：`sent_fps` 是我们**送进去**的抽样率（决定批数），
+        # `returned_fps` 是上游实际回分的帧率（8 帧发出只回 4 个分数，所以减半）。
+        u["sent_fps"] = round(rec["sent"] / secs, 2)
+        u["returned_fps"] = round(rec["frames"] / secs, 2)
+        vals = [v for v in rec["p75"] if v == v]  # 去 NaN
+        u["p75_median"] = round(sorted(vals)[len(vals) // 2], 4) if vals else None
+    return misses
 
 
 def collect() -> tuple[list[dict], list[dict], list[str]]:
@@ -115,12 +169,21 @@ def build_folds(units: list[dict]) -> list[dict]:
     return folds
 
 
-def validate(units: list[dict], folds: list[dict]) -> list[str]:
+def validate(units: list[dict], folds: list[dict], aux: list[dict] | None = None) -> list[str]:
     """任何一条不满足就报错——宁可生成失败，也不要放一份错的划分出去。"""
     errs: list[str] = []
     ids = [u["id"] for u in units]
     if len(ids) != len(set(ids)):
         errs.append("unit id 有重复")
+    # 辅助单元也要唯一：曾经 15 条 R1 都算出同一个 id，表面上"没有重复"
+    # （因为只查了主单元），实际 15 条被并成 1 条，台账与 splits 对不上。
+    if aux:
+        aids = [u["id"] for u in aux]
+        dup = sorted({i for i in aids if aids.count(i) > 1})
+        if dup:
+            errs.append(f"aux unit id 有重复（{len(aids)} 条里）：{dup[:3]}")
+        if set(ids) & set(aids):
+            errs.append(f"aux 与主单元 id 冲突：{sorted(set(ids) & set(aids))[:3]}")
     seen_test: dict[str, int] = {}
     for f in folds:
         inter = set(f["test"]) & set(f["train"])
@@ -153,8 +216,10 @@ def main() -> int:
     if not units:
         print("[FAIL] 没扫到任何主单元（看 视频/<档位>/*.json 是否存在）")
         return 2
+    measured = load_measured()
+    misses = apply_measured(units, measured)
     folds = build_folds(units)
-    errs = validate(units, folds)
+    errs = validate(units, folds, aux)
 
     persons = sorted({u["person"] for u in units})
     grades = sorted({u["grade"] for u in units})
@@ -166,6 +231,11 @@ def main() -> int:
             "n_folds": len(folds),
             "unit": "person × segment × grade",
             "stat_unit": f"batch({BATCH_FRAMES} frames)",
+            "batches_estimate_fps": FPS_IN_VIDEO,
+            "batches_measure_source": str(STATS_CSV.relative_to(BASE.parent)) if STATS_CSV.exists() else None,
+            # 算指标用哪一个：有实测就用实测（14 批/段 @4fps 送样）；
+            # 没有实测的单元只能退回估算（按 12fps），此时要在报告里注明口径。
+            "batch_count_used_for_metrics": "batches_measured" if measured else "batches_per_unit",
             "metrics": ["FPR@TPR=95%", "BPCER@FPR=1%"],
             "rules": [
                 "同一 person 的全部样本落在同一折，绝不跨集合",
@@ -181,6 +251,8 @@ def main() -> int:
             "units": len(units),
             "aux_units": len(aux),
             "batches": sum(u["batches_per_unit"] for u in units),
+            "batches_measured": sum(u["batches_measured"] or 0 for u in units),
+            "units_measured": sum(1 for u in units if u["batches_measured"]),
         },
         "persons": persons,
         "units": units,
@@ -208,6 +280,18 @@ def main() -> int:
     print(f"[OK] 已写 {OUT}")
     print(f"     人 {len(persons)}：{', '.join(persons)}")
     print(f"     档位 {grades}　单元 {len(units)}（批 {doc['counts']['batches']}）　辅助单元 {len(aux)}")
+    m = doc["counts"]["units_measured"]
+    if m:
+        sent = sorted({u["sent_fps"] for u in units if u["sent_fps"]})
+        ret = sorted({u["returned_fps"] for u in units if u["returned_fps"]})
+        print(f"     实测口径：{m}/{len(units)} 个单元有批次统计，送样 {sent} fps / 回分 {ret} fps，"
+              f"合计 {doc['counts']['batches_measured']} 批")
+        if sent and sent[0]:
+            print(f"     （`batches_per_unit` 按 {FPS_IN_VIDEO:g}fps 估算 = 实测 × {FPS_IN_VIDEO / sent[0]:.1f}；"
+                  f"两个数不是矛盾，是抽样率不同）")
+    if misses:
+        print(f"     未实测 {len(misses)} 个单元（跑 tools\\stats_l0_perframe.py 可补上）：{', '.join(misses[:4])}"
+              + (" …" if len(misses) > 4 else ""))
     for f in folds:
         print(f"     fold {f['fold']}: test={f['test_persons'][0]}  test {f['n_test']:2d} 条 / train {f['n_train']:2d} 条")
     if warns:

@@ -1,0 +1,78 @@
+# -*- coding: utf-8 -*-
+"""把一张图全屏铺在黑底上显示 N 秒，方便用手机拍"真正静止的拍屏样本"。
+
+用法：
+    python tools/show_image.py --image ..\鉴真基线测试\视频\R1\<xxx>.jpg --seconds 120
+
+为什么需要它：要验证"拍到的是照片"这条判据，样本必须**真的不动**——页面不滚、
+不播放、不缩放。用这个窗口显示，屏幕内容就是一张静止图，只剩下屏幕刷新与相机的
+拍频在动（摩尔纹闪烁），那是我们要的"照片"信号。
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import cv2
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QGuiApplication, QImage, QPixmap
+from PySide6.QtWidgets import QLabel, QWidget
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from shared.imgio import imread  # noqa: E402
+
+
+def to_qpix(img) -> QPixmap:
+    rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+    h, w, _ = rgb.shape
+    qimg = QImage(rgb.data, w, h, 3 * w, QImage.Format_RGB888).copy()
+    return QPixmap.fromImage(qimg)
+
+
+class Fullscreen(QLabel):
+    def __init__(self, pix: QPixmap, seconds: float, title: str):
+        super().__init__()
+        self.setWindowTitle(title)
+        self.setAlignment(Qt.AlignCenter)
+        self.setStyleSheet("background:#000;")
+        self.setWindowState(Qt.WindowFullScreen)
+        self.setCursor(Qt.BlankCursor)          # 别让鼠标停在画面上被拍进去
+        self._pix = pix
+        self._apply()
+        QTimer.singleShot(int(max(1.0, seconds) * 1000), self.close)
+
+    def _apply(self) -> None:
+        if self._pix.isNull():
+            return
+        self.setPixmap(self._pix.scaled(self.size(), Qt.KeepAspectRatio,
+                                        Qt.SmoothTransformation))
+
+    def resizeEvent(self, ev):                    # noqa: N802
+        super().resizeEvent(ev)
+        self._apply()
+
+    def keyPressEvent(self, ev):                  # noqa: N802
+        if ev.key() in (Qt.Key_Escape, Qt.Key_Q):
+            self.close()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--image", required=True)
+    ap.add_argument("--seconds", type=float, default=120.0)
+    args = ap.parse_args()
+    img = imread(Path(args.image))
+    if img is None:
+        print(f"[FAIL] 读不到 {args.image}")
+        return 1
+    app = QGuiApplication(sys.argv)
+    w = Fullscreen(to_qpix(img), args.seconds, "静帧靶子（Esc 退出）")
+    w.show()
+    print(f"已全屏显示 {args.image}（{img.shape[1]}x{img.shape[0]}），{args.seconds:.0f} 秒后自动关闭")
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

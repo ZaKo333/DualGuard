@@ -998,6 +998,10 @@ class MainWindow(QMainWindow):
             # 测不到 ≠ 没眨眼：侧脸、逆光、镜框挡眼、强降噪都测不到眼中心。
             # 这种情况必须显示"测不到"，否则等于凭空指控对方是静态图。
             sub += " · 眨眼测不到（眼睛常被遮或画面过暗）"
+        if s.recapture_state == "screen_like":
+            # 只作证据：平坦区高频偏高是"拍到屏幕"的物理迹象，但阈值来自单一对照样本，
+            # 所以写"疑似"，不参与"是否 AI"的打分。
+            sub += f" · 疑似拍到屏幕（平坦区高频 {s.recapture_hfr:.2f}）"
         if s.degrade_grade >= 1:
             # 对端开了美颜/降噪时，分数是被收缩过的，必须当场说清，
             # 否则用户会把"证据不足"读成"对方很干净"
@@ -1031,6 +1035,15 @@ class MainWindow(QMainWindow):
         # 原因：这行是 28px 大字号，塞进 dBFS + 分数 + 括注必然被截断成"（未参与…"，
         # 读者看到的是一串省略号，反倒比不写更糟（2026-11-30 实测 996px 卡片撑不住）。
         notes: list[str] = []
+        # 物理痕迹放最前面：它是最短、最想让人先看到的一条，排末尾会被
+        # "-240 dBFS · 门控跳过 58 · 判定用 0.899" 挤成省略号。
+        ev = s.audio_evidence or {}
+        if ev.get("state") in ("vocoder_strong", "vocoder_like"):
+            f = ev.get("features") or {}
+            tag = "疑似声码器/变声" if ev.get("state") == "vocoder_strong" else "声音偏合成"
+            notes.append(
+                f"{tag}（平坦度 {f.get('flatness')} · 相位 {f.get('phase_coh')}）"
+            )
         excluded = s.audio_weak or (bool(s.fused_basis) and "audio" not in s.fused_basis)
         if s.audio_p is not None:
             val = f"p={s.audio_p:.3f}"

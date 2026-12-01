@@ -1,4 +1,4 @@
-﻿# 活体上游补丁说明（h5-realhuman）
+# 活体上游补丁说明（h5-realhuman）
 
 > 目标：把我们对 `鉴真模型/RealHuman-Detection-Suite-v2.0` 的改动讲清楚，便于交付、复现、以及与上游仓库对账。
 > 原则：**只改必要处、只关开关不删代码、每处都能单独回滚**。
@@ -48,7 +48,7 @@ python app.py
 
 | 风险 | 影响 | 应对 |
 |---|---|---|
-| 上游升级 `action_liveness.py` 后补丁失效 | 可能重新出现死循环或闪光段，前端按"三段无闪光"实现会报错 | 升级后**必须先跑** `python tools\test_liveness_flow.py`（16/16）与一次真实 `POST /api/liveness/challenge` |
+| 上游升级 `action_liveness.py` 后补丁失效 | 可能重新出现死循环或闪光段 | 升级后**必须先跑** `python tools\test_liveness_flow.py`（现为 10/10）与一次真实 `POST /api/liveness/challenge`。⚠️ 2026-12-01 起该用例口径是"动作数由 `ACTIONS_PER_CHALLENGE` 决定、且不下发闪光"，**不再**断言固定三段——活体已不在产品链路（交人工判断），测试只保证服务还能跑 |
 | 忘记设 `RH_API_KEY`，服务从 `.env` 读自动生成的 key | 我方请求全 403，但**HTTP 往返成功**，若只看 `ok` 计数会误判"跑通了" | 一律看 `note` 与 `p_fake` 是否非空；服务端启动日志会打印探活结果 |
 | 回滚不同步（只回滚 P1 或只回滚 P3） | 死循环 / 前端缺段 | 见"回滚步骤 1"，两处成对修改 |
 | Windows 上 `send_signal(SIGTERM)` = TerminateProcess | 官方 `tests/run_all.py` 有 2~3 条"退出码 0"断言必红 | 已知平台差异，非功能缺陷，交付说明里要写明 |

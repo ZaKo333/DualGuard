@@ -28,11 +28,49 @@ EYE_HALF_W = 0.11
 EYE_HALF_H = 0.077
 
 
-def eye_energy(gray: np.ndarray, eyes) -> float:
+def _band_p90(gray: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> float:
+    h, w = gray.shape[:2]
+    x0, y0 = max(0, int(x0)), max(0, int(y0))
+    x1, y1 = min(w, int(x1)), min(h, int(y1))
+    if x1 - x0 < 6 or y1 - y0 < 4:
+        return float("nan")
+    roi = cv2.GaussianBlur(gray[y0:y1, x0:x1], (0, 0), 1.2)
+    return float(np.percentile(np.abs(cv2.Sobel(roi, cv2.CV_32F, 0, 1, ksize=3)), 90))
+
+
+def ref_energy(gray: np.ndarray, eyes, face_rect) -> float:
+    """取"眼睛以下、下巴以上"的一条带子作为参照能量（鼻梁/脸颊/胡须的纹理）。
+
+    为什么需要它：手机举着拍，画面一晃整块的竖边能量都会变，绝对值法会把
+    "手抖"数成眨眼（2026-12-01 实测：手持时 30 秒刷出十几次）。用
+    眼区能量 ÷ 脸颊能量，晃动时分子分母一起变、比值基本不动；真眨眼只有
+    分子掉，比值才下探。
+    """
+    if gray is None or not face_rect:
+        return float("nan")
+    try:
+        fx, fy, fw, fh = [float(v) for v in face_rect[:4]]
+    except Exception:  # noqa: BLE001
+        return float("nan")
+    if fw < 12 or fh < 12:
+        return float("nan")
+    # 眼睛高度由关键点给出：参照带取"眼下方 0.25~0.95 脸高"，避开眼睛本身
+    ey = float(np.mean([p[1] for p in eyes])) if eyes else fy + fh * 0.42
+    top = ey + 0.10 * fh
+    bot = fy + 0.95 * fh
+    if bot - top < 4:
+        top, bot = fy + 0.55 * fh, fy + 0.95 * fh
+    return _band_p90(gray, fx + 0.15 * fw, top, fx + 0.85 * fw, bot)
+
+
+def eye_energy(gray: np.ndarray, eyes, face_rect=None) -> float:
     """两只眼睛小方块内 `p90(|Sobel_y|)` 的较大值；取不到返回 nan。
 
     `eyes` 是 [(cx, cy), (cx, cy)]（YuNet 的第 1、2 个关键点）。取较大值是因为
     眨眼是双眼同闭，而侧脸时远侧那只眼本来就没有结构。
+
+    给了 `face_rect` 时返回 **比值**（眼区 / 脸颊参照带）：手抖、镜头晃动、
+    整体亮度变化都会被约掉，只有眼睑开合会让比值下探。
     """
     if gray is None or getattr(gray, "size", 0) == 0 or not eyes:
         return float("nan")
@@ -47,13 +85,56 @@ def eye_energy(gray: np.ndarray, eyes) -> float:
     half = max(4, int(span * 0.55)) if span > 8 else 12
     half_h = max(3, int(half * (EYE_HALF_H / EYE_HALF_W)))
     for cx, cy in eyes:
-        x0, x1_ = max(0, int(cx - half)), min(w, int(cx + half))
-        y0, y1_ = max(0, int(cy - half_h)), min(h, int(cy + half_h))
-        if x1_ - x0 < 6 or y1_ - y0 < 4:
-            continue
-        roi = cv2.GaussianBlur(gray[y0:y1_, x0:x1_], (0, 0), 1.2)
-        vals.append(float(np.percentile(np.abs(cv2.Sobel(roi, cv2.CV_32F, 0, 1, ksize=3)), 90)))
-    return max(vals) if vals else float("nan")
+        e = _band_p90(gray, cx - half, cy - half_h, cx + half, cy + half_h)
+        if e == e:
+            vals.append(e)
+    if not vals:
+        return float("nan")
+    eye = max(vals)
+    if face_rect is None:
+        return eye
+    ref = ref_energy(gray, eyes, face_rect)
+    if ref != ref or ref < 1e-3:
+        return eye
+    return float(eye / ref)
+
+
+def estimate_shift(prev: np.ndarray | None, cur: np.ndarray, max_px: float = 24.0):
+    """相位相关估计整幅位移，返回 (dx, dy, ok)。
+
+    为什么需要它：眼中心是每 `detect_every`(3) 帧才重检一次，两次之间手机轻晃
+    2~6px，眼框还在老坐标上采样，就会把眉毛/头发的高频变化数成眨眼
+    （2026-12-01 用户实测：手拿手机拍屏幕，30 秒刷出 3 次假眨眼）。
+    拿上一帧和这一帧估一个位移，把眼框和脸框一起平移过去，就能跟住。
+    """
+    if prev is None or cur is None or prev.shape != cur.shape:
+        return 0.0, 0.0, False
+    p = prev.astype(np.float32)
+    c = cur.astype(np.float32)
+    p -= p.mean()
+    c -= c.mean()
+    try:
+        (dx, dy), resp = cv2.phaseCorrelate(p, c)
+    except cv2.error:
+        return 0.0, 0.0, False
+    if not np.isfinite(dx) or not np.isfinite(dy):
+        return 0.0, 0.0, False
+    if abs(dx) > max_px or abs(dy) > max_px:
+        return 0.0, 0.0, False
+    # resp 太低说明两帧内容对不上（切场景/换人），此时平移不可信
+    return float(dx), float(dy), bool(resp > 0.05)
+
+
+def shift_eyes(eyes, face_rect, dx: float, dy: float):
+    """把眼中心与人脸框整体平移。返回新的 (eyes, face_rect)。"""
+    if dx == 0.0 and dy == 0.0:
+        return eyes, face_rect
+    if eyes:
+        eyes = [(float(x) + dx, float(y) + dy) for x, y in eyes]
+    if face_rect:
+        fx, fy, fw, fh = face_rect
+        face_rect = (fx + dx, fy + dy, fw, fh)
+    return eyes, face_rect
 
 
 class BlinkTracker:
