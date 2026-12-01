@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
+import statistics
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -24,6 +26,7 @@ from shared.imgio import decode_image
 
 from .audio import AudioStream
 from .audio_recheck import AudioRechecker
+from .blink import BlinkTracker  # noqa: F401  （保留导出：客户端用同一套判据）
 from .degradation import estimate as estimate_degradation
 from .face import ContractError, FaceChain
 from .fusion import FusionConfig, Fuser, VoteGate
@@ -115,8 +118,22 @@ class Session:
         # 复核是批量异步推理（人脸 3s 一轮、音频 6s 一轮），而采集是 12fps。
         # 同一个复核结论只允许投一票，否则 EMA / enter_hits 会被同一条证据刷几十次。
         # 音频轮次慢（6s 一轮、单次推理 3~7s），让它在队列里多等一会儿；
-        # 人脸 3s 一轮，等 1s 就够——真机实测两路如果都只等 1s，永远凑不出双模态。
-        self.gate = VoteGate(vote_window_s, holds={"face": 1.0, "audio": 4.0})
+        # 人脸等 2s（2026-12-01 从 1.0 提到 2.0）：多等 1 秒，让慢一路（音频 12s 一轮）
+        # 多一次机会并进同一票，同时也把"这一票"整体往后推 1 秒。
+        # 注意别指望它压误报——票的节奏是**轮次**决定的（复核 8s 一轮），hold 只决定
+        # 那一轮结论"等多久再投"，不会让单位时间的票变少。真正压误报的是
+        # `_smooth_face`（3 批中位数，实测把真人上限从 0.782 压到 0.630）与 `enter_hits`。
+        face_hold = float(os.getenv("SHENYING_FACE_HOLD_S", "2.0"))
+        self.gate = VoteGate(vote_window_s, holds={"face": face_hold, "audio": 4.0})
+        # 跨批平滑：单批复核分在真人身上能从 0.07 跳到 0.81（392 批实测），
+        # 一条证据直接进融合就是"随机报警"。取最近 3 批的中位数再投票：
+        # 3 批 ≈ 24 秒，够抹掉单批尖峰，又不至于让真实变化等到天荒地老。
+        self._face_hist: deque = deque(maxlen=int(os.getenv("SHENYING_FACE_SMOOTH_BATCHES", "3")))
+        self._face_smoothed: float | None = None
+        self._face_round: int = 0
+        # 眨眼：10 秒窗口内数到几次。照片/回放恒为 0，但强时域降噪的摄像头也会把
+        # 眨眼瞬态抹平，所以它只做提示（见 server/core/blink.py 的能力边界）。
+        self.blink = BlinkTracker()
         self._last_fused: dict = {"state": "insufficient", "basis": [],
                                   "note": "等待复核结论"}
         self._last_alert = False
@@ -220,7 +237,36 @@ class Session:
         界面显示的是"最近一次证据的证据强度"，不是"这一帧的临时状态"。"""
         out = dict(self._last_fused)
         out["votes"] = self._votes
+        # 进融合的人脸分是"批内 p75 → 跨批中位数"两道聚合后的值，界面要能看到
+        # 这个平滑后的数，否则 0.43 的复核分和 0.29 的融合分之间没有解释。
+        if self._face_smoothed is not None:
+            out["face_smooth"] = round(float(self._face_smoothed), 4)
         return out
+
+    def _smooth_face(self, latest: dict) -> float:
+        """批内用 p75、跨批用中位数——两道聚合都必要。
+
+        - 批内：上游一批 8 帧里可能一帧 0.87、其余 0.1。取 max 会让真人随机越线；
+          离线 392 批实测，批 p75 的 p99 只有 0.710、max 也才 0.782。
+        - 跨批：真人相邻两批能差 0.5（同一张脸、同一台相机），单批直接进融合就是
+          "随机报警"。取最近 3 批中位数（≈24 秒），单批尖峰被压掉，真实变化仍跟得上。
+        """
+        raw = latest.get("p_batch")
+        if raw is None:
+            raw = latest.get("p_fake")
+        try:
+            v = max(0.0, min(1.0, float(raw)))
+        except (TypeError, ValueError):
+            return float(self._face_smoothed or 0.0)
+        # 同一轮的结论会被每帧重复读到（12fps），只允许入队一次。
+        rid = int(latest.get("round_id", 0) or 0)
+        if rid and rid == self._face_round and self._face_smoothed is not None:
+            return float(self._face_smoothed)
+        self._face_round = rid
+        self._face_hist.append(v)
+        # 中位数不用均值：均值同样会被单批 0.87 拉高，中位数不会。
+        self._face_smoothed = float(statistics.median(self._face_hist))
+        return self._face_smoothed
 
     def _tick_vote(self, quality: dict | None = None) -> None:
         """到点了就投一票。
@@ -408,6 +454,10 @@ class Session:
         face_payload: dict
         quality: dict | None = None
         meta: dict = dict(frm.meta) if isinstance(frm.meta, dict) else {}
+        # 眨眼由客户端算（那边有 YuNet 的双眼关键点），服务端只透传。
+        # 真正写进回包的位置在下面 face_payload 建好之后，这里只取出来备用。
+        blink_live = meta.get("blink")
+        blink_live = blink_live if isinstance(blink_live, dict) else None
         # 先量退化，再喂复核器、再交给模型：对端开了美颜/降噪时，模型看到的高频证据
         # 本就被抹过，这个分数必须打折才算诚实的证据；复核器也要知道自己看的是什么
         # 质量的画面，否则它给的"找不到伪造痕迹"会被当成清白证明。
@@ -510,14 +560,19 @@ class Session:
             # 回传帧号，方便对着客户端日志核对"这一分是哪一帧的"
             face_payload["frame_idx"] = meta.get("frame_idx")
         self._maybe_demo(face_payload, frm.seq)
+        # 眨眼结论跟着人脸回包走（不进 fusion 加权，只作为 L2 实时性证据给界面）。
+        # 客户端没送就别硬编一个 —— 界面据此不显示，而不是显示"没眨眼"。
+        if blink_live is not None:
+            face_payload["live"] = blink_live
 
         # 复核结论只在新轮次产出时才投票。这里不再逐帧 fuser.update：
         # 275 帧 / 9 轮复核，每个结论覆盖约 30 帧，逐帧投就是给同一条证据刷 30 票。
         if self.recheck is not None:
             latest = self.recheck.latest()
             if latest is not None and latest.get("p_fake") is not None:
+                val = self._smooth_face(latest)
                 self.gate.offer("face", int(latest.get("round_id", 0)),
-                                float(latest["p_fake"]), time.time(), quality)
+                                val, time.time(), quality)
         self._tick_vote(quality)
         self.stats.latency_ms.append((time.perf_counter() - t0) * 1000)
         return score_message(

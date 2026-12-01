@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -33,6 +34,10 @@ from abc import ABC, abstractmethod
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
+
+# 每轮抽几帧算频域特征：补丁之间高度相关，抽 4 帧足够稳，再多只是白花 CPU。
+SPSL_SAMPLE = max(1, int(os.getenv("SHENYING_SPSL_FRAMES", "4")))
+_SPSL_BASE: dict | None = None   # configs/spsl_baseline.json 的进程级缓存
 
 
 # ---------------------------------------------------------------- 结果
@@ -49,17 +54,126 @@ class RecheckOutcome:
     latency_ms: float = 0.0
     note: str = ""
     round_id: int = 0  # 单调递增的复核轮次号，融合层靠它去重
+    # 批内分位数：上游一次回 8 帧的 per_frame 分数，取 p75 比取 max 稳得多。
+    # 实测（392 批真人）批 p75 中位 0.167 / p99 0.710 / max 0.782，而单帧 max 能到 0.87——
+    # 用 max 会在真人身上随机越线，用 p75 则 0 批越 0.80。
+    p_batch: float | None = None
+    # 频域证据轴的四个可解释统计量（SPSL 思路自研，见 server/core/spsl.py）。
+    # 现在只记录、不参与打分：标定集还没到，任何"先验权重"都是编的。
+    spsl: dict | None = None
 
     def to_dict(self) -> dict:
         return {
             "p_fake": None if self.p_fake is None else round(float(self.p_fake), 4),
+            "p_batch": None if self.p_batch is None else round(float(self.p_batch), 4),
             "verdict": self.verdict,
             "backend": self.backend,
             "frames": self.frames,
             "latency_ms": round(self.latency_ms, 1),
             "note": self.note,
             "round_id": int(self.round_id),
+            "spsl": self.spsl,
         }
+
+
+def _percentile(vals: list[float], q: float) -> float | None:
+    """线性插值分位数（不引 numpy，和离线统计的口径保持一致）。"""
+    xs = sorted(float(v) for v in vals if v is not None and v == v)
+    if not xs:
+        return None
+    if len(xs) == 1:
+        return xs[0]
+    pos = (len(xs) - 1) * max(0.0, min(1.0, q))
+    lo = int(pos)
+    hi = min(lo + 1, len(xs) - 1)
+    return xs[lo] + (xs[hi] - xs[lo]) * (pos - lo)
+
+
+def _spsl_baseline() -> dict | None:
+    """读 `configs/spsl_baseline.json`（由 `tools\\calibrate_spsl.py` 生成）。
+
+    没有这个文件时返回 None —— 没有基线就不谈"偏离几个 σ"，免得拿通用数据集的
+    均值去量一条完全不同的链路（会议压缩 + 摄像头降噪）。
+    """
+    global _SPSL_BASE
+    if _SPSL_BASE is not None:
+        return _SPSL_BASE or None
+    try:
+        import json
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[3]
+        p = root / "configs" / "spsl_baseline.json"
+        if not p.exists():
+            _SPSL_BASE = {}
+            return None
+        d = json.loads(p.read_text(encoding="utf-8"))
+        if not (d.get("mean") and d.get("std")):
+            _SPSL_BASE = {}
+            return None
+        _SPSL_BASE = d
+        return d
+    except Exception:  # noqa: BLE001
+        _SPSL_BASE = {}
+        return None
+
+
+def _spsl_block(frames: list[bytes]) -> dict | None:
+    """对一批人脸补丁算频域四特征（取中位数），并给出相对真人基线的偏离度。
+
+    为什么不进融合分数：`spsl.score()` 需要**真假两类**样本才能拟合，现在一条假样本
+    都没有；拿真人单类数据硬拟合，只会把"清晰度"学成"真伪"（P1 在屏幕翻拍上
+    低一个数量级，那是翻拍，不是 AI 合成）。所以这里只做两件事：
+      1. 把四个可解释量留在复核日志里，将来直接拿来拟合，不必重跑；
+      2. 有基线时顺带算 z 分数，让"画面明显比真人基线更平滑/更锐"当场可见——
+         这是**证据质量**信息，不是定罪依据。
+    """
+    if not frames:
+        return None
+    try:
+        import cv2  # 延迟导入：离线统计/单测环境不一定装
+        import numpy as np
+
+        from . import spsl
+    except Exception:  # noqa: BLE001
+        return None
+
+    step = max(1, len(frames) // SPSL_SAMPLE)
+    rows: list[dict] = []
+    for blob in frames[::step][:SPSL_SAMPLE]:
+        try:
+            img = cv2.imdecode(np.frombuffer(blob, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if img is None:
+                continue
+            rows.append(spsl.features(img))
+        except Exception:  # noqa: BLE001
+            continue
+    if not rows:
+        return None
+
+    out: dict[str, float] = {}
+    for name in spsl.FEATURE_NAMES:
+        vals = [float(r[name]) for r in rows if name in r and r[name] == r[name]]
+        if vals:
+            out[name] = round(float(np.median(vals)), 4)
+    if not out:
+        return None
+    out["n"] = len(rows)  # type: ignore[assignment]
+
+    base = _spsl_baseline()
+    if base:
+        try:
+            z: dict[str, float] = {}
+            for name, m, s in zip(base.get("features") or spsl.FEATURE_NAMES,
+                                 base["mean"], base["std"]):
+                if name in out:
+                    z[name] = round((float(out[name]) - float(m)) / max(float(s), 1e-6), 2)
+            if z:
+                out["z"] = z  # type: ignore[assignment]
+                out["baseline_n"] = int(base.get("n") or 0)  # type: ignore[assignment]
+        except Exception:  # noqa: BLE001
+            pass
+    return out
 
 
 def _clamp01(v: Any) -> float | None:
@@ -207,14 +321,20 @@ class RemoteRecheck(RecheckBackend):
         data = obj.get("data") or {}
         stages = data.get("stages") or {}
         # 优先用重量层的分（他们的级联里重量层才是最终结论），没有再退回轻量层
-        heavy = (stages.get("heavy") or {}).get("p_fake")
-        light = (stages.get("light") or {}).get("p_fake")
+        heavy_stage = stages.get("heavy") or {}
+        light_stage = stages.get("light") or {}
+        heavy = heavy_stage.get("p_fake")
+        light = light_stage.get("p_fake")
         p = _clamp01(heavy if heavy is not None else light)
+        # 批内 p75：per_frame 才是"这一批里 8 帧各自的分"，p_fake 是他们自己聚合过的。
+        per_frame = list(heavy_stage.get("per_frame") or []) + list(light_stage.get("per_frame") or [])
+        p_batch = _percentile([x for x in (_clamp01(v) for v in per_frame) if x is not None], 0.75)
         verdict = str(data.get("final_verdict") or "uncertain").lower()
         if verdict not in ("ai", "human"):
             verdict = "uncertain"
         return RecheckOutcome(
             p_fake=p,
+            p_batch=p_batch,
             verdict=verdict,
             backend=self.name,
             frames=len(frames),
@@ -331,6 +451,28 @@ class Rechecker:
         self._round_id += 1
         rid = self._round_id
         meta = {"frames": len(frames), "at": time.time(), "grade": grade}
+        # 频域四特征描述的是"输入长什么样"，与上游给什么结论无关，所以先算再等：
+        # 这样即使这一轮超时/上游报错，日志里仍有这一批画面的频域指纹可复盘。
+        # 补丁在我们手里，4 帧 × 128×128 FFT ≈ 4ms，直接算，不进线程池。
+        try:
+            spsl_now = _spsl_block(frames)
+        except Exception:  # noqa: BLE001
+            spsl_now = None
+        if spsl_now:
+            z = spsl_now.get("z") or {}
+            z_txt = ""
+            if z:
+                # 只把最能说明问题的两个 σ 打在行尾：P1 反映高频（翻拍/强降噪会掉），
+                # P4 反映块效应（二次编码会升）。打四个会把行撑到看不清。
+                z_txt = (f" | z(P1)={z.get('P1_hf_lf')} z(P4)={z.get('P4_blockiness')}"
+                         f" vs 真人基线 n={spsl_now.get('baseline_n')}")
+            print(
+                f"[spsl] 轮次 {rid} 抽 {int(spsl_now.get('n', 0))} 帧 "
+                f"P1_hf_lf={spsl_now.get('P1_hf_lf')} P2_phase_grad={spsl_now.get('P2_phase_grad')} "
+                f"P3_checker={spsl_now.get('P3_checker')} P4_blockiness={spsl_now.get('P4_blockiness')}"
+                f"{z_txt}",
+                flush=True,
+            )
         try:
             outcome = await asyncio.wait_for(
                 asyncio.to_thread(self._call, frames, meta), timeout=self.timeout_s
@@ -339,7 +481,7 @@ class Rechecker:
             self.stats.timeouts += 1
             self._last = RecheckOutcome(verdict="uncertain", backend=self.backend.name,
                                         frames=len(frames), note="复核超时，本次放弃",
-                                        round_id=rid)
+                                        round_id=rid, spsl=spsl_now)
             self._last_at = time.time()
             return
         except Exception as e:  # noqa: BLE001
@@ -347,13 +489,14 @@ class Rechecker:
             self._last = RecheckOutcome(verdict="uncertain", backend=self.backend.name,
                                         frames=len(frames),
                                         note=f"复核异常：{type(e).__name__}: {e}",
-                                        round_id=rid)
+                                        round_id=rid, spsl=spsl_now)
             self._last_at = time.time()
             return
         if grade >= 2:
             # 重模型看到的也是被磨过的画面，"找不到伪造痕迹"这句话在重度磨皮下更不可信
             outcome.note = (outcome.note + "；" if outcome.note else "") + "画面明显磨皮/降噪，复核可靠性下降"
         outcome.round_id = rid
+        outcome.spsl = spsl_now
         if outcome.p_fake is None:
             # 轮次跑完了但没有有效分数（鉴权失败、上游 5xx、拒绝判定）：
             # 这不算一次成功的复核，别拿它去投票，也别让 ok 计数说谎。

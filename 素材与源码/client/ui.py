@@ -974,13 +974,30 @@ class MainWindow(QMainWindow):
                 self.info(f"采集画面：{s.video_src} · {fps_txt}")
         # "未接入"只在真的没有后端时说。复核器（v2.1 起是默认后端）每 8 秒才出一次
         # 结论，中间空窗期是正常的：写"未接入"会让人以为服务挂了（2026-11-30 实测误报）。
-        if s.face_p is None:
+        # 大字显示的是**跨批平滑后**的分（3 批中位数）：单批复核分在真人身上能从
+        # 0.07 跳到 0.81，直接显示就变成"数字乱跳"。本批原值挪到小字里，
+        # 想看抖动幅度的人仍然看得到，但不会被它误导（2026-12-01 用户反馈"分数乱跳"）。
+        shown = s.fused_face_smooth if s.fused_face_smooth is not None else s.face_p
+        if shown is None:
             txt = "等待复核" if s.face_sent > 0 else "未接入"
         else:
-            txt = f"{s.face_p:.2f}"
+            txt = f"{shown:.2f}"
         self.face_val.setText(txt)
-        self.face_val.setStyleSheet(f"color:{self._heat(s.face_p)};")
+        self.face_val.setStyleSheet(f"color:{self._heat(shown)};")
         sub = f"发帧 {s.face_sent} · 回包 {s.replies} · RTT {s.rtt_ms:.0f}ms"
+        if (shown is not None and s.face_p is not None
+                and abs(shown - s.face_p) >= 0.02):
+            sub += f" · 本批 {s.face_p:.2f}"
+        # 眨眼排在最前面：它是最短、最想让人一眼看到的一条；排在末尾会被
+        # "人脸仅 64px…" 这类长提示挤成省略号（2026-12-01 实测就是这么看不见的）。
+        if s.blink_state == "ok":
+            sub += f" · 眨眼 {s.blink_count} 次/{s.blink_window_s}s"
+        elif s.blink_state == "none":
+            sub += f" · {s.blink_window_s}s 未见眨眼（降噪会抹平，仅供参考）"
+        elif s.blink_state == "unknown":
+            # 测不到 ≠ 没眨眼：侧脸、逆光、镜框挡眼、强降噪都测不到眼中心。
+            # 这种情况必须显示"测不到"，否则等于凭空指控对方是静态图。
+            sub += " · 眨眼测不到（眼睛常被遮或画面过暗）"
         if s.degrade_grade >= 1:
             # 对端开了美颜/降噪时，分数是被收缩过的，必须当场说清，
             # 否则用户会把"证据不足"读成"对方很干净"
@@ -996,6 +1013,14 @@ class MainWindow(QMainWindow):
             # 真人镜头永远有噪声，画面完全不动只有三种可能：AI 图冒充摄像头、
             # 截图/录像回放、或者流断了。模型看不出伪造时，这条比分数有用。
             sub += f" · 画面已静止 {s.static_s:.0f}s（疑似静态图/回放）"
+        # 频域偏离：P1（高频/低频能量比）比会议域真人基线低 2.5σ 以上，说明画面
+        # 被"抹平"过——屏幕翻拍、二次压缩、或强降噪都会这样。这是证据质量提示，
+        # 不是定罪依据，所以只写"为什么这次分数该打折"。
+        _z = (s.recheck_spsl or {}).get("z") if isinstance(s.recheck_spsl, dict) else None
+        if isinstance(_z, dict):
+            z1 = _z.get("P1_hf_lf")
+            if isinstance(z1, (int, float)) and z1 <= -2.5:
+                sub += f" · 高频比真人低 {abs(float(z1)):.1f}σ（翻拍/强降噪）"
         self.face_sub.setText(sub)
         self.face_val.setStyleSheet(
             f"color:{MUTED if s.small_face else self._heat(s.face_p)};"
@@ -1073,6 +1098,11 @@ class MainWindow(QMainWindow):
                 age = f"{s.recheck_age_s:.0f}s前" if s.recheck_age_s >= 1 else "刚更新"
                 p_txt = "-" if s.recheck_p is None else f"{s.recheck_p:.2f}"
                 base += f" · 复核 {p_txt} {s.recheck_verdict}({age})"
+                # 复核分是"这一批"的原始结论，进融合前还被两道聚合压过；两者差得多时
+                # 要明说，否则用户会问"复核 0.43 怎么融合出来 0.29"。
+                if (s.fused_face_smooth is not None and s.recheck_p is not None
+                        and abs(s.fused_face_smooth - s.recheck_p) >= 0.05):
+                    base += f"，平滑后 {s.fused_face_smooth:.2f}"
             self.fused_sub.setText(base)
         elif s.fused_state == "insufficient":
             self.fused_val.setText("数据不足")
@@ -1082,8 +1112,20 @@ class MainWindow(QMainWindow):
         if s.recheck_verdict and s.recheck_verdict != self._last_recheck:
             self._last_recheck = s.recheck_verdict
             p_txt = "-" if s.recheck_p is None else f"{s.recheck_p:.2f}"
+            sp_txt = ""
+            if isinstance(s.recheck_spsl, dict):
+                # 频域四特征写在复核日志里：标定集一到就能用同一批日志拟合权重，
+                # 不用为了拿证据再跑一遍完整回放。
+                parts = [f"{k}={s.recheck_spsl.get(k)}" for k in
+                         ("P1_hf_lf", "P2_phase_grad", "P3_checker", "P4_blockiness")
+                         if s.recheck_spsl.get(k) is not None]
+                if parts:
+                    sp_txt = "  spsl " + " ".join(parts)
+                z = s.recheck_spsl.get("z") or {}
+                if isinstance(z, dict) and z:
+                    sp_txt += (f"  z(P1)={z.get('P1_hf_lf')} z(P4)={z.get('P4_blockiness')}")
             self.info(f"复核结论：{s.recheck_verdict}（p={p_txt}，{s.recheck_frames} 帧，"
-                      f"{s.recheck_ms:.0f}ms）")
+                      f"{s.recheck_ms:.0f}ms）{sp_txt}")
 
         if s.alerts > self._last_alerts:
             self._last_alerts = s.alerts

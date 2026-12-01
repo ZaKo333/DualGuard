@@ -169,6 +169,44 @@ class FaceDet:
             return mapped
         return []
 
+    def detect_ex(self, bgr: np.ndarray) -> list[dict]:
+        """返回带关键点的人脸：[{"box": (x,y,w,h), "score": s, "eyes": [(cx1,cy1),(cx2,cy2)] | None}]。
+
+        关键点只给"双眼中心"（YuNet 输出 5 点：右眼、左眼、鼻尖、右嘴角、左嘴角），
+        眨眼检测只需要眼睛在哪儿、不需要眼睑轮廓。旋转方向救回来的脸不给关键点——
+        把 5 个点跟着转 90 度容易写错，宁可让眨眼这一路少一帧，也不要把坐标搞反。
+        """
+        if bgr is None or bgr.size == 0:
+            return []
+        self._ensure()
+        if self._det is None:
+            return []
+        h, w = bgr.shape[:2]
+        if w < 16 or h < 16:
+            return []
+        out: list[dict] = []
+        with self._lock:
+            if self._size != (w, h):
+                self._det.setInputSize((w, h))
+                self._size = (w, h)
+            try:
+                _n, faces = self._det.detect(bgr)
+            except Exception:  # noqa: BLE001
+                faces = None
+        if faces is None:
+            return out
+        for f in faces:
+            x, y, fw, fh = (float(v) for v in f[:4])
+            eyes = None
+            if len(f) >= 8:
+                eyes = [(float(f[4]), float(f[5])), (float(f[6]), float(f[7]))]
+            out.append({
+                "box": (int(x), int(y), int(fw), int(fh)),
+                "score": float(f[14]) if len(f) > 14 else 0.0,
+                "eyes": eyes,
+            })
+        return out
+
     def biggest_ratio(self, bgr: np.ndarray) -> tuple[float, int]:
         """(最大人脸面积 / 输入面积, 人脸数)。没人脸返回 (0.0, 0)。"""
         dets = self.detect(bgr)

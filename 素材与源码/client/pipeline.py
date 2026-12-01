@@ -40,6 +40,8 @@ class Snapshot:
     # 这一轮真正参与加权的通道（服务端 basis）；音频低置信被排除时只剩 face
     fused_basis: list[str] = field(default_factory=list)
     audio_weak: bool = False
+    # 服务端真正送进融合的人脸分（批内 p75 + 跨批中位数），用于解释融合分与复核分的差
+    fused_face_smooth: float | None = None
     # 对端画面退化档位：0 清晰 / 1 轻微平滑 / 2 明显磨皮或降噪；-1 表示还没收到
     degrade_grade: int = -1
     degrade_name: str = ""
@@ -48,6 +50,10 @@ class Snapshot:
     small_face: bool = False
     # "ok" / "small"(90~159px，偏小但可用) / "too_small"(<90px，判定不可靠)
     face_tier: str = ""
+    # 眨眼（L2 实时性证据）：最近 30 秒数到几次，state ∈ warming/ok/none
+    blink_count: int = 0
+    blink_state: str = ""
+    blink_window_s: int = 30
     static_s: float = 0.0
     # 复核器（重模型）的第二意见：每 2s 一次，比逐帧分数慢但更稳
     recheck_p: float | None = None
@@ -55,6 +61,7 @@ class Snapshot:
     recheck_frames: int = 0
     recheck_ms: float = 0.0
     recheck_age_s: float = 0.0
+    recheck_spsl: dict | None = None
     # 活体：一次性准入闸的结果。none/running/passed/failed
     liveness_status: str = "none"
     liveness_passed: bool | None = None
@@ -301,6 +308,11 @@ class Pipeline:
             self.snap.face_px = int(q.get("face_px") or 0)
             self.snap.small_face = bool(q.get("small_face"))
             self.snap.face_tier = str(q.get("face_tier") or "")
+        live = face.get("live")
+        if isinstance(live, dict):
+            self.snap.blink_count = int(live.get("count") or 0)
+            self.snap.blink_state = str(live.get("state") or "")
+            self.snap.blink_window_s = int(live.get("window_s") or 30)
         if audio.get("p_fake") is not None:
             self.snap.audio_p = audio.get("p_fake")
         # 人脸帧与音频帧的回包交替到达，融合结果只在"有判定"时更新，避免界面闪烁
@@ -315,6 +327,10 @@ class Pipeline:
             basis = fused.get("basis")
             self.snap.fused_basis = [str(b) for b in basis] if isinstance(basis, list) else []
             self.snap.audio_weak = bool(fused.get("audio_weak"))
+            # 服务端实际进融合的人脸分（批内 p75 → 跨批中位数）。界面拿它解释
+            # "复核 0.43、融合 0.29"之间的差。
+            fs = fused.get("face_smooth")
+            self.snap.fused_face_smooth = float(fs) if isinstance(fs, (int, float)) else None
         if fused.get("state") == "gated":
             self.snap.alerts += 1
         rc = obj.get("recheck")
@@ -326,6 +342,9 @@ class Pipeline:
             self.snap.recheck_frames = int(rc.get("frames") or 0)
             self.snap.recheck_ms = float(rc.get("latency_ms") or 0.0)
             self.snap.recheck_age_s = float(rc.get("age_s") or 0.0)
+            # 频域四特征（只记录、不参与打分）：给界面日志和复盘用
+            sp = rc.get("spsl")
+            self.snap.recheck_spsl = sp if isinstance(sp, dict) else None
         if self._on_score:
             self._on_score(obj)
 
