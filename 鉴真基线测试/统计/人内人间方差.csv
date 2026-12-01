@@ -1,0 +1,8 @@
+﻿person,n,q1,median,q3,iqr,max,source,score_col
+p01,17,0.1026,0.1229,0.1442,0.0416,0.2545,baseline_l0.csv,p_fake_raw
+p02,17,0.2013,0.2319,0.2869,0.0856,0.6071,baseline_l0.csv,p_fake_raw
+p03,17,0.4616,0.6255,0.6993,0.2377,0.8628,baseline_l0.csv,p_fake_raw
+p04,17,0.4202,0.512,0.7276,0.3074,0.8921,baseline_l0.csv,p_fake_raw
+p05,17,0.1207,0.1595,0.2114,0.0907,0.507,baseline_l0.csv,p_fake_raw
+p06,17,0.1308,0.1623,0.2371,0.1063,0.4528,baseline_l0.csv,p_fake_raw
+p07,17,0.2185,0.4468,0.6032,0.3847,0.7977,baseline_l0.csv,p_fake_raw

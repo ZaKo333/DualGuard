@@ -1,0 +1,38 @@
+﻿clip,window,p_fake,verdict,windows,latency_ms,note
+L0-real--01_office-p01,0,0.0447,human,1,1386.0,human · 可用窗口 1
+L0-real--01_office-p01,1,0.0762,human,1,1407.0,human · 可用窗口 1
+L0-real--01_office-p01,2,0.0626,human,1,1389.0,human · 可用窗口 1
+L0-real--01_office-p01,3,0.9774,ai,1,2302.0,ai · 可用窗口 1
+L0-real--02_office-p02,0,0.9644,ai,1,2118.0,ai · 可用窗口 1
+L0-real--02_office-p02,1,0.1065,human,1,1330.0,human · 可用窗口 1
+L0-real--02_office-p02,2,0.0486,human,1,1246.0,human · 可用窗口 1
+L0-real--02_office-p02,3,0.5202,human,1,2590.0,human · 可用窗口 1
+L0-real--02_office-p02,4,0.9963,ai,1,2620.0,ai · 可用窗口 1
+L0-real--02_office-p02,5,,uncertain,0,24.0,无可用的语音片段，未给出结论
+L0-real--03_office-p03,0,0.0321,human,1,1962.0,human · 可用窗口 1
+L0-real--03_office-p03,1,0.0305,human,1,2526.0,human · 可用窗口 1
+L0-real--03_office-p03,2,0.2143,human,1,2909.0,human · 可用窗口 1
+L0-real--03_office-p03,3,0.9933,ai,1,2723.0,ai · 可用窗口 1
+L0-real--03_office-p03,4,0.9662,ai,1,2628.0,ai · 可用窗口 1
+L0-real--04_office-p04,0,0.9196,human,1,3205.0,human · 可用窗口 1
+L0-real--04_office-p04,1,0.0757,human,1,1466.0,human · 可用窗口 1
+L0-real--04_office-p04,2,0.9917,ai,1,3055.0,ai · 可用窗口 1
+L0-real--04_office-p04,3,0.09,human,1,1557.0,human · 可用窗口 1
+L0-real--04_office-p04,4,0.9897,ai,1,3098.0,ai · 可用窗口 1
+L0-real--05_office-p05,0,0.7875,human,1,4662.0,human · 可用窗口 1
+L0-real--05_office-p05,1,0.0259,human,1,1447.0,human · 可用窗口 1
+L0-real--05_office-p05,2,0.0525,human,1,1590.0,human · 可用窗口 1
+L0-real--05_office-p05,3,0.0794,human,1,1523.0,human · 可用窗口 1
+L0-real--05_office-p05,4,0.1072,human,1,1782.0,human · 可用窗口 1
+L0-real--06_office-p06,0,0.9613,ai,1,5359.0,ai · 可用窗口 1
+L0-real--06_office-p06,1,0.3911,human,1,3870.0,human · 可用窗口 1
+L0-real--06_office-p06,2,0.093,human,1,1876.0,human · 可用窗口 1
+L0-real--06_office-p06,3,0.0839,human,1,2210.0,human · 可用窗口 1
+L0-real--06_office-p06,4,,uncertain,0,64.0,无可用的语音片段，未给出结论
+L0-real--06_office-p06,5,0.9947,ai,1,3762.0,ai · 可用窗口 1
+L0-real--07_office-p07,0,0.1343,human,1,2310.0,human · 可用窗口 1
+L0-real--07_office-p07,1,0.039,human,1,2157.0,human · 可用窗口 1
+L0-real--07_office-p07,2,0.0631,human,1,1975.0,human · 可用窗口 1
+L0-real--07_office-p07,3,0.0688,human,1,2544.0,human · 可用窗口 1
+L0-real--07_office-p07,4,0.9936,ai,1,5922.0,ai · 可用窗口 1
+L0-real--07_office-p07,5,,uncertain,0,132.0,无可用的语音片段，未给出结论
