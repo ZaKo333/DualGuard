@@ -130,7 +130,7 @@ def find_hwnd(title: str) -> int | None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default="http://127.0.0.1:10090")
+    ap.add_argument("--url", default="http://127.0.0.1:20090")
     ap.add_argument("--key", default=os.environ.get("SHENYING_LIVENESS_KEY", ""),
                     help="X-API-Key；默认读环境变量 SHENYING_LIVENESS_KEY")
     ap.add_argument("--title", default="SY-FACE")

@@ -8,7 +8,7 @@
 用法：
     python tools\\ab_live.py capture --hwnd 3410900 --seconds 20
     python tools\\ab_live.py score  --url http://127.0.0.1:20091 --audio-url http://127.0.0.1:20092 --tag v21
-    python tools\\ab_live.py score  --url http://127.0.0.1:10091 --audio-url http://127.0.0.1:10092 --tag v20
+    python tools\\ab_live.py score  --url http://127.0.0.1:20091 --audio-url http://127.0.0.1:20092 --tag v20
 """
 
 from __future__ import annotations

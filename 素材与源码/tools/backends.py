@@ -38,6 +38,8 @@ PROFILES: dict[str, dict] = {
         "available": False,
         "suite": PROJECT / "鉴真模型" / "RealHuman-Detection-Suite-v2.0" / "RealHuman-Detection-Suite",
         "junction": Path(r"C:\rh-suite-test"),
+        # 这三个是 v2.0 当年的历史端口（1009x），只作记录；`use v20` 会在写
+        # backend.bat 之前就返回 4，所以不会有谁真的按这组端口把服务起起来。
         "video_port": 10091,
         "audio_port": 10092,
         "liveness_port": 10090,
