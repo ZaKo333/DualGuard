@@ -353,6 +353,20 @@ $sumLines | Set-Content -LiteralPath (Join-Path $OutDir 'SHA256SUMS.txt') -Encod
 Say "SHA256SUMS.txt（$($sumLines.Count) 行）" 'ok'
 
 # 使用说明
+# 套件那一行必须按**实际打包的内容**写：2026-12-01 删掉 v2.0 之后本脚本原来那句
+# "鉴真模型/ + 鉴真模型2/，约 4.7GB" 就成了假话（说明里写着包里有、包里其实没有）。
+$suiteAsset = @($assets | Where-Object { $_.role -eq 'suite' })
+if ($suiteAsset.Count -gt 0) {
+    $sa    = $suiteAsset[0]
+    $smb   = (($sa.parts | ForEach-Object { $_.bytes } | Measure-Object -Sum).Sum) / 1MB
+    $names = ($present | ForEach-Object { Split-Path $_ -Leaf }) -join ' + '
+    $suiteDesc = '- `' + $sa.base + '.*`：上游模型套件 `' + $names + '/`，共 ' + $sa.parts.Count +
+                 ' 卷 / ' + ('{0:N1}' -f $smb) + ' MB。**仓库里没有**（超 GitHub 限制），只能从这里下。'
+    $verifyName = $sa.parts[0].file
+} else {
+    $suiteDesc = '- 本次没有打包上游模型套件（`-SkipSuite`），只更新客户端。'
+    $verifyName = 'DualGuard-client-exe.zip'
+}
 $assetLines = foreach ($a in $assets) {
     $total = ($a.parts | ForEach-Object { $_.bytes } | Measure-Object -Sum).Sum / 1MB
     "| $($a.base) | $($a.parts.Count) 卷 | {0:N1} MB | $($a.format) |" -f $total
@@ -369,7 +383,7 @@ $usage = @"
 |---|---|---|---|
 $($assetLines -join "`n")
 
-- `DualGuard-suite.*`：上游模型套件 `鉴真模型/` + `鉴真模型2/`，约 4.7GB。**仓库里没有**（超 GitHub 限制），只能从这里下。
+$suiteDesc
 - `DualGuard-client-exe.zip`：打包好的客户端 `素材与源码/dist`（含 ShenYingGuard.exe）。
 - `secrets.sample.bat`：配置模板。真实 key 不在包里，找项目负责人要。
 - 样本视频**不公开**：真人画面与声音属于生物特征，不上传任何公开位置。
@@ -411,7 +425,7 @@ powershell -ExecutionPolicy Bypass -File install_from_release.ps1 -Workspace "D:
 
 - **少一卷就解不开**。`.001` 被打断的话，后面的卷全废，重下一次。
 - 分卷顺序按文件名排序，别改名字（`...7z.001` 必须还是 `.001`）。
-- 想自己校验：`certutil -hashfile DualGuard-suite.zip.001 SHA256`，和 `SHA256SUMS.txt` 对。
+- 想自己校验：`certutil -hashfile $verifyName SHA256`，和 `SHA256SUMS.txt` 对。
 "@
 $usage | Set-Content -LiteralPath (Join-Path $OutDir '使用说明.md') -Encoding UTF8
 Say "使用说明.md" 'ok'
