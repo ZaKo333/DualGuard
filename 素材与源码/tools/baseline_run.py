@@ -390,7 +390,10 @@ def run_video(path: Path, backend, fps: float = 4.0, limit: int = MAX_FRAMES_PER
     # 一轮 = 一条视频：模型侧本来就是批内取 max，pipe 侧按最差档位打折
     if raws:
         round_raw = max(raws)
-        factor = 1.0 if worst_grade <= 0 else (0.85 if worst_grade == 1 else 0.5)
+        # 折扣系数必须跟线上同源：这里曾硬编码 0.5，线上 GRADE_FACTOR[2] 后来调到 0.60，
+        # 结果跑分报告的 pipe 分比真机低一截，两边对不上。现在直接取线上常量。
+        from server.core.degradation import GRADE_FACTOR
+        factor = GRADE_FACTOR.get(worst_grade, 1.0) if worst_grade >= 0 else 1.0
         round_pipe = 0.5 + (round_raw - 0.5) * factor
         rows.append(
             Row(

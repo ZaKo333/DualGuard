@@ -101,6 +101,12 @@ class VideoSource:
     # 静止判定：上一帧的灰度缩略图 + 上一帧时间戳
     _prev_small: object | None = None
     _prev_t: float = 0.0
+    # 眨眼（L2 实时性证据）：能量序列 + 最近一次检测到的双眼中心（补丁坐标）
+    _blink: object | None = None
+    _eyes: object | None = None
+    _eye_due: int = 0
+    # 低于这个检测置信度就不算"有脸"，避免把画面明暗抖动数成眨眼
+    blink_min_score: float = 0.85
 
     def preview(self) -> "np.ndarray | None":
         """最近一帧的缩略图（给界面预览用）。返回的是副本，调用方随便改。"""
@@ -180,6 +186,37 @@ class VideoSource:
         fcx, fcy = fx + fw / 2.0, fy + fh / 2.0
         self.roi = self._fit_roi((int(fcx - w / 2), int(fcy - h / 2), w, h), W, H)
         self.roi_note = f"手动框选 {self.roi[2]}x{self.roi[3]}（窗口缩放后已对齐人脸）"
+
+    def _tick_blink(self, bgr: "np.ndarray") -> None:
+        """一帧一算：刷新眼中心（每 detect_every 帧）+ 喂一次能量。"""
+        from shared.blink import BlinkTracker, eye_energy
+
+        if self._blink is None:
+            self._blink = BlinkTracker()
+        self._eye_due += 1
+        every = max(1, int(self.detect_every))
+        if self._eyes is None or self._eye_due >= every:
+            self._eye_due = 0
+            if self._det is None:
+                from client.facedet import FaceDet
+
+                self._det = FaceDet()
+            got = self._det.detect_ex(bgr)  # type: ignore[attr-defined]
+            # 只要够可信的脸：游戏画面/幻灯片里也会被检测出"像脸"的区域，
+            # 拿它的眼中心去算能量，整段画面的明暗变化就会被数成眨眼
+            # （实测在一段游戏录像上刷出 49 次/30s）。宁可这一段不算，也不能乱报。
+            strong = [d for d in got if float(d.get("score") or 0.0) >= self.blink_min_score]
+            if strong:
+                big = max(strong, key=lambda d: d["box"][2] * d["box"][3])
+                self._eyes = big.get("eyes")
+            else:
+                self._eyes = None
+        gray = bgr if bgr.ndim == 2 else None
+        if gray is None:
+            import cv2
+
+            gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        self._blink.push(eye_energy(gray, self._eyes))  # type: ignore[attr-defined]
 
     def _fit_roi(self, roi: tuple[int, int, int, int], W: int, H: int) -> tuple[int, int, int, int]:
         """夹进画面，并把过小的框按中心扩到 min_roi_px。"""
@@ -351,6 +388,17 @@ class VideoSource:
                 else:
                     bgr = np.ascontiguousarray(buf[:, :, :3])
 
+                # 眨眼：在抓帧线程里算（服务端只收到裁好的补丁，没有关键点）。
+                # 每 detect_every 帧重新找一次眼中心，其余帧沿用——眼睛在一张脸上不会瞬移，
+                # 而每帧都跑一次 YuNet 会让客户端 CPU 从 3% 涨到 8%（刚为省电降下来）。
+                try:
+                    self._tick_blink(bgr)
+                except Exception as e:  # noqa: BLE001
+                    # 只在第一次报，别把日志刷满；眨眼是提示项，坏了也不该拖垮抓帧
+                    if not getattr(self, "_blink_err", False):
+                        self._blink_err = True
+                        self.stats.last_error = f"眨眼计算失败：{type(e).__name__}: {e}"
+
                 # 队列满 = 编码跟不上，丢旧帧，保住实时性
                 try:
                     self._work_q.put_nowait(bgr)
@@ -453,6 +501,12 @@ class VideoSource:
                 self._last_emit = time.perf_counter()
                 # 帧级元信息跟着 payload 一起走：人脸像素尺寸每帧都可能变，写死在
                 # CONFIG 里没意义，而服务端需要它来判断"这一分可不可信"。
+                blink = None
+                try:
+                    if self._blink is not None:
+                        blink = self._blink.state()  # type: ignore[attr-defined]
+                except Exception:  # noqa: BLE001
+                    blink = None
                 self._push((data, {
                     "w": int(bgr.shape[1]),
                     "h": int(bgr.shape[0]),
@@ -460,6 +514,7 @@ class VideoSource:
                     "patch_px": int(self.stats.patch_px),
                     "face_box": list(face_box) if face_box else None,
                     "static_s": round(float(self.stats.static_s), 2),
+                    "blink": blink,
                 }))
             except Exception as e:  # noqa: BLE001
                 self.stats.last_error = f"编码异常：{type(e).__name__}: {e}"

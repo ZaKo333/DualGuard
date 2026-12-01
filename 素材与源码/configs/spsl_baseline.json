@@ -1,0 +1,31 @@
+{
+  "mean": [
+    -0.01786,
+    4.5184,
+    0.0553,
+    1.0456
+  ],
+  "std": [
+    0.18717,
+    0.12157,
+    0.00639,
+    0.05903
+  ],
+  "n": 280,
+  "features": [
+    "P1_hf_lf",
+    "P2_phase_grad",
+    "P3_checker",
+    "P4_blockiness"
+  ],
+  "note": "会议域真人（视频\\L0）基线，仅用于偏离度提示；权重待假样本标定",
+  "per_clip": {
+    "L0-real--01_office-p01": 40,
+    "L0-real--02_office-p02": 40,
+    "L0-real--03_office-p03": 40,
+    "L0-real--04_office-p04": 40,
+    "L0-real--05_office-p05": 40,
+    "L0-real--06_office-p06": 40,
+    "L0-real--07_office-p07": 40
+  }
+}
