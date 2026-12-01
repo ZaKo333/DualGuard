@@ -1,0 +1,8 @@
+﻿source_id,person,width,height,mbps,face_px,rms_dbfs,clip_pct,seconds,frames,scene
+L0-real--01_office-p01,p01,1022,1286,2.02,225,-19.0,0.001,143.1,1624,office
+L0-real--02_office-p02,p02,1022,1286,1.45,297,-16.0,0.002,142.9,1624,office
+L0-real--03_office-p03,p03,1022,1286,1.09,281,-19.3,0.001,143.0,1619,office
+L0-real--04_office-p04,p04,1022,1286,0.97,226,-17.5,0.002,143.0,1624,office
+L0-real--05_office-p05,p05,1022,1286,1.0,283,-14.9,0.004,143.0,1639,office
+L0-real--06_office-p06,p06,1022,1286,1.44,245,-16.0,0.002,142.9,1640,office
+L0-real--07_office-p07,p07,1022,1286,1.18,281,-18.4,0.002,143.1,1637,office
