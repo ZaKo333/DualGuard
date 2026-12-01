@@ -1,6 +1,6 @@
 # tools 索引
 
-**88 个脚本**，按用途分十一类。日常只碰第二类（4 个），其余是排障、标定与一次性验收。
+**88 个脚本**，按用途分十一类。日常只碰第二类的前四支（`svc_host` / `smoke_local` / `run_tests` / `backends`），其余是排障、标定与一次性验收。
 
 先看第一节那三个坑——它们不会报错，只会给你一份看起来正常的错数据。
 
@@ -38,14 +38,14 @@ set PY_RHAI=C:\Users\ZAKO3333\.conda\envs\rhai\python.exe        :: 对端 h5 �
 
 ---
 
-## 二、日常入口（只碰这 4 个）
+## 二、日常入口（★ = 每天会用的四支）
 
 | 脚本 | 干什么 |
 |---|---|
-| `svc_host.py` | **单窗口服务台**：起上游 + 我们服务端，日志前缀合并到同一终端并落 `out\svc_*.log`；Ctrl+C 全停 |
-| `smoke_local.py` | 一条命令验收本地全链路（不看准确率）：起服务 → 合成靶子 → 起客户端 → 查 `/api/sessions` 判 `runs/ok`、帧数、`contract_errors`；实测 14 项断言、26 秒 |
-| `run_tests.py` | 顺序跑全部 `test_*.py`，解析两种输出格式，`KNOWN_RED` 单列；退出码=有真红则 1。现网 **20/20 全绿** |
-| `backends.py` | 后端档案：`list` / `show` / `use v21`（v2.0 已于 2026-12-01 删除，`use v20` 会打印原因并退出 4） |
+| ★ `svc_host.py` | **单窗口服务台**：起上游 + 我们服务端，日志前缀合并到同一终端并落 `out\svc_*.log`；Ctrl+C 全停 |
+| ★ `smoke_local.py` | 一条命令验收本地全链路（不看准确率）：起服务 → 合成靶子 → 起客户端 → 查 `/api/sessions` 判 `runs/ok`、帧数、`contract_errors`；实测 14 项断言、26 秒 |
+| ★ `run_tests.py` | 顺序跑全部 `test_*.py`，解析两种输出格式，`KNOWN_RED` 单列；退出码=有真红则 1。现网 **20/20 全绿** |
+| ★ `backends.py` | 后端档案：`list` / `show` / `use v21`（v2.0 已于 2026-12-01 删除，`use v20` 会打印原因并退出 4） |
 | `baseline_run.py` | 样本跑分：抽帧 → 判真假 → 两列对照 + `AUC / EER / BPCER@FPR=1%` → `out\baseline_metrics.csv` |
 | `ab_live.py` | 两套上游 A/B：`capture` 抓生产口径人脸补丁，`score` 对同一批帧分别打分（留档用，v2.0 已删） |
 
