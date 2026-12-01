@@ -209,9 +209,9 @@ def build_services(args: argparse.Namespace) -> tuple[list[Svc], dict[str, str]]
     py_sy = secrets.get("PY_SY") or secrets.get("PY") or str(Path.home() / ".conda/envs/shenying/python.exe")
 
     token = secrets.get("SHENYING_TOKEN", "dev-token")
-    key = secrets.get("SHENYING_RECHECK_KEY", "dev-rhai-key-0123456789abcdefghij")
+    key = secrets.get("SHENYING_RECHECK_KEY", "")
     akey = secrets.get("SHENYING_AUDIO_RECHECK_KEY", key)
-    lkey = secrets.get("SHENYING_LIVENESS_KEY", "dev-rh-key-0123456789abcdefghijkl")
+    lkey = secrets.get("SHENYING_LIVENESS_KEY", "")
 
     common = {"PYTHONPATH": str(shim), "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
 

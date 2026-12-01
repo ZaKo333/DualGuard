@@ -17,7 +17,7 @@ import wave
 import numpy as np
 
 TAG = "http://127.0.0.1:20091"
-KEY = "dev-rhai-key-0123456789abcdefghij"
+KEY = os.environ.get("SHENYING_RECHECK_KEY", "")
 
 
 def score(arr: np.ndarray, sr: int, tag: str) -> None:
