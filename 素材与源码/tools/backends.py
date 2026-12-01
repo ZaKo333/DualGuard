@@ -31,7 +31,11 @@ EMIT = CONFIG_DIR / "backend.bat"                      # 给 start_all.bat 读�
 # Haar（检测质量掉一档），所以每个档案都配一个 ASCII junction，从 junction 启动。
 PROFILES: dict[str, dict] = {
     "v20": {
-        "label": "鉴真模型 v2.0（旧，已验证）",
+        # 2026-12-01 删除：与 v2.1 的两个大权重逐字节相同（gend.onnx / tropa model.onnx），
+        # 差别只在 HEAVY_THRESHOLD(0.95 vs 0.90) 与模糊预过滤，留着占 2.32GB 没有收益。
+        # 档案条目保留，是为了在有人敲 `use v20` 时给出明确原因，而不是「未知档案」。
+        "label": "鉴真模型 v2.0（已删除，权重与 v2.1 逐字节相同）",
+        "available": False,
         "suite": PROJECT / "鉴真模型" / "RealHuman-Detection-Suite-v2.0" / "RealHuman-Detection-Suite",
         "junction": Path(r"C:\rh-suite-test"),
         "video_port": 10091,
@@ -50,7 +54,7 @@ PROFILES: dict[str, dict] = {
     },
 }
 
-DEFAULT = "v20"
+DEFAULT = "v21"
 
 
 def _load_state() -> dict:
@@ -129,6 +133,11 @@ def use(pid: str) -> int:
     if not profile:
         print(f"[FAIL] 未知档案 {pid}，可选：{', '.join(PROFILES)}")
         return 2
+    if not profile.get("available", True):
+        print(f"[FAIL] {pid} 已删除：{profile['label']}")
+        print(f"       现在只有 v21 一套（权重完全相同，差别只在 HEAVY_THRESHOLD 与模糊预过滤）")
+        print(f"       用：python tools\\backends.py use v21")
+        return 4
     ok, msg = ensure_junction(profile)
     print(("[ok] " if ok else "[FAIL] ") + msg)
     if not ok:
@@ -156,7 +165,11 @@ def show() -> int:
     print(f"  变量表：{EMIT}  {'✅' if EMIT.exists() else '❌ 未生成（先跑 use）'}")
     if state.get("history"):
         print("  最近切换：" + " → ".join(h.get("to", "?") for h in state["history"][-4:]))
-    print(f"  回档命令：python tools\\backends.py use {DEFAULT if pid != DEFAULT else 'v21'}")
+    others = [p for p, v in PROFILES.items() if v.get("available", True) and p != pid]
+    if others:
+        print(f"  切换命令：python tools\\backends.py use {others[0]}")
+    else:
+        print("  只有这一套后端（另一套已于 2026-12-01 删除）")
     return 0
 
 
@@ -164,7 +177,8 @@ def main(argv: list[str]) -> int:
     cmd = argv[1] if len(argv) > 1 else "show"
     if cmd == "list":
         for pid, p in PROFILES.items():
-            print(f"{pid:>4}  {p['label']}\n      {p['suite']}\n      junction {p['junction']}  端口 {p['video_port']}/{p['audio_port']}/{p['liveness_port']}")
+            mark = "" if p.get("available", True) else "  ✗ 已删除"
+            print(f"{pid:>4}  {p['label']}{mark}\n      {p['suite']}\n      junction {p['junction']}  端口 {p['video_port']}/{p['audio_port']}/{p['liveness_port']}")
         return 0
     if cmd == "show":
         return show()

@@ -15,7 +15,7 @@ set PY_RHAI=C:\Users\ZAKO3333\.conda\envs\rhai\python.exe        :: 对端 h5 �
 
 | 脚本 | 干什么 |
 |---|---|
-| `backends.py` | 切换后端档案：`list` / `show` / `use v20\|v21`，自动处理 junction 与 `configs/backend.bat` |
+| `backends.py` | 切换后端档案：`list` / `show` / `use v21`（v2.0 已删除），自动处理 junction 与 `configs/backend.bat` |
 | `record_clip.py` | 录会议窗口 + 回环音频 → `.mp4`/`.wav`/`.json` 三件套 |
 | `baseline_run.py` | 样本跑分：抽帧 → 判真假 → 两列对照 + `AUC / EER / BPCER@FPR=1%` → `out\baseline_metrics.csv` |
 | `ab_live.py` | 两套模型 A/B：`capture` 抓生产口径人脸补丁，`score` 对同一批帧分别打分 |

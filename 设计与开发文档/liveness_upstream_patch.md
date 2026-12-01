@@ -3,6 +3,13 @@
 > 目标：把我们对 `鉴真模型/RealHuman-Detection-Suite-v2.0` 的改动讲清楚，便于交付、复现、以及与上游仓库对账。
 > 原则：**只改必要处、只关开关不删代码、每处都能单独回滚**。
 
+> ⚠️ **2026-12-01 起这份补丁在场外了**：v2.0 已删除（与 v2.1 的两个大权重逐字节相同，
+> 差别只在 `HEAVY_THRESHOLD` 与模糊预过滤），现在跑的是 v2.1 上游原版——**它自带三动作 + 炫瞳闪光**，
+> 没有 `ENABLE_FLASH` 开关。P1–P5 因此全部不生效，`tools\test_liveness_flow.py` 在 v2.1 上
+> 如实打印 `SKIP`（退出码 0）。活体本来就不在产品链路（交人工判断），所以这不影响交付；
+> 若将来要真正启用活体，需要把 P1–P5 重新打到 v2.1 上并重写断言。
+> P6/P7 是平台适配、与权重版本无关，仍在生效（shim 已挪到 `素材与源码\_windows_shim\`）。
+
 ---
 
 ## 补丁清单
@@ -14,7 +21,7 @@
 | P3 | 同文件，新增模块级 `ENABLE_FLASH = False` | `flash_pattern = []`，仅当 `ENABLE_FLASH` 为真才生成红绿蓝序列 | 需求：去掉 RGB 闪光检测 | 置 `True` 即恢复，`_flash_response_check` / `_flash_phase_direction_check` 代码原样保留 |
 | P4 | 同文件 `verify_action_segment()` | `if index >= len(actions) and ch.get("flash_pattern")` + `elif index >= len(actions): pass` | 无闪光时旧前端多发一批会被误判 | 恢复单分支判断 |
 | P5 | `h5-realhuman/tests/run_all.py:249` | 断言改为 `sorted(acts)==["mouth","turn_left","turn_right"] and flash_pattern==[]` | 与 P1/P3 对齐 | 恢复原断言 |
-| P6 | 新增 `鉴真模型/_windows_shim/resource.py` | 用 psapi `GetProcessMemoryInfo().PeakWorkingSetSize//1024` 冒充 `resource.getrusage` | **Windows 没有 `resource` 模块**，`app.py:23` 直接 ImportError，服务起不来 | 删掉该目录并从 `PYTHONPATH` 移除 |
+| P6 | 新增 `素材与源码/_windows_shim/resource.py`（原随 v2.0 套件放，2026-12-01 随 v2.0 删除而迁出） | 用 psapi `GetProcessMemoryInfo().PeakWorkingSetSize//1024` 冒充 `resource.getrusage` | **Windows 没有 `resource` 模块**，`app.py:23` 直接 ImportError，服务起不来 | 删掉该目录并从 `PYTHONPATH` 移除 |
 | P7 | 运行方式（非代码） | 用 `cmd /c mklink /J C:\rh-suite-test "<含中文的套件目录>"`，从 `C:\rh-suite-test\...` 启动 | **中文路径让 `cv2.FaceDetectorYN_create` 静默退回 Haar**（health 显示 `detector: haar / status: degraded`，5 点关键点与眨眼信号全废） | 换回原路径启动（会退回 Haar，功能降级但不报错） |
 
 ## 未合入上游
