@@ -8,7 +8,7 @@
 
 用法：
     set SHENYING_RECHECK_KEY=<你的 X-API-Key>
-    python tools\\probe_rhai.py --url http://127.0.0.1:10091
+    python tools\\probe_rhai.py --url http://127.0.0.1:20091
     python tools\\probe_rhai.py --visual-only / --voice-only
 """
 from __future__ import annotations
@@ -117,7 +117,7 @@ def frames_for(img, n: int = 8, jitter: bool = True) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default="http://127.0.0.1:10091")
+    ap.add_argument("--url", default="http://127.0.0.1:20091")
     ap.add_argument("--key", default=os.environ.get("SHENYING_RECHECK_KEY", ""),
                     help="X-API-Key；默认读环境变量 SHENYING_RECHECK_KEY")
     ap.add_argument("--image", default=str(ROOT / "out" / "face_ref.png"))

@@ -193,9 +193,12 @@ def build_services(args: argparse.Namespace) -> tuple[list[Svc], dict[str, str]]
     # 它服务的是**对方两个服务**（都用 resource.getrusage），跟哪一套权重无关。
     shim = ROOT / "_windows_shim"
 
-    port_face = int(backend.get("PORT_FACE", "10091"))
-    port_live = int(backend.get("PORT_LIVE", "10090"))
-    port_voice = port_face if backend.get("SINGLE_UPSTREAM", "1") != "0" else int(backend.get("PORT_VOICE", "10092"))
+    # 兜底默认值必须与 configs/backend.bat、configs/server.yaml 一致（v2.1 = 2009x）。
+    # 2026-12-01 之前这里是 10091/10090：backend.bat 丢了或没读到 PORT_FACE 时，
+    # 上游起在 20091、服务端连 10091，表现就是"复核超时"的假停摆。
+    port_face = int(backend.get("PORT_FACE", "20091"))
+    port_live = int(backend.get("PORT_LIVE", "20090"))
+    port_voice = port_face if backend.get("SINGLE_UPSTREAM", "1") != "0" else int(backend.get("PORT_VOICE", "20092"))
     port_ours = int(backend.get("PORT_OURS", "8000"))
 
     # secrets.bat 里只保证有 PY（=shenying 环境）；上游跑在 rhai 环境，不能用同一个解释器

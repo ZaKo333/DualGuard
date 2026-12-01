@@ -68,7 +68,7 @@ class GateStatus:
 
 
 class LivenessBackend(ABC):
-    """对端 h5-realhuman（默认 :10090）的薄封装。"""
+    """对端 h5-realhuman（默认 :20090）的薄封装。"""
 
     name = "null"
 

@@ -1,11 +1,11 @@
-"""活体一次性准入闸的端到端探针（走我们自己的 WS，不是直连 10090）。
+"""活体一次性准入闸的端到端探针（走我们自己的 WS，不是直连 20090）。
 
 用一张照片充当"镜头前的人"：三段动作都做不出来，正确结果是被判失败，
 且**鉴伪链路不中断**——这正是"失败只标记不阻断"要证明的东西。
 
     python tools\\probe_liveness_ws.py --frames 10
 
-前提：服务端 8000 已起且 liveness backend=remote（指向 10090）。
+前提：服务端 8000 已起且 liveness backend=remote（指向 20090）。
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ async def _run(url: str, token: str, frames: list[str], seconds: float) -> int:
         print(f"hello: 后端={hello.get('face_backend')} 活体={hello.get('liveness_backend')} "
               f"可用={hello.get('liveness_available')}")
         if not hello.get("liveness_available"):
-            print("[FAIL] 服务端没有可用的活体后端，先起 10090 或设 SHENYING_LIVENESS_KEY")
+            print("[FAIL] 服务端没有可用的活体后端，先起 20090 或设 SHENYING_LIVENESS_KEY")
             return 1
 
         await ws.send(Frame(mtype=MsgType.LIVENESS, seq=1, t_ms=int(time.time() * 1000),

@@ -63,8 +63,11 @@ fusion:
 # 轻量通道每帧出分（快、便宜、抖），复核器低频要"第二意见"（慢、贵、稳）。
 # 关掉就把 enabled 改 false —— 服务端立刻回到纯轻量模式，行为与之前完全一致。
 recheck:
-  enabled: true             # 默认启用：本机 10091 起来就工作；没起来会在启动日志告警
-  url: "http://127.0.0.1:10091"
+  enabled: true             # 默认启用：本机 20091 起来就工作；没起来会在启动日志告警
+  # 端口只有一处定义：就是这里的 20091（v2.1 档案）。启动脚本按 backend.bat 的
+  # PORT_FACE 注入同名环境变量，两边必须是同一个数——2026-12-01 之前 yaml 写
+  # 10091、实际跑 20091，全靠环境变量遮盖，一旦脱环境启动就"复核超时=假停摆"。
+  url: "http://127.0.0.1:20091"
   key: ""                   # 正式部署走环境变量 SHENYING_RECHECK_KEY，别写进文件
   endpoint: "/api/v1/detect/cascade"
   interval_s: 8.0           # 必须大于 timeout_ms/1000，否则每轮都在等上一轮超时
@@ -81,7 +84,7 @@ recheck:
 # 和人脸复核器同一套"单飞、旁路、超时即弃"规矩，只是参数按模型特性另定。
 audio_recheck:
   enabled: true
-  url: "http://127.0.0.1:10091"
+  url: "http://127.0.0.1:20091"   # 与 recheck 同端口：SINGLE_UPSTREAM=1 时一个进程供视觉+音频
   key: ""                   # 走环境变量 SHENYING_AUDIO_RECHECK_KEY
   endpoint: "/api/v1/detect/voice"
   window_s: 4.04            # tropa 写死 64600 样本 = 4.04s，别改
@@ -102,7 +105,7 @@ liveness:
   # 肉眼加对话就够），机器再做一道动作挑战只是把误判风险挪到自己身上。
   # 我们真正要回答的是人判断不了的问题——对方的音视频是不是合成的。
   enabled: false
-  url: "http://127.0.0.1:10090"
+  url: "http://127.0.0.1:20090"
   key: ""                   # 走环境变量 SHENYING_LIVENESS_KEY
   timeout_ms: 10000         # 单次 segment/finalize 的上限；挑战本身有 120s TTL
 
