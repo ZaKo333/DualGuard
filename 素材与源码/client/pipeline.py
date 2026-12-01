@@ -137,6 +137,7 @@ class Pipeline:
             quality=int(get(self.cfg, "capture.jpeg_quality", 80)),
             no_face_frames=int(get(self.cfg, "capture.no_face_frames", 8)),
             face_patch=bool(get(self.cfg, "capture.face_patch", True)),
+            face_sharpen=float(get(self.cfg, "capture.face_sharpen", 0.0)),
             throttle_divisor=float(get(self.cfg, "capture.throttle_divisor", 3.0)),
             min_roi_px=int(get(self.cfg, "capture.min_roi_px", 160)),
             min_face_px=int(get(self.cfg, "capture.min_face_px", 90)),

@@ -1,7 +1,28 @@
 @echo off
 chcp 936 >nul
 title 声影鉴真 - 停止服务
-cd /d "%~dp0素材与源码"
+rem 本 bat 必须和 素材与源码\ 放同一层。%~dp0 是它自己的目录，拷到别处就找不到
+rem start_all.bat——旧版会静默 exit 0，看着像"停了但其实没停"（2026-12-01 踩过）。
+if not exist "%~dp0素材与源码\start_all.bat" (
+  echo [错误] 找不到 "%~dp0素材与源码\start_all.bat"
+  echo        请把 停止服务.bat 放在项目根目录（与 素材与源码 同级）再运行。
+  pause
+  exit /b 1
+)
 call "%~dp0素材与源码\start_all.bat" stop
-timeout /t 2 /nobreak >nul
+rem 停完自己复核：端口还占着就明确说出来，别让人以为停了
+ping -n 3 127.0.0.1 >nul
+set "LEFT="
+for %%P in (8000 20091 20092 20090) do (
+  for /f "tokens=5" %%B in ('netstat -ano ^| findstr /c:":%%P " ^| findstr /c:"LISTENING"') do (
+    echo [警告] 端口 %%P 仍被 pid=%%B 占用
+    set "LEFT=1"
+  )
+)
+if defined LEFT (
+  echo [建议] 用 查看状态.bat 复查，或 taskkill /PID ^<pid^> /F 强制停止
+) else (
+  echo [完成] 8000 / 20091 / 20092 / 20090 均已释放
+)
+ping -n 3 127.0.0.1 >nul
 exit /b 0

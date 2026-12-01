@@ -1084,10 +1084,11 @@ class MainWindow(QMainWindow):
             # 含义是"这个模型在这一档给不出判断"，所以如实写"未定"，把分数留给用户看。
             word = {"low": "正常", "grey": "未定", "high": "高危"}.get(s.fused_level, "—")
             color = {"low": OK, "grey": MUTED, "high": BAD}.get(s.fused_level, MUTED)
-            # 退化联动：重度磨皮下 "low" 只代表"没看见证据"，不代表"看见清白"。
-            # 直接写"正常"会让人以为已经验过且没问题——这是最危险的一种误读。
-            if s.fused_level == "low" and s.degrade_grade >= 2:
-                word, color = "证据不足", MUTED
+            # 退化联动（2026-12-01 改口径）：以前"重度磨皮 + 正常"直接改口成"证据不足"，
+            # 做法本身没错，但配上"糊会被模型读成合成"这个事实就变成罚两次——先因为糊
+            # 被抬高分数，再因为糊被判不可信。用户拍板"糊≠假、以提高特征检测权重为主"，
+            # 所以这里不再改口，只保留一句提示。
+            soft_hint = s.degrade_grade >= 2
             self.fused_val.setText(word if s.fused_state != "gated" else "告警")
             self.fused_val.setStyleSheet(f"color:{BAD if s.fused_state == 'gated' else color};")
             # 口径必须跟服务端的 basis 走：音频被判低置信排除时，界面还写"双模态"
@@ -1101,8 +1102,8 @@ class MainWindow(QMainWindow):
                 # 音频卡片已经把"未参与"写在分旁边了，这里不再重复一句——
                 # 融合行也要留给分数、模态和复核结论，重复会把它挤成省略号。
                 pass
-            if s.fused_level == "low" and s.degrade_grade >= 2:
-                base += " · 画面被抹平，本帧不足以判断"
+            if soft_hint:
+                base += " · 画面偏软（已锐化），结论以特征为准"
             if s.fused_level == "grey":
                 base += f" · 分数落在灰区（{s.fused_p and round(s.fused_p, 2)}），未达告警门槛 {0.80:.2f}"
             # 复核是"第二意见"：慢（每 2s 一次）但更稳。必须带年龄，否则 8 秒前的

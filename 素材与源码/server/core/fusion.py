@@ -186,10 +186,11 @@ class Fuser:
             out["degraded"] = {"grade": grade, "factor": round(factor, 3),
                                "name": (quality or {}).get("name", "")}
         if grade >= 2:
-            # "低"不等于"干净"：重度磨皮下我们只是没看见证据，不是看见了清白。
-            # 这个标记让界面把"正常"改口成"证据不足"，避免用户把沉默当结论。
-            out["evidence"] = "weak"
-            out["note"] = "画面被明显磨皮/降噪，本帧证据已衰减"
+            # 2026-12-01 起不再把它当"证据不足"：实测"糊"本身会被 GenD 读成"合成"，
+            # 一边被糊带偏、一边又因为糊把分数折掉，等于同一件事罚两次。
+            # 现在只标 soft（提示项），结论仍由特征检测主导；用户拍板"糊≠假"。
+            out["evidence"] = "soft"
+            out["note"] = "画面偏软（已做轻度锐化），结论仍以特征检测为主"
         if audio_weak:
             # 让界面能说清"这个音频分我看到了，但没拿它定案"
             out["audio_weak"] = True

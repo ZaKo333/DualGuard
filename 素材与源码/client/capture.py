@@ -77,6 +77,9 @@ class VideoSource:
     # 得 0.77，经"整块 ROI→384 宽→q75"再放大回 224 只剩 0.23，比真人的 0.20 还低。
     # 关掉它就退回老行为（传整块 ROI），留着是为了能 A/B 复现这个结论。
     face_patch: bool = True
+    # 上传前对补丁做 USM 的强度（0 = 关）。见 _grab 里的注释：实测"糊"会被模型
+    # 读成"合成"，轻锐化能把真人从 0.69 拉回 0.23 而假样本几乎不变。
+    face_sharpen: float = 0.0
     stats: CaptureStats = field(default_factory=CaptureStats)
 
     _thread: threading.Thread | None = None
@@ -409,6 +412,21 @@ class VideoSource:
                             # **人脸**短边，服务端拿它查 `_SIZE_BANDS`、界面上写"人脸 xxpx"，
                             # 一旦写成补丁尺寸（约 1.44×）就会把 91px 的脸当 131px 报。
                             self.stats.patch_px = int(min(bgr.shape[1], bgr.shape[0]))
+                            if self.face_sharpen > 0:
+                                # 只对"被判明显发糊"的帧动手（用户 2026-12-01 拍板：
+                                # 糊≠假，但也不能让糊把分数顶上去）。清晰帧原样走——
+                                # 全局锐化会把中等强度的假样本证据一起削掉（A/B 实测
+                                # AUC 0.899→0.882），所以这里是定点用药而不是常规处理。
+                                try:
+                                    from server.core.degradation import estimate as _est
+                                    grade = int(_est(bgr, int(min(bgr.shape[1], bgr.shape[0]))).get("grade", 0))
+                                except Exception:  # noqa: BLE001
+                                    grade = 2   # 量不出来就当软的：宁可锐化，别让糊顶分
+                                if grade >= 2:
+                                    blur = cv2.GaussianBlur(bgr, (0, 0), 1.2)
+                                    bgr = cv2.addWeighted(bgr, 1.0 + self.face_sharpen,
+                                                          blur, -self.face_sharpen, 0)
+                                    self.stats.last_error = ""  # 成功一次就清掉旧错
                 else:
                     bgr = np.ascontiguousarray(buf[:, :, :3])
 
