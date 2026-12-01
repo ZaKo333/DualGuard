@@ -102,7 +102,10 @@ def _spsl_baseline() -> dict | None:
         import json
         from pathlib import Path
 
-        root = Path(__file__).resolve().parents[3]
+        # 本文件在 素材与源码/server/core/ 下，父目录两级才是 素材与源码/（configs 在那）。
+        # 早先写成 parents[3] 指到了项目根，取不到 baseline 又静默返回 None，
+        # 日志里只是"少了个 z"，很容易一直没发现。
+        root = Path(__file__).resolve().parents[2]
         p = root / "configs" / "spsl_baseline.json"
         if not p.exists():
             _SPSL_BASE = {}

@@ -1,5 +1,12 @@
 # ---- 生成物 / 构建产物（体积大，可重建）----
-素材与源码/out/
+# out/ 是"夹具 + 运行产物"混放的目录：夹具必须进库（测试靠它们造样本），
+# 产物（日志、抓窗口图、pid 锁）不进库。整目录忽略后再逐个放行夹具。
+素材与源码/out/*
+!素材与源码/out/README.txt
+!素材与源码/out/face_ref.png
+!素材与源码/out/cap_01.png
+!素材与源码/out/speech_real_16k.wav
+!素材与源码/out/speech_fake_16k.wav
 素材与源码/build/
 素材与源码/dist/
 
