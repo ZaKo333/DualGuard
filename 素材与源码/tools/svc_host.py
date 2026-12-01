@@ -189,7 +189,9 @@ def build_services(args: argparse.Namespace) -> tuple[list[Svc], dict[str, str]]
     secrets = _read_bat(ROOT / "secrets.bat")
     profile = backend.get("PROFILE_ID", "?")
     suite = Path(backend.get("SUITE", str(PROJECT / "鉴真模型")))
-    shim = PROJECT / "鉴真模型" / "_windows_shim"
+    # shim 原来跟着 v2.0 套件目录放，2026-12-01 删掉 v2.0 后挪进源码树——
+    # 它服务的是**对方两个服务**（都用 resource.getrusage），跟哪一套权重无关。
+    shim = ROOT / "_windows_shim"
 
     port_face = int(backend.get("PORT_FACE", "10091"))
     port_live = int(backend.get("PORT_LIVE", "10090"))

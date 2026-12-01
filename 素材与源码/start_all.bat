@@ -5,9 +5,9 @@ setlocal EnableDelayedExpansion
 rem ============================================================================
 rem  声影鉴真 v2 —— 一键启动
 rem
-rem  后端档案（v2.0 / v2.1）由 configs\backend.bat 提供：
-rem      python tools\backends.py use v21    切到新套件
-rem      python tools\backends.py use v20    回档到旧套件
+rem  后端档案由 configs\backend.bat 提供（2026-12-01 起只剩 v2.1 一套）：
+rem      python tools\backends.py use v21    切到 v2.1
+rem      python tools\backends.py list       看现有档案（v2.0 已删除）
 rem
 rem  进程数：
 rem      SINGLE_UPSTREAM=1（默认）→ 上游只起 1 个进程，同时提供视觉与音频
@@ -29,12 +29,12 @@ rem ============================================================================
 
 set "ROOT=D:\设置\项目\AI Synthetic Audio-Visual Dual-Mode Authenticity Verification System"
 set "SRC=%ROOT%\素材与源码"
-set "SHIM=%ROOT%\鉴真模型\_windows_shim"
+set "SHIM=%SRC%\_windows_shim"
 set "LOGDIR=%SRC%\out"
 
 if not exist "%~dp0configs\backend.bat" (
   echo [FAIL] 缺少 configs\backend.bat
-  echo        先选一套后端：python tools\backends.py use v20   ^(或 v21^)
+  echo        先选一套后端：python tools\backends.py use v21
   exit /b 1
 )
 call "%~dp0configs\backend.bat"
@@ -53,7 +53,6 @@ if exist "%~dp0secrets.bat" call "%~dp0secrets.bat"
 if not defined SHENYING_TOKEN set "SHENYING_TOKEN=dev-token"
 rem  SHENYING_RECHECK_KEY / SHENYING_AUDIO_RECHECK_KEY / SHENYING_LIVENESS_KEY 在此文件同目录的 secrets.bat 里设置（见 secrets.sample.bat）
 if not defined SHENYING_AUDIO_RECHECK_KEY set "SHENYING_AUDIO_RECHECK_KEY=%SHENYING_RECHECK_KEY%"
-
 set "SY_TOKEN=%SHENYING_TOKEN%"
 set "RHAI_KEY=%SHENYING_RECHECK_KEY%"
 set "RH_KEY=%SHENYING_LIVENESS_KEY%"

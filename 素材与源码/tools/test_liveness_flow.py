@@ -18,11 +18,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SUITE_ROOT = Path(os.environ.get("SHENYING_SUITE_ROOT", ROOT.parent / "鉴真模型"))
+SUITE_ROOT = Path(os.environ.get("SHENYING_SUITE_ROOT", ROOT.parent))
+# 2026-12-01 删掉 v2.0 之后，活体代码只在 v2.1 里（两版 `service/` 同源，接口一致）。
+# 仍然优先 ASCII junction：YuNet 的 ONNX 解析器走窄字符 fopen，中文路径会静默降级 Haar。
 _CANDIDATES = [
-    # 优先 ASCII 路径的 junction：YuNet 的 ONNX 解析器走窄字符 fopen，中文路径会静默降级 Haar
-    Path(r"C:\rh-suite-test\h5-realhuman"),
-    SUITE_ROOT / "RealHuman-Detection-Suite-v2.0" / "RealHuman-Detection-Suite" / "h5-realhuman",
+    Path(r"C:\rh-suite2\h5-realhuman"),
+    SUITE_ROOT / "鉴真模型2" / "RealHuman-Detection-Suite-v2.1" / "RealHuman-Detection-Suite" / "h5-realhuman",
 ]
 H5 = next((p for p in _CANDIDATES if p.is_dir()), _CANDIDATES[-1])
 sys.path.insert(0, str(ROOT))
@@ -32,6 +33,15 @@ import cv2  # noqa: E402
 
 from shared.imgio import imread  # noqa: E402
 from service import action_liveness as al  # noqa: E402
+
+# 这个用例验的是「我们打在 v2.0 上的去闪光/单动作补丁」。2026-12-01 删掉 v2.0 后，
+# 跑到的是 v2.1 上游原版——它自带三动作 + 炫瞳闪光，没有 ENABLE_FLASH 开关，
+# 断言全部不适用。**如实跳过**（退出码 0），不把"环境不对"报成"代码坏了"。
+if not hasattr(al, "ENABLE_FLASH"):
+    print("SKIP  当前上游（v2.1 原版）没有去闪光补丁，本用例不适用")
+    print("      活体已不在产品链路（2026-11-29 决定交人工判断）；")
+    print("      这个文件留作补丁的说明，等真正启用活体时再对 v2.1 重写断言。")
+    raise SystemExit(0)
 
 CHECKS: list[tuple[bool, str, str]] = []
 
@@ -121,7 +131,7 @@ def main() -> int:
     check("未启用闪光校验" not in str(tail),
           "无闪光时多发一批帧不会报『未启用闪光校验』", str(tail)[:160])
 
-    # --- 4. 旧行为可回退：打开 ENABLE_FLASH 又下发红绿蓝 ---
+    # --- 4. 去闪光开关：只存在于我们打在 v2.0 上的补丁里（上面已确保它在）---
     real_flag = al.ENABLE_FLASH
     al.ENABLE_FLASH = True
     try:
