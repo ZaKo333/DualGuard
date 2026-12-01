@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -29,7 +30,7 @@ from shared.audio_devices import pick_loopback  # noqa: E402
 from shared.imgio import imwrite  # noqa: E402
 
 OUT = ROOT / "out" / "ab_live"
-KEY = "dev-rhai-key-0123456789abcdefghij"
+KEY = os.environ.get("SHENYING_RECHECK_KEY", "")
 
 
 def capture(hwnd: int, seconds: float, fps: float, audio_seconds: float) -> int:
