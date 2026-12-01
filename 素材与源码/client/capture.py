@@ -104,9 +104,16 @@ class VideoSource:
     # 眨眼（L2 实时性证据）：能量序列 + 最近一次检测到的双眼中心（补丁坐标）
     _blink: object | None = None
     _eyes: object | None = None
+    # 最近一次可信人脸框（眼区比值的参照带要用它；没有框时退回绝对能量）
+    _blink_face: tuple[float, float, float, float] | None = None
+    # 上一帧的 96×96 灰度图，用来估帧间位移（眼框跟随人脸漂移）
+    _prev_small: object | None = None
     _eye_due: int = 0
     # 低于这个检测置信度就不算"有脸"，避免把画面明暗抖动数成眨眼
-    blink_min_score: float = 0.85
+    # 0.85 太严：手机拍显示器的人像帧 YuNet 只给 0.727（2026-12-01 R1 实测），
+    # 整段会被判"没有可信脸"而完全不眨眼。踩这条线的是"游戏画面里的像脸区域"
+    # （实测会把整屏明暗数成眨眼），那种脸的分数普遍 <0.5，0.65 能挡住。
+    blink_min_score: float = 0.65
 
     def preview(self) -> "np.ndarray | None":
         """最近一帧的缩略图（给界面预览用）。返回的是副本，调用方随便改。"""
@@ -188,11 +195,29 @@ class VideoSource:
         self.roi_note = f"手动框选 {self.roi[2]}x{self.roi[3]}（窗口缩放后已对齐人脸）"
 
     def _tick_blink(self, bgr: "np.ndarray") -> None:
-        """一帧一算：刷新眼中心（每 detect_every 帧）+ 喂一次能量。"""
-        from shared.blink import BlinkTracker, eye_energy
+        """一帧一算：刷新眼中心（每 detect_every 帧）+ 喂一次能量。
+
+        两次重检之间用相位相关把眼框/脸框一起平移（见 shared.blink.estimate_shift）：
+        手机举着拍会小幅漂移，眼框不动就会采到眉毛/头发，数成假眨眼。
+        """
+        import cv2
+
+        from shared.blink import BlinkTracker, estimate_shift, eye_energy, shift_eyes
 
         if self._blink is None:
             self._blink = BlinkTracker()
+        gray = bgr if bgr.ndim == 2 else cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        # 96×96 的小图做相位相关：~0.2ms，位移精度够用（再乘回原图尺度）
+        small = cv2.resize(gray, (96, 96), interpolation=cv2.INTER_AREA)
+        if self._eyes is not None and self._prev_small is not None:
+            dx, dy, ok = estimate_shift(self._prev_small, small)
+            if ok:
+                sy = gray.shape[0] / 96.0
+                sx = gray.shape[1] / 96.0
+                self._eyes, self._blink_face = shift_eyes(
+                    self._eyes, self._blink_face, dx * sx, dy * sy)
+        self._prev_small = small
+
         self._eye_due += 1
         every = max(1, int(self.detect_every))
         if self._eyes is None or self._eye_due >= every:
@@ -209,14 +234,13 @@ class VideoSource:
             if strong:
                 big = max(strong, key=lambda d: d["box"][2] * d["box"][3])
                 self._eyes = big.get("eyes")
+                self._blink_face = tuple(big.get("box") or ())
             else:
                 self._eyes = None
-        gray = bgr if bgr.ndim == 2 else None
-        if gray is None:
-            import cv2
-
-            gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-        self._blink.push(eye_energy(gray, self._eyes))  # type: ignore[attr-defined]
+                self._blink_face = None
+        # 眼区/脸颊的比值（有脸框时）：手抖时分子分母一起变，只有真眨眼会让比值下探。
+        # 之前用绝对能量，手机举着拍 30 秒刷出十几次"眨眼"（2026-12-01 用户实测）。
+        self._blink.push(eye_energy(gray, self._eyes, self._blink_face))  # type: ignore[attr-defined]
 
     def _fit_roi(self, roi: tuple[int, int, int, int], W: int, H: int) -> tuple[int, int, int, int]:
         """夹进画面，并把过小的框按中心扩到 min_roi_px。"""

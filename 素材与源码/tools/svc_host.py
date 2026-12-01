@@ -288,21 +288,59 @@ def _pid_alive(pid: int) -> bool:
         return False
 
 
+def _proc_created(pid: int) -> int:
+    """进程创建时间（FILETIME 整数）。用来识破"pid 被系统复用"。
+
+    2026-12-01 真事故：上一轮的 svc_host 已退出，pid 文件里的号被别的进程复用，
+    `_pid_alive()` 说"活着"，于是所有新窗口都拒绝启动、8000 再也起不来。
+    光看 pid 存在不够，必须看"这个 pid 是不是当初那个进程"。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, int(pid))
+        if not h:
+            return 0
+        try:
+            c, e, k, u = (wintypes.FILETIME() for _ in range(4))
+            if not k32.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(e),
+                                       ctypes.byref(k), ctypes.byref(u)):
+                return 0
+            return (c.dwHighDateTime << 32) | c.dwLowDateTime
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return 0
+
+
 LOCK = LOGDIR / ".svc_host.pid"
+
+
+def _read_lock() -> tuple[int, int]:
+    """pid 文件格式：`<pid> <created_filetime>`（老格式只有 pid，按 0 处理）。"""
+    try:
+        parts = (LOCK.read_text(encoding="utf-8").strip() or "").split()
+        return (int(parts[0]), int(parts[1]) if len(parts) > 1 else 0)
+    except Exception:
+        return (0, 0)
 
 
 def acquire_lock() -> bool:
     """只允许一个服务窗口：两个 svc_host 会抢端口，第二个还会把自己当成"被外部杀掉"。"""
     LOGDIR.mkdir(parents=True, exist_ok=True)
     if LOCK.exists():
-        try:
-            old = int(LOCK.read_text(encoding="utf-8").strip() or "0")
-        except Exception:
-            old = 0
-        if old and old != os.getpid() and _pid_alive(old):
+        old, old_created = _read_lock()
+        alive = bool(old) and old != os.getpid() and _pid_alive(old)
+        same = alive and old_created and _proc_created(old) == old_created
+        if alive and (same or not old_created):
             say(f"已经有一个服务窗口在运行（pid {old}），本窗口退出以免抢端口", "warn")
             return False
-    LOCK.write_text(str(os.getpid()), encoding="utf-8")
+        if alive:
+            say(f"pid 文件里的 {old} 已被别的进程复用（创建时间对不上），按陈旧锁处理", "warn")
+    mine = _proc_created(os.getpid())
+    LOCK.write_text(f"{os.getpid()} {mine}", encoding="utf-8")
     return True
 
 

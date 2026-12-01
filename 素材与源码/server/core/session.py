@@ -31,6 +31,7 @@ from .degradation import estimate as estimate_degradation
 from .face import ContractError, FaceChain
 from .fusion import FusionConfig, Fuser, VoteGate
 from .liveness import LivenessGate, parse_frames
+from . import recapture
 from .recheck import Rechecker
 
 # 人脸短边的两档门槛，和客户端 `configs/client.yaml` 的 `capture.min_face_px`
@@ -155,6 +156,17 @@ class Session:
         # 画面静止秒数：客户端在缩放之前量 64x64 灰度帧间差，静止越久越大。
         # 它是"物理事实"而不是模型猜测，所以单独一条判决轴（见 fusion.update 的 static_s）。
         self._static_s = 0.0
+        # L2 实时性证据（眨眼 / 翻拍频域指纹），只用来把"正常"降级成"未定"，
+        # 从不单独定罪 —— 见 _static_suspect()。
+        self._last_blink: dict | None = None
+        self._last_spsl: dict | None = None
+        # 拍屏证据（平坦区高频占比）。默认开启但只作证据：阈值来自单一对照样本。
+        # 拍屏证据：只记录 hfr，不下"拍到屏幕"的结论——2026-12-01 用 12 条 R1
+        # 复核发现真人与拍屏的取值完全重叠（真人 0.249~0.410 vs 拍屏 0.337~0.435）。
+        self.recap_cfg = recapture.RecaptureConfig(enabled=False)
+        self._recap_hist: deque[float] = deque(maxlen=5)
+        self._recap_due = 0
+        self._last_recap: dict | None = None
         # 人脸后端若是"复核器档"，把本会话的复核器绑上去（窗口是会话私有的，
         # 所以绝不能绑到模块级共享的 analyzer 上）
         bind = getattr(self.chain.analyzer, "bind", None)
@@ -237,6 +249,9 @@ class Session:
         界面显示的是"最近一次证据的证据强度"，不是"这一帧的临时状态"。"""
         out = dict(self._last_fused)
         out["votes"] = self._votes
+        # L2 证据是"当下这一帧就成立"的物理检查（眨眼窗口、频域 z），不该等下一票
+        # 才生效：音频静音时投票可能好几分钟不动，界面却一直在说"正常"。
+        self._apply_static_suspect(out)
         # 进融合的人脸分是"批内 p75 → 跨批中位数"两道聚合后的值，界面要能看到
         # 这个平滑后的数，否则 0.43 的复核分和 0.29 的融合分之间没有解释。
         if self._face_smoothed is not None:
@@ -300,9 +315,56 @@ class Session:
             fused["recheck_escalated"] = True
             alert = True
         fused["rounds"] = payload.get("rounds")
+        # L2：两条证据同时出现才把"正常"降成"未定"
+        self._apply_static_suspect(fused)
         self._last_fused = fused
         self._last_alert = alert
         self._votes += 1
+
+    def _static_suspect(self) -> str | None:
+        """"疑似翻拍/静止画面"的两条证据必须同时成立。
+
+        单看"30 秒没眨眼"会冤枉人（强降噪摄像头会把眼睑抹平，p01/p05 型的人
+        本来就只眨 0.4~0.6 次/10s）；单看频域 z(P1) 又会把"摄像头很糊"当成翻拍。
+        两条一起出现时，才把"正常"降成"未定"，而且只降一级、不定罪。
+        """
+        b = self._last_blink or {}
+        if b.get("state") != "none":
+            return None
+        try:
+            # 与 shared/blink.py 的 min_cover(0.5) 对齐：能报 "none" 就说明覆盖率已过关，
+            # 这里若再用更严的阈值，会把"已经确认看清"的情况又否掉（实测就是这样）。
+            if float(b.get("cover") or 0.0) < 0.5:
+                return None  # 眼睛没被看清，没资格说"没眨眼"
+        except (TypeError, ValueError):
+            return None
+        z = ((self._last_spsl or {}).get("z") or {})
+        try:
+            z1 = float(z.get("P1_hf_lf"))
+        except (TypeError, ValueError):
+            z1 = 0.0
+        recap = self._last_recap or {}
+        # 三条任一成立就够：频域指纹低（z≤−2）、或脸颊平坦区高频偏高（拍屏纹），
+        # 前提都是"确实看清了眼睛却 30 秒没眨"。
+        if z1 <= -2.0:
+            return f"30 秒未见眨眼，且高频比真人低 {abs(z1):.1f}σ（疑似翻拍屏幕/静止画面）"
+        if recap.get("state") == "screen_like":
+            return (f"30 秒未见眨眼，且脸颊平坦区高频偏高 {recap.get('hfr'):.2f}"
+                    f"（疑似拍到屏幕）")
+        return None
+
+    def _apply_static_suspect(self, fused: dict) -> None:
+        note = self._static_suspect()
+        if os.getenv("SHENYING_DEBUG_L2"):
+            print(f"[L2] note={note!r} blink={self._last_blink} "
+                  f"spsl_z={((self._last_spsl or {}).get('z'))} level={fused.get('level')}",
+                  flush=True)
+        if note is None or fused.get("level") in ("high",):
+            return
+        fused["level"] = "grey"
+        fused["static_suspect"] = note
+        if not isinstance(fused.get("basis"), list):
+            fused["basis"] = [b for b in (fused.get("basis"),) if b]
 
     def _tick_static(self) -> None:
         """只凭"画面静止"给出一次判决（不占复核轮次，不计票数）。"""
@@ -564,6 +626,27 @@ class Session:
         # 客户端没送就别硬编一个 —— 界面据此不显示，而不是显示"没眨眼"。
         if blink_live is not None:
             face_payload["live"] = blink_live
+            self._last_blink = blink_live
+        # 拍屏证据：每 6 帧算一次（约 2~3ms），取最近 5 次中位数。**必须用原始分辨率**，
+        # 摩尔纹周期只有 2~4px，一旦缩放就没了（见 recapture.flat_hf_ratio 的注释）。
+        self._recap_due += 1
+        if self._recap_due >= 6:
+            self._recap_due = 0
+            try:
+                ev = recapture.classify_patch(img, self.recap_cfg)
+                if ev.get("hfr") is not None:
+                    self._recap_hist.append(float(ev["hfr"]))
+                if self._recap_hist:
+                    hfr = float(statistics.median(self._recap_hist))
+                    # 状态一律以 classify_patch 为准：它在未标定时返回 disabled。
+                    # 别在这里用 hfr >= screen_hfr 自己判——那样会把 enabled=False 绕过去，
+                    # 而 R1 复核已证明 0.37 这条线会把真人 p06（0.410）误判成拍屏。
+                    face_payload["recapture"] = {"hfr": round(hfr, 4),
+                                                 "state": ev.get("state", "unknown"),
+                                                 "n": len(self._recap_hist)}
+                    self._last_recap = face_payload["recapture"]
+            except Exception as exc:  # 证据算不出来不该影响主链路
+                self.stats.last_error = f"recapture: {exc}"
 
         # 复核结论只在新轮次产出时才投票。这里不再逐帧 fuser.update：
         # 275 帧 / 9 轮复核，每个结论覆盖约 30 帧，逐帧投就是给同一条证据刷 30 票。
@@ -571,6 +654,7 @@ class Session:
             latest = self.recheck.latest()
             if latest is not None and latest.get("p_fake") is not None:
                 val = self._smooth_face(latest)
+                self._last_spsl = latest.get("spsl")
                 self.gate.offer("face", int(latest.get("round_id", 0)),
                                 val, time.time(), quality)
         self._tick_vote(quality)

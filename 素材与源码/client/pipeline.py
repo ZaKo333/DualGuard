@@ -40,6 +40,7 @@ class Snapshot:
     # 这一轮真正参与加权的通道（服务端 basis）；音频低置信被排除时只剩 face
     fused_basis: list[str] = field(default_factory=list)
     audio_weak: bool = False
+    audio_evidence: dict | None = None
     # 服务端真正送进融合的人脸分（批内 p75 + 跨批中位数），用于解释融合分与复核分的差
     fused_face_smooth: float | None = None
     # 对端画面退化档位：0 清晰 / 1 轻微平滑 / 2 明显磨皮或降噪；-1 表示还没收到
@@ -54,6 +55,9 @@ class Snapshot:
     blink_count: int = 0
     blink_state: str = ""
     blink_window_s: int = 30
+    # 拍屏证据：脸颊平坦区高频占比（原始分辨率算，缩放会抹掉摩尔纹）
+    recapture_state: str = ""
+    recapture_hfr: float = 0.0
     static_s: float = 0.0
     # 复核器（重模型）的第二意见：每 2s 一次，比逐帧分数慢但更稳
     recheck_p: float | None = None
@@ -313,8 +317,13 @@ class Pipeline:
             self.snap.blink_count = int(live.get("count") or 0)
             self.snap.blink_state = str(live.get("state") or "")
             self.snap.blink_window_s = int(live.get("window_s") or 30)
+        recap = face.get("recapture")
+        if isinstance(recap, dict):
+            self.snap.recapture_state = str(recap.get("state") or "")
+            self.snap.recapture_hfr = float(recap.get("hfr") or 0.0)
         if audio.get("p_fake") is not None:
             self.snap.audio_p = audio.get("p_fake")
+            self.snap.audio_evidence = audio.get("evidence")
         # 人脸帧与音频帧的回包交替到达，融合结果只在"有判定"时更新，避免界面闪烁
         if fused.get("state") and fused.get("state") != "insufficient":
             self.snap.fused_p = fused.get("ema") if fused.get("ema") is not None else fused.get("p")

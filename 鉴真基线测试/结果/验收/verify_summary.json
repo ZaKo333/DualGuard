@@ -1,0 +1,187 @@
+{
+  "inbox": "D:\\设置\\项目\\AI Synthetic Audio-Visual Dual-Mode Authenticity Verification System\\鉴真基线测试\\视频\\AI视频\\AI视频\\inbox",
+  "n_files": 247,
+  "n_by_pair": {
+    "FR": 50,
+    "RF": 165,
+    "FF": 32
+  },
+  "bitrate_kbps": {
+    "n": 247,
+    "min": 300,
+    "max": 1449,
+    "median": 844.0
+  },
+  "bitrate_by_pair": {
+    "FR": {
+      "n": 50,
+      "min": 300,
+      "max": 1449,
+      "median": 881.0
+    },
+    "RF": {
+      "n": 165,
+      "min": 736,
+      "max": 1189,
+      "median": 833.0
+    },
+    "FF": {
+      "n": 32,
+      "min": 332,
+      "max": 1153,
+      "median": 819.5
+    }
+  },
+  "face_px_by_pair": {
+    "FR": {
+      "n": 50,
+      "min": 105.3,
+      "max": 403.9,
+      "median": 324.4
+    },
+    "RF": {
+      "n": 165,
+      "min": 279.1,
+      "max": 486.7,
+      "median": 351.1
+    },
+    "FF": {
+      "n": 32,
+      "min": 122.9,
+      "max": 360.5,
+      "median": 299.5
+    }
+  },
+  "duration_under_8s": 3,
+  "manifest_rows": 247,
+  "manifest_cols": [
+    "file",
+    "orig_name",
+    "sha256",
+    "pair",
+    "face_tool",
+    "face_tool_ver",
+    "voice_tool",
+    "voice_tool_ver",
+    "person",
+    "segment",
+    "derived_from",
+    "duration_s",
+    "fps",
+    "width",
+    "height",
+    "bitrate_kbps",
+    "audio_sr",
+    "enhanced",
+    "notes"
+  ],
+  "excluded_rows": 81,
+  "name_ok": 247,
+  "fps": {
+    "n": 247,
+    "min": 11.35,
+    "max": 11.35,
+    "median": 11.35
+  },
+  "duration_s": {
+    "n": 247,
+    "min": 6.08,
+    "max": 29.6,
+    "median": 20.09
+  },
+  "face_px": {
+    "n": 247,
+    "min": 105.3,
+    "max": 486.7,
+    "median": 341.4
+  },
+  "face_ratio": {
+    "n": 247,
+    "min": 0.1896,
+    "max": 0.3785,
+    "median": 0.266
+  },
+  "mean_db": {
+    "n": 247,
+    "min": -24.4,
+    "max": -14.4,
+    "median": -16.8
+  },
+  "pix_fmt": [
+    "yuv420p"
+  ],
+  "v_codec": [
+    "h264"
+  ],
+  "a_codec": [
+    "pcm_s16le"
+  ],
+  "a_sr": [
+    16000
+  ],
+  "a_ch": [
+    1
+  ],
+  "missing_in_manifest": 0,
+  "missing_on_disk": 0,
+  "sha_mismatch": 0,
+  "claim_mismatch": 3,
+  "dup_groups": 0,
+  "dup_files": 0,
+  "no_audio": 0,
+  "silent": 0,
+  "no_face": 0,
+  "small_face_lt160": 17,
+  "low_bitrate_lt800": 84,
+  "l0": [
+    {
+      "file": "L0-real--01_office-p01.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 2138,
+      "size_mb": 34.5
+    },
+    {
+      "file": "L0-real--02_office-p02.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1532,
+      "size_mb": 24.72
+    },
+    {
+      "file": "L0-real--03_office-p03.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1155,
+      "size_mb": 18.58
+    },
+    {
+      "file": "L0-real--04_office-p04.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1028,
+      "size_mb": 16.59
+    },
+    {
+      "file": "L0-real--05_office-p05.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1050,
+      "size_mb": 17.1
+    },
+    {
+      "file": "L0-real--06_office-p06.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1503,
+      "size_mb": 24.49
+    },
+    {
+      "file": "L0-real--07_office-p07.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1237,
+      "size_mb": 20.12
+    }
+  ]
+}

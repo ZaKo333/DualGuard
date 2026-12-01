@@ -384,6 +384,15 @@ class AudioRechecker:
         self._round_id += 1
         rid = self._round_id
         chunk = _normalize_gain(chunk)
+        # 证据轴在 await 之前算：它描述的是"这段音频长什么样"，与上游结论无关，
+        # 上游超时/5xx 时也应该留在这轮日志里（同 SPSL 的理由）。
+        ev = None
+        try:
+            from . import audio_evidence as _ae
+
+            ev = _ae.classify(_ae.features(chunk))
+        except Exception:  # noqa: BLE001
+            ev = None
         try:
             outcome = await asyncio.wait_for(
                 asyncio.to_thread(self._call, chunk), timeout=self.timeout_s
@@ -414,7 +423,18 @@ class AudioRechecker:
         payload = outcome.to_dict()
         payload["at"] = time.time()
         payload["valid"] = outcome.p_fake is not None
+        payload["evidence"] = ev
         self._latest = payload
+        # 一行日志：p 是模型分，ev 是物理痕迹，两者常常不一致——这正是不该只看 p 的原因。
+        if ev:
+            f = ev.get("features") or {}
+            why = "；".join(ev.get("reasons") or []) or "-"
+            print(
+                f"[audio] 轮次 {rid} p={payload.get('p_fake')} "
+                f"flat={f.get('flatness')} phase={f.get('phase_coh')} "
+                f"hf={f.get('hf_ratio')} → {ev.get('state')}（{why}）",
+                flush=True,
+            )
 
     def _call(self, chunk: np.ndarray) -> AudioOutcome:
         try:
