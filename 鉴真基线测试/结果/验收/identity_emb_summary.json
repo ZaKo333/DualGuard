@@ -1,0 +1,72 @@
+{
+  "face_same_person_pairs": {
+    "tag": "同人不同段（正例）",
+    "n": 42,
+    "min": 0.0,
+    "p05": 0.0,
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "face_cross_person": {
+    "tag": "跨人（负例）",
+    "n": 21,
+    "min": 0.6808,
+    "p05": 0.7015,
+    "median": 0.8681,
+    "p95": 0.972,
+    "max": 0.9853
+  },
+  "spk_same_person_pairs": {
+    "tag": "同人不同段（正例）",
+    "n": 42,
+    "min": 0.036,
+    "p05": 0.036,
+    "median": 0.1154,
+    "p95": 0.2148,
+    "max": 0.2148
+  },
+  "spk_cross_person": {
+    "tag": "跨人（负例）",
+    "n": 21,
+    "min": 0.0,
+    "p05": 0.0,
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "models": {
+    "face": "w600k_r50.onnx (ArcFace R50, 512d, cosine)",
+    "speaker": "campplus_cn_en_common_200k.onnx (3D-Speaker CAM++ 192d, kaldi 80d fbank+CMN, cosine)"
+  },
+  "refs": {
+    "p01": {
+      "face": "ok",
+      "spk": "ok"
+    },
+    "p02": {
+      "face": "ok",
+      "spk": "ok"
+    },
+    "p03": {
+      "face": "ok",
+      "spk": "ok"
+    },
+    "p04": {
+      "face": "ok",
+      "spk": "ok"
+    },
+    "p05": {
+      "face": "ok",
+      "spk": "ok"
+    },
+    "p06": {
+      "face": "ok",
+      "spk": "ok"
+    },
+    "p07": {
+      "face": "ok",
+      "spk": "ok"
+    }
+  }
+}

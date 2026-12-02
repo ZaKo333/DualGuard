@@ -262,6 +262,9 @@ class Session:
         # 这个平滑后的数，否则 0.43 的复核分和 0.29 的融合分之间没有解释。
         if self._face_smoothed is not None:
             out["face_smooth"] = round(float(self._face_smoothed), 4)
+        # 融合分是 EMA（带记忆），人脸卡显示的是"当前批"——两个数不同时界面必须能解释，
+        # 否则用户看到"人脸 0.28 / 融合 0.58"只会以为算错了（2026-12-02 用户实测）。
+        out["face_hist_n"] = len(self._face_hist)
         return out
 
     def _smooth_face(self, latest: dict) -> float:

@@ -1104,6 +1104,13 @@ class MainWindow(QMainWindow):
                 pass
             if soft_hint:
                 base += " · 画面偏软（已锐化），结论以特征为准"
+            # 融合分带 EMA 记忆：真人可能出现"人脸卡 0.28、融合 0.58"，用户会以为算错了。
+            # 把窗口里有几批 + 本批的值写出来，等于把账本摊开（2026-12-02 用户选方案 A）。
+            if (s.fused_face_smooth is not None and s.fused_p is not None
+                    and s.fused_face_hist_n > 1
+                    and abs(s.fused_p - s.fused_face_smooth) >= 0.05):
+                base += (f" · 含 {s.fused_face_hist_n} 批记忆"
+                         f"（本批 {s.fused_face_smooth:.2f}）")
             if s.fused_level == "grey":
                 base += f" · 分数落在灰区（{s.fused_p and round(s.fused_p, 2)}），未达告警门槛 {0.80:.2f}"
             # 复核是"第二意见"：慢（每 2s 一次）但更稳。必须带年龄，否则 8 秒前的

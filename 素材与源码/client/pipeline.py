@@ -43,6 +43,7 @@ class Snapshot:
     audio_evidence: dict | None = None
     # 服务端真正送进融合的人脸分（批内 p75 + 跨批中位数），用于解释融合分与复核分的差
     fused_face_smooth: float | None = None
+    fused_face_hist_n: int = 0
     # 对端画面退化档位：0 清晰 / 1 轻微平滑 / 2 明显磨皮或降噪；-1 表示还没收到
     degrade_grade: int = -1
     degrade_name: str = ""
@@ -341,6 +342,9 @@ class Pipeline:
             # "复核 0.43、融合 0.29"之间的差。
             fs = fused.get("face_smooth")
             self.snap.fused_face_smooth = float(fs) if isinstance(fs, (int, float)) else None
+            # 融合分是 EMA（带记忆）。界面上"人脸 0.28 / 融合 0.58"看着像算错，
+            # 其实是前几批更高——把窗口里有几批带出来，用户自己能对上账。
+            self.snap.fused_face_hist_n = int(fused.get("face_hist_n") or 0)
         if fused.get("state") == "gated":
             self.snap.alerts += 1
         rc = obj.get("recheck")
