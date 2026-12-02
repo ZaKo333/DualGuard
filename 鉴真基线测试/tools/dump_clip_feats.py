@@ -212,7 +212,7 @@ def main(argv=None):
     cols = {k: [] for k in
             ("unit_id", "person", "tool", "role", "frame_idx", "t", "face_px",
              "bitrate_kbps", "motion_energy", "sharpness", "edge_density",
-             "hf_energy", "pair_key", "source_file", "l0_file")}
+             "hf_energy", "pair_key", "source_file", "l0_file", "seg", "clip_start_s")}
     feats, dropped_tiny, dropped_noface = [], 0, 0
 
     for n, r in enumerate(rows, 1):
@@ -250,7 +250,7 @@ def main(argv=None):
             sharp, edge, hf, motion = quality_metrics(crop, prev_c)
             prev_c = crop
             tok = r.get("face_tool") or "na"
-            pk = f"{tok}::{r['person']}::{r['_seg']}::{i}"
+            pk = f"{r['file']}#{i}"
             v = sess.run(None, {name: preprocess(crop)[None].astype(np.float32)})
             feats.append(v[1][0].astype(np.float32))
             for key, val in (("unit_id", f"{r['person']}-{r['_seg']}"), ("person", r["person"]),
@@ -260,6 +260,7 @@ def main(argv=None):
                              ("motion_energy", round(motion, 4)), ("sharpness", round(sharp, 2)),
                              ("edge_density", round(edge, 4)), ("hf_energy", round(hf, 6)),
                              ("pair_key", pk), ("source_file", r["file"]),
+            ("seg", r["_seg"]), ("clip_start_s", r.get("clip_start_s", "")),
                              ("l0_file", l0.name if l0 else "")):
                 cols[key].append(val)
 
@@ -291,6 +292,7 @@ def main(argv=None):
                              ("motion_energy", round(motion_r, 4)), ("sharpness", round(sharp_r, 2)),
                              ("edge_density", round(edge_r, 4)), ("hf_energy", round(hf_r, 6)),
                              ("pair_key", pk), ("source_file", l0.name),
+        ("tool", tok), ("seg", r["_seg"]), ("clip_start_s", r.get("clip_start_s", "")),
                              ("l0_file", l0.name)):
                 cols[key].append(val)
 
