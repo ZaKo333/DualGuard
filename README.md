@@ -32,55 +32,65 @@
 
 | 东西 | 在仓库里 | 没有会怎样 | 怎么补 |
 |---|---|---|---|
-| 源码（client / server / shared / tools / configs） | ✅ 128 文件 | —— | —— |
+| 源码（client / server / shared / tools / configs） | ✅ | —— | —— |
 | YuNet 人脸检测模型 227KB | ✅ | 找不到人脸，ROI 退化 | 自带，不用管 |
-| **上游套件 `鉴真模型2/`**（v2.1，唯一在用） | ❌ 2.4GB | **20091 起不来，只剩演示模式（假分数）** | 见 §六；或放别处后用 `SHENYING_SUITE_ROOT` 指过去 |
-| `secrets.bat` | ❌ 只有 `secrets.sample.bat` | 用默认 `dev-token`；连上游 401/403 | 复制模板改名填真实值（**别提交**） |
-| 客户端 exe `dist/` 191MB | ❌ | 得自己打包（`packaging\client.spec`） | 或直接 `启动客户端.bat` 从源码起 |
-| 基线样本 `鉴真基线测试/视频/` 186MB | ❌ | 跑不了基线标定复现 | **含真人脸+声音，属生物特征，决定不公开**；自己用 `tools/record_take.py` 录 |
-| `out/` 日志、`configs/backend.bat` | ❌ | 无影响 | 首次运行自动生成 |
+| **上游套件 `鉴真模型2/`**（v2.1，唯一在用） | ❌ 2.4GB | **20091 起不来，只剩演示模式（假分数）** | **`安装环境.bat` 自动从 Release 下**；或放别处后用 `-SuiteRoot` / `SHENYING_SUITE_ROOT` 指过去 |
+| `secrets.bat` | ❌ 只有 `secrets.sample.bat` | 用默认 `dev-token`；连上游 401/403 | `安装环境.bat` 自动生成并把 key 换成随机值（本地自栈两边一致即可，**别提交**） |
+| 客户端 exe `dist/` 191MB | ❌ | 得自己打包（`packaging\client.spec`） | `安装环境.bat` 从 Release 的 `client-exe.zip` 解到 `素材与源码\dist` |
+| 基线样本 `鉴真基线测试/视频/` | ❌ | 跑不了基线标定复现 | **含真人脸+声音，属生物特征，决定不公开**；自己用 `tools/record_take.py` 录 |
+| `out/` 日志、`configs/backend.bat` | ❌ | 无影响 | 首次运行自动生成（也可 `python tools\backends.py use v21`） |
 
-**最短路径三步**：① 双击 `自检环境.bat`（或 `python check_env.py`）看缺什么；② 缺套件按 §六 拿，缺密钥建 `secrets.bat`；③ 什么都不补也能起**演示模式**——界面、协议、判定轴全都在跑，只是分数是哈希假值，界面打「演示数据」水印：`set SHENYING_FACE_BACKEND=plugin` + `set SHENYING_FACE_PLUGIN=server.core.face.mock:analyze`，契约见 `设计与开发文档\01-人脸模块对接说明.md`。
+**一键路线（推荐）**
+
+```
+双击  安装环境.bat     ← 建 conda 环境 · 装依赖 · 生成 secrets.bat · 下模型 · 生成 backend.bat · 自检
+双击  一键启动.bat     ← 起上游 + 服务端，等 8000 就绪，再拉起客户端
+```
+
+`安装环境.bat` 会打印每一步在做什么，任何一步失败都直接给补救命令（缺 7-Zip 会告诉你 `winget install --id 7zip.7zip -e`，缺 conda 会告诉你装 Miniconda）。已经装过环境的人可以加参数跳过：`安装环境.bat -SkipEnv`（不动 Python 环境）、`-SkipModels`（不下 2.4GB 权重）、`-SuiteRoot D:\某处\鉴真模型2`（用现成套件，只建 junction）。
+
+**什么都不补也能起演示模式**——界面、协议、判定轴全都在跑，只是分数是哈希假值，界面打「演示数据」水印：`set SHENYING_FACE_BACKEND=plugin` + `set SHENYING_FACE_PLUGIN=server.core.face.mock:analyze`，契约见 `设计与开发文档\01-人脸模块对接说明.md`。
 
 > `check_env.py` 逐项说明缺什么、影响什么、怎么补，退出码 0/1 可进 CI。它只说真话：没模型就直说"只能跑演示模式"，不会写"已就绪"。
 
 ---
 
-## 二、30 秒启动
+## 二、一键安装与启动
 
-前置：Windows 10/11、两套 conda 环境（`shenying` 跑我们自己的服务，`rhai` 跑上游模型）、`鉴真模型2/`（v2.1）已就位（2.4GB，见 §六）。
-
-**第 0 步先自检**（30 秒，省掉后面一小时的猜）：
+前置：Windows 10/11、**装好 conda**（Miniconda/Anaconda 均可，脚本自己找，含非默认盘位）、磁盘 ≥ 8GB。
 
 ```
-双击  自检环境.bat        ← 或 python check_env.py，--json 给 CI 用
+第 1 步   双击  安装环境.bat
+第 2 步   双击  一键启动.bat
 ```
 
-它会挑对解释器（优先 `shenying`）、逐项查依赖/模型/密钥/端口，并给每项的补救办法。**0 个致命**再往下走。
+第 1 步做的事（对应 `tools\setup.ps1`，可加 `-SkipEnv / -SkipModels / -SuiteRoot / -NoSelfCheck`）：
 
-**方式一（推荐）：只开一个 exe**
+1. 找 conda → 建 `shenying`（我们的服务端，`requirements-server.txt`）与 `rhai`（上游套件，`requirements-rhai.txt`）两个环境，已存在就跳过、不覆盖
+2. 把两个解释器的绝对路径写进 `素材与源码\secrets.bat` 的 `PY_SY` / `PY_RHAI`（这样 conda 装在哪个盘都能跑）
+3. 没有 `secrets.bat` 就从 `secrets.sample.bat` 生成，并把 `change-me` 换成随机 key
+4. 缺 `鉴真模型2/` 就用 GitHub API 下最新 Release 的 `suite.7z.001` + `client-exe.zip` + `MANIFEST.json`，交给 `tools\install_from_release.ps1` 校验 SHA256 → 拼卷 → 解压（`-SuiteRoot` 则只建 junction，省 2.4GB）
+5. 跑 `tools\backends.py use v21` 生成 `configs\backend.bat`（端口 20091/20092/20090 + 套件路径）
+6. 跑 `check_env.py` 收尾
+
+第 2 步做的事（`一键启动.bat`）：没有 `configs\backend.bat` 会先把 `安装环境.bat` 拉起来；然后 `start_all.bat` 起上游 + 服务端，轮询 8000（最多 120 秒），就绪后启动客户端 exe。
+
+看到 `20091` 与 `8000` 两个 `LISTEN` 就是好了：上游要加载 2.4GB 权重，**冷启约 60~90 秒**；这期间点「开始监测」不会报错，界面会自动重试到连上为止（`reconnect.max_retries: 40`）。日志：`素材与源码\out\svc_genD.log`、`svc_ours.log`。
 
 ```
-双击  启动客户端.bat
-```
-
-它做的事：先看一眼 `8000` 有没有人监听——没有就在**一个**控制台窗口里把上游（同时供视觉+音频）、我们自己的服务端依次拉起来，三路日志按 `[up] / [ours] / [host]` 前缀合并到同一屏；然后打开采集界面。控制台标题是「声影鉴真 - 服务（单窗口）」，关掉这个窗口就等于停服。
-
-```
+双击  查看状态.bat      看两个端口谁活着
 双击  停止服务.bat      收工，端口全关
-双击  查看状态.bat      看两个端口谁活着（20091 模型 / 8000 服务端）
 ```
 
-**方式二：服务与界面分开**
+**手工路线（可选，出问题时更容易定位）**
 
 ```
-双击  启动服务.bat      同样是一个控制台窗口（不含界面），适合先把服务挂着
-双击  启动客户端.bat    界面（服务已在跑时不会再起第二份，靠 out\.svc_host.pid 单实例锁）
+双击  自检环境.bat       只体检，不改任何东西
+双击  启动服务.bat       单窗口起服务（不含界面）
+双击  启动客户端.bat     界面（服务已在跑时不会起第二份，靠 out\.svc_host.pid 单实例锁）
 ```
 
-启动后看到 `20091` 与 `8000` 两个 `LISTEN` 就是好了：上游要加载 2.4GB 权重，**冷启约 60~90 秒**；这期间点「开始监测」不会报错，界面会自动重试到连上为止（`reconnect.max_retries: 40`）。逐服务日志另有一份落盘：`素材与源码\out\svc_genD.log`、`svc_live.log`、`svc_ours.log`。
-
-> 两个进程的边界是刻意划的：`20091` 是模型进程（常驻 2.4GB，同时供视觉+音频），`8000` 是我们自己的服务端（另一套 Python 环境）。**不要把模型并进 8000**——模型 OOM 会连带把整条链路带走，也没法单独重启。活体服务（`10090`）已停用，`svc_host.py --with-liveness` 才会拉它。
+> 两个进程的边界是刻意划的：`20091` 是模型进程（常驻 2.4GB，同时供视觉+音频），`8000` 是我们自己的服务端（另一套 Python 环境）。**不要把模型并进 8000**——模型 OOM 会连带把整条链路带走，也没法单独重启。活体服务（`20090`）已停用，`svc_host.py --with-liveness` 才会拉它。
 
 ---
 
@@ -107,9 +117,11 @@
 ## 四、目录
 
 ```
-自检环境.bat                                                    ← clone 后先跑这个
-启动服务.bat / 停止服务.bat / 查看状态.bat / 启动客户端.bat    ← 常用入口
-check_env.py      环境自检脚本（--json 可进 CI）
+安装环境.bat                                                    ← ① 一键装环境（clone 后先跑这个）
+一键启动.bat                                                    ← ② 一键起服务 + 客户端
+启动服务.bat / 停止服务.bat / 查看状态.bat / 启动客户端.bat    ← 手工分步入口
+自检环境.bat / check_env.py     环境体检（不改任何东西；--json 可进 CI）
+tools/setup.ps1                 安装环境.bat 的实现（可 -SkipEnv / -SkipModels / -SuiteRoot）
 素材与源码/
   client/        采集端（PySide6 界面、WGC 抓帧、ROI、音频回环）
   server/        服务端（FastAPI、双通道判定、复核调度、退化估计）

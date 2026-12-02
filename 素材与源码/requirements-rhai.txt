@@ -1,0 +1,9 @@
+# 上游鉴真套件（rh-ai-detector / h5-realhuman）的运行依赖
+# 独立于 requirements-server.txt：上游是一套 Flask 服务，服务端是 FastAPI，
+# 两者放在不同 conda 环境里（默认 rhai / shenying），避免 numpy 版本互相踩。
+flask>=2.3
+numpy>=1.24,<3
+opencv-python-headless>=4.8,<5
+onnxruntime>=1.16
+av>=12
+waitress>=3.0

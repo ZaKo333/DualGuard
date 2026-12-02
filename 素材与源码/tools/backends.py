@@ -21,6 +21,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Windows 默认控制台是 GBK(936)，打印 ✅/❌ 会抛 UnicodeEncodeError 直接崩掉。
+# 保留系统编码，只把编码不了的字形替换掉，保证 `use v21` 在任何控制台都能跑完。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 ROOT = Path(__file__).resolve().parent.parent          # 素材与源码
 PROJECT = ROOT.parent                                  # 项目根
 CONFIG_DIR = ROOT / "configs"
@@ -162,9 +170,9 @@ def show() -> int:
     profile = PROFILES[pid]
     print(f"当前档案：{pid} — {profile['label']}")
     print(f"  套件真实路径：{profile['suite']}  {'✅ 存在' if Path(profile['suite']).exists() else '❌ 不存在'}")
-    print(f"  ASCII junction：{profile['junction']}  {'✅' if Path(profile['junction']).exists() else '❌ 未建'}")
+    print(f"  ASCII junction：{profile['junction']}  {'已建' if Path(profile['junction']).exists() else '未建'}")
     print(f"  端口：视频 {profile['video_port']} / 音频 {profile['audio_port']} / 活体 {profile['liveness_port']}")
-    print(f"  变量表：{EMIT}  {'✅' if EMIT.exists() else '❌ 未生成（先跑 use）'}")
+    print(f"  变量表：{EMIT}  {'已建' if EMIT.exists() else '❌ 未生成（先跑 use）'}")
     if state.get("history"):
         print("  最近切换：" + " → ".join(h.get("to", "?") for h in state["history"][-4:]))
     others = [p for p, v in PROFILES.items() if v.get("available", True) and p != pid]

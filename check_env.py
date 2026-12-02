@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python
+#!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """DualGuard 环境自检：告诉新手「到底缺什么、缺了会怎样、怎么补」。
 
@@ -183,10 +183,38 @@ def check_secrets() -> None:
         add("OK", "secrets.bat", "已配置（内容不打印，避免密钥出现在日志/截图里）")
 
 
+def _ports_from_backend_bat() -> tuple[int, int]:
+    """从 configs\\backend.bat 读端口；读不到就用 v2.1 的默认值。
+
+    为什么不再写死 10091：端口跟后端档案走（v2.0=1009x，v2.1=2009x），
+    写死会让换过档案的人看到"上游没起"的假警告。
+    """
+    svc = WORKSPACE / "素材与源码"
+    bat = svc / "configs" / "backend.bat"
+    ours, upstream = 8000, 20091
+    if bat.is_file():
+        try:
+            text = bat.read_text(encoding="ascii", errors="ignore")
+        except OSError:
+            return ours, upstream
+        for line in text.splitlines():
+            s = line.strip()
+            if s.lower().startswith("set ") and "=" in s:
+                k, _, v = s[4:].partition("=")
+                k = k.strip().strip('"').lower()
+                v = v.strip().strip('"')
+                if k == "port_face" and v.isdigit():
+                    upstream = int(v)
+                elif k == "port_ours" and v.isdigit():
+                    ours = int(v)
+    return ours, upstream
+
+
 def check_ports() -> None:
+    ours, upstream = _ports_from_backend_bat()
     for port, what, how in (
-        (8000, "服务端", "双击 启动服务.bat"),
-        (10091, "上游模型", "双击 启动客户端.bat（会自动拉起）"),
+        (ours, "服务端", "双击 一键启动.bat（或 启动服务.bat）"),
+        (upstream, "上游模型", "双击 一键启动.bat（会自动拉起）"),
     ):
         if port_open(port):
             add("OK", f"端口 {port}", f"{what}已在监听")

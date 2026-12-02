@@ -27,16 +27,44 @@ rem  注意：本文件必须存 GBK（chcp 936）。存 UTF-8 时 cmd 按字节解析，括号块里的
 rem  中文会把命令行切断，报 '到上游套件：' 不是内部命令。
 rem ============================================================================
 
-set "ROOT=D:\设置\项目\AI Synthetic Audio-Visual Dual-Mode Authenticity Verification System"
-set "SRC=%ROOT%\素材与源码"
+rem  项目根 = 本目录(素材与源码\)的上一级。%~dp0 自带尾反斜杠，%%~fI 负责规范化。
+rem  这样 clone 到任意路径（中文、空格、U 盘）都能直接双击，不再写死本机路径。
+for %%I in ("%~dp0..") do set "ROOT=%%~fI"
+set "SRC=%~dp0"
+if "%SRC:~-1%"=="\" set "SRC=%SRC:~0,-1%"
 set "SHIM=%SRC%\_windows_shim"
 set "LOGDIR=%SRC%\out"
 
+rem  先读 secrets.bat：下面生成 backend.bat 时要用 PY_SY 选解释器
+if exist "%~dp0secrets.bat" call "%~dp0secrets.bat"
+rem  默认值用 %USERPROFILE% 而不是写死本机用户名：别人 clone 下来也能双击起来，
+rem  只有 conda 装在非默认位置的人才需要改（或直接在 secrets.bat 里覆盖 PY_RHAI/PY_SY）。
+if not defined PY_RHAI set "PY_RHAI=%USERPROFILE%\.conda\envs\rhai\python.exe"
+if not defined PY_SY   set "PY_SY=%USERPROFILE%\.conda\envs\shenying\python.exe"
+if not defined SHENYING_TOKEN set "SHENYING_TOKEN=dev-token"
+rem  SHENYING_RECHECK_KEY / SHENYING_AUDIO_RECHECK_KEY / SHENYING_LIVENESS_KEY 在 secrets.bat 里设置（见 secrets.sample.bat）
+if not defined SHENYING_AUDIO_RECHECK_KEY set "SHENYING_AUDIO_RECHECK_KEY=%SHENYING_RECHECK_KEY%"
+set "SY_TOKEN=%SHENYING_TOKEN%"
+set "RHAI_KEY=%SHENYING_RECHECK_KEY%"
+set "RH_KEY=%SHENYING_LIVENESS_KEY%"
+set "PORT_OURS=8000"
+
+rem  configs\backend.bat 与机器路径/端口相关，没进仓库：首次运行自动生成
+if exist "%~dp0configs\backend.bat" goto :have_backend
+echo [init] 首次运行：生成 configs\backend.bat（后端档案变量表）...
+set "PYGEN="
+if defined PY_SY if exist "%PY_SY%" set "PYGEN=%PY_SY%"
+if not defined PYGEN if defined PY if exist "%PY%" set "PYGEN=%PY%"
+if not defined PYGEN set "PYGEN=python"
+"%PYGEN%" "%~dp0tools\backends.py" use v21
 if not exist "%~dp0configs\backend.bat" (
-  echo [FAIL] 缺少 configs\backend.bat
-  echo        先选一套后端：python tools\backends.py use v21
+  echo.
+  echo [FAIL] 生成 configs\backend.bat 失败，最常见的原因是上游套件还没装。
+  echo        双击项目根的 安装环境.bat（自动下模型 + 解压 + 建环境），再回来启动。
   exit /b 1
 )
+:have_backend
+
 call "%~dp0configs\backend.bat"
 if not defined SINGLE_UPSTREAM set "SINGLE_UPSTREAM=1"
 
@@ -45,21 +73,6 @@ if "%SINGLE_UPSTREAM%"=="1" set "PORT_VOICE=%PORT_FACE%"
 
 rem  等上游时要凑齐几个监听端口：单进程=上游1个+活体1个；双进程=再+音频1个
 if "%SINGLE_UPSTREAM%"=="1" ( set "UPSTREAM_NEED=2" ) else ( set "UPSTREAM_NEED=3" )
-
-rem  默认值用 %USERPROFILE% 而不是写死本机用户名：别人 clone 下来也能双击起来，
-rem  只有 conda 装在非默认位置的人才需要改（或直接在 secrets.bat 里覆盖 PY_RHAI/PY_SY）。
-if not defined PY_RHAI set "PY_RHAI=%USERPROFILE%\.conda\envs\rhai\python.exe"
-if not defined PY_SY   set "PY_SY=%USERPROFILE%\.conda\envs\shenying\python.exe"
-
-if exist "%~dp0secrets.bat" call "%~dp0secrets.bat"
-if not defined SHENYING_TOKEN set "SHENYING_TOKEN=dev-token"
-rem  SHENYING_RECHECK_KEY / SHENYING_AUDIO_RECHECK_KEY / SHENYING_LIVENESS_KEY 在此文件同目录的 secrets.bat 里设置（见 secrets.sample.bat）
-if not defined SHENYING_AUDIO_RECHECK_KEY set "SHENYING_AUDIO_RECHECK_KEY=%SHENYING_RECHECK_KEY%"
-set "SY_TOKEN=%SHENYING_TOKEN%"
-set "RHAI_KEY=%SHENYING_RECHECK_KEY%"
-set "RH_KEY=%SHENYING_LIVENESS_KEY%"
-
-set "PORT_OURS=8000"
 
 if /i "%~1"=="stop"   goto :stop
 if /i "%~1"=="status" goto :status
