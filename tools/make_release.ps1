@@ -6,7 +6,7 @@
     产出的东西全部落在 -OutDir（默认 <仓库>/release），可以直接拖到 GitHub Release 页面上传。
 
     两个资产：
-      DualGuard-suite.zip.001 / .002 / .003    鉴真模型/ + 鉴真模型2/（约 4.7GB → 3 卷）
+      DualGuard-suite.7z.001 / .002 …          上游套件目录（鉴真模型/ 和/或 鉴真模型2/，存在哪个打哪个）
       DualGuard-client-exe.zip                 素材与源码/dist（约 191MB，单卷）
 
     另有 install_from_release.ps1、SHA256SUMS.txt、MANIFEST.json、使用说明.md 一起放进去。

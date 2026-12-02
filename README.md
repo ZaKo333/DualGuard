@@ -258,7 +258,7 @@ powershell -ExecutionPolicy Bypass -File tools\make_release.ps1
 
 | 文件 | 说明 |
 |---|---|
-| `DualGuard-suite.zip.001/.002/.003` | 鉴真模型/ + 鉴真模型2/，按 1900MB 切卷（有 7-Zip 时改用 `.7z.001`） |
+| `DualGuard-suite.7z.001`（多卷则 .002/.003…） | 上游套件 `鉴真模型2/`（v2.1；v2.0 已删除），按 1900MB 切卷；无 7-Zip 时是 `.zip.001` |
 | `DualGuard-client-exe.zip` | 素材与源码/dist，含 ShenYingGuard.exe |
 | `install_from_release.ps1` | 装的时候用它，团队不需要装 7-Zip |
 | `SHA256SUMS.txt` / `MANIFEST.json` | 分卷哈希与清单，装之前自动核对 |
