@@ -32,6 +32,14 @@ class FusionConfig:
     # AI 图冒充摄像头、截图回放、冻结帧的共同特征就是完全不动。
     # 这是物理事实，不依赖模型，所以单独成一条判决轴（live），不混进 p_fake。
     static_limit_s: float = 3.0
+    # 强证据快通道（2026-12-02 首警实测后加）：单批复核给出 p >= strong_p 时，这一票
+    # 算 strong_extra+1 次命中。理由：need_hits 只在"复核出新结论"时 +1，而复核节奏是
+    # interval_s=8.0（为压 CPU 从 3.0 抬上来的），所以 need_hits=4 意味着
+    # 6.3s + 3×8s ≈ 30s（实测 41s，中间还断档一次）才弹窗。真样本 p 的上界实测 0.782，
+    # 0.93 与之留了 0.15 的余量，因此"一眼假"的证据不该和 0.75 的弱证据排同样长的队。
+    # 置 strong_extra=0 即可完全关掉，行为回到 2026-12-02 之前。
+    strong_p: float = 0.93
+    strong_extra: int = 1
 
 
 @dataclass
@@ -85,6 +93,8 @@ class Fuser:
             except (TypeError, ValueError):
                 factor, grade = 1.0, 0
         # 只收缩「人脸」这一路：退化是对画面说的，音频有自己的降噪问题（另算）
+        # 收缩是就地改 face_p，所以先留一份原始分给下面的强证据快通道用。
+        face_raw = face_p
         if face_p is not None and factor < 1.0:
             face_p = 0.5 + (float(face_p) - 0.5) * factor
 
@@ -143,11 +153,20 @@ class Fuser:
         # 退化联动：画面被重度磨皮/降噪时，同一个 0.82 的含义比清晰画面下弱得多。
         # 只把分数往 0.5 拉还不够——音频那一路可能在把它顶回 0.8 以上，所以再加
         # 一道"多命中一次"的门槛。宁可晚一拍报警，也不要拿被抹平的证据去指控人。
-        need_hits = self.cfg.enter_hits + (1 if grade >= 2 else 0)
+        need_hits = self.cfg.enter_hits
 
         alert = False
         if self.st.ema >= self.cfg.enter_p:
-            self.st.hits += 1
+            # 强证据快通道：这一票本身就够硬（上游原分 >= strong_p），多记几次命中。
+            # 注意用 face_raw（收缩前），face_p 此时已经被退化档往 0.5 拉过了。
+            extra = 0
+            if self.cfg.strong_extra > 0 and face_raw is not None:
+                try:
+                    if float(face_raw) >= self.cfg.strong_p:
+                        extra = int(self.cfg.strong_extra)
+                except (TypeError, ValueError):
+                    extra = 0
+            self.st.hits += 1 + extra
             self.st.level = "high"
             if self.st.hits >= need_hits and not self.st.alerted:
                 if now - self.st.last_alert_t >= self.cfg.cooldown_s:

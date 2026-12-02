@@ -33,6 +33,22 @@ def check(ok: bool, name: str, detail: str = "") -> None:
         fails.append(name)
 
 
+async def wait_until(pred, timeout_s: float = 8.0, poll_s: float = 0.02) -> bool:
+    """等到条件成立，而不是死等固定秒数。
+
+    2026-12-02：这台机器在 PyInstaller 构建 + 上游推理同时跑时，事件循环被饿着，
+    原来写的 `await asyncio.sleep(0.25)` 会"睡够了但复核协程还没轮到"→
+    test_recheck 偶发整片红（单跑又全过）。固定睡眠测的是机器忙不忙，
+    不是代码对不对；改成轮询条件，慢就多等一会儿。
+    """
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout_s:
+        if pred():
+            return True
+        await asyncio.sleep(poll_s)
+    return pred()
+
+
 class FakeBackend(RecheckBackend):
     name = "fake"
     available = True
@@ -64,7 +80,7 @@ async def case_window() -> None:
 
     for i in range(5):
         rk.feed(b"frame-%d" % i)
-    await asyncio.sleep(0.25)
+    await wait_until(lambda: be.calls >= 1)
     check(be.calls == 1, "凑够 8 帧后起一次复核", f"calls={be.calls}")
     check(be.last_frames == 8, "窗口长度 = window_frames", f"frames={be.last_frames}")
     latest = rk.latest()
@@ -80,7 +96,7 @@ async def case_single_flight() -> None:
     for i in range(40):
         rk.feed(b"x%d" % i)
         await asyncio.sleep(0.01)
-    await asyncio.sleep(0.6)
+    await wait_until(lambda: rk.stats.skipped_busy >= 1)
     check(be.calls <= 2, "单飞：慢后端不会叠起来", f"calls={be.calls}")
     check(rk.stats.skipped_busy >= 1, "跳过的复核有计数", f"skipped={rk.stats.skipped_busy}")
 
@@ -90,7 +106,7 @@ async def case_timeout() -> None:
     rk = Rechecker(be, interval_s=0.1, window_frames=4, min_new_frames=1, timeout_s=0.15)
     for i in range(4):
         rk.feed(b"t%d" % i)
-    await asyncio.sleep(0.4)
+    await wait_until(lambda: rk.stats.timeouts >= 1)
     check(rk.stats.timeouts >= 1, "超时被记下来", f"timeouts={rk.stats.timeouts}")
     latest = rk.latest()
     check(latest is not None and latest["verdict"] == "uncertain",

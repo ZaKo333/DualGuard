@@ -222,7 +222,11 @@ def main() -> int:
         except Exception:  # noqa: BLE001
             cue.terminate()
 
-    print(f"\n下一条：换人就说 --person 新名字 --index {int(args.index) + 1:02d}；"
+    # index 允许带字母后缀（02b = 同一人的第二遍），所以不能直接 int()
+    digits = "".join(ch for ch in str(args.index) if ch.isdigit())
+    suffix = str(args.index)[len(digits):]
+    nxt = f"{int(digits) + 1:0{max(2, len(digits))}d}{suffix}" if digits else str(args.index)
+    print(f"\n下一条：换人就说 --person 新名字 --index {nxt}；"
           f"同一个人重录就加 --index {args.index}b")
     return 1 if bad else 0
 
