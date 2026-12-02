@@ -68,6 +68,23 @@ function Fail([string]$Msg, [string]$How) {
     exit 1
 }
 
+# 外部命令统一走 Start-Process。
+# 原因：PS 5.1 里 `& exe ... 2>&1 | Out-Host` 会把子进程的 stderr 变成 ErrorRecord，
+# 叠加 $ErrorActionPreference='Stop' 会直接抛终止错误、跳过后面的 Fail 提示，
+# 表现成"脚本跑到一半无声退出"（pip / conda 往 stderr 写进度就会触发）。
+function Invoke-Exe {
+    param(
+        [Parameter(Mandatory)][string]$File,
+        [string[]]$Arguments = @(),
+        [string]$FailMsg,
+        [string]$FailHow = ''
+    )
+    $p = Start-Process -FilePath $File -ArgumentList $Arguments -NoNewWindow -Wait -PassThru
+    if ($null -eq $p.ExitCode) { return 0 }
+    if ($p.ExitCode -ne 0 -and $FailMsg) { Fail "$FailMsg（退出码 $($p.ExitCode)）。" $FailHow }
+    return $p.ExitCode
+}
+
 # ---------------------------------------------------------------- 0. 位置自检
 Say 'DualGuard 环境安装' 'step'
 Say "项目根：$Root"
@@ -135,8 +152,8 @@ function Ensure-Env([string]$Name, [string]$Req) {
         Say "创建环境 $Name（python=$PythonVersion，源 conda-forge）..."
         # 显式指定 conda-forge：新版 conda 走官方默认源会要求接受 ToS，非交互会卡住；
         # conda-forge 没这道门，也不改用户全局 channel 配置。
-        & $Conda create -y -n $Name -c conda-forge "python=$PythonVersion" | Out-Host
-        if ($LASTEXITCODE -ne 0) { Fail "conda create -n $Name 失败（退出码 $LASTEXITCODE）。" '换国内源或检查网络后重跑；也可手工 conda create 后加 -SkipEnv。' }
+        $null = Invoke-Exe $Conda @('create', '-y', '-n', $Name, '-c', 'conda-forge', "python=$PythonVersion") `
+            "conda create -n $Name 失败" '换国内源或检查网络后重跑；也可手工 conda create 后加 -SkipEnv。'
         $py = Get-EnvPython $Name
         if (-not $py) { Fail "环境 $Name 建完了但找不到 python.exe。" 'conda env list 看看实际路径，必要时在 secrets.bat 里手工写 PY_SY / PY_RHAI。' }
         Say "环境 $Name 就绪：$py" 'ok'
@@ -145,9 +162,9 @@ function Ensure-Env([string]$Name, [string]$Req) {
         $reqPath = Join-Path $Src $Req
         if (Test-Path $reqPath) {
             Say "装依赖 $Req（$Name）... 首次可能要几分钟"
-            & $py -m pip install --upgrade pip --quiet --disable-pip-version-check 2>&1 | Out-Host
-            & $py -m pip install -r $reqPath -i $IndexUrl --disable-pip-version-check 2>&1 | Out-Host
-            if ($LASTEXITCODE -ne 0) { Fail "$Name 装依赖失败（退出码 $LASTEXITCODE）。" "手工装：`"$py`" -m pip install -r `"$reqPath`"" }
+            $null = Invoke-Exe $py @('-m', 'pip', 'install', '--upgrade', 'pip', '--quiet', '--disable-pip-version-check')
+            $null = Invoke-Exe $py @('-m', 'pip', 'install', '-r', $reqPath, '-i', $IndexUrl, '--disable-pip-version-check') `
+                "$Name 装依赖失败" "手工装：`"$py`" -m pip install -r `"$reqPath`""
             Say "$Name 依赖装好" 'ok'
         } else {
             Say "缺 $Req，跳过" 'warn'
@@ -227,8 +244,8 @@ if ($suiteOk) {
     if (Test-Path $link) {
         Say "$link 已存在，直接使用" 'ok'
     } else {
-        & cmd /c mklink /J "`"$link`"" "`"$SuiteRoot`"" | Out-Host
-        if ($LASTEXITCODE -ne 0) { Fail '建 junction 失败。' "手工复制：把 `"$SuiteRoot`" 整个拷到 $Root" }
+        $null = Invoke-Exe $env:ComSpec @('/c', 'mklink', '/J', "`"$link`"", "`"$SuiteRoot`"") `
+            '建 junction 失败' "手工复制：把 `"$SuiteRoot`" 整个拷到 $Root"
         Say "已建 junction：$link → $SuiteRoot" 'ok'
     }
 } elseif ($SkipModels) {
@@ -276,8 +293,7 @@ if ($suiteOk) {
     $installer = Join-Path $Root 'tools\install_from_release.ps1'
     if (-not (Test-Path $installer)) { Fail "缺 $installer。" '从仓库重新取回 tools\install_from_release.ps1。' }
     Say '解压并落位（校验 SHA256 → 拼卷 → 解压）...'
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $installer -ReleaseDir $relDir -Workspace $Root | Out-Host
-    if ($LASTEXITCODE -ne 0) { Fail 'install_from_release.ps1 失败。' "看它上面的报错；校验失败通常是某卷没下全，删掉 $relDir 里对应文件重跑。" }
+    $null = Invoke-Exe "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $installer, '-ReleaseDir', $relDir, '-Workspace', $Root) 'install_from_release.ps1 失败' "看它上面的报错；校验失败通常是某卷没下全，删掉 $relDir 里对应文件重跑。"
     $suiteOk = (Test-Suite (Join-Path $Root '鉴真模型2')) -or (Test-Suite (Join-Path $Root '鉴真模型'))
     if ($suiteOk) { Say '上游套件已就位' 'ok' } else { Say '解压完仍找不到套件目录，请人工确认' 'warn' }
 }
@@ -288,7 +304,7 @@ $backends = Join-Path $Src 'tools\backends.py'
 $profile = 'v21'
 if (-not (Test-Suite (Join-Path $Root '鉴真模型2'))) { $profile = 'v20' }
 if (Test-Path $backends) {
-    & $pyUpstream $backends use $profile | Out-Host
+    $null = Invoke-Exe $pyUpstream @($backends, 'use', $profile)
     $bat = Join-Path $Src 'configs\backend.bat'
     if (Test-Path $bat) { Say "configs\backend.bat 已生成（档案 $profile）" 'ok' }
     else { Say "backends.py use $profile 没生成 backend.bat（多半是套件路径不对）" 'warn' }
@@ -301,8 +317,7 @@ if (-not $NoSelfCheck) {
     Say '自检' 'step'
     $check = Join-Path $Root 'check_env.py'
     if (Test-Path $check) {
-        & $pyServer $check | Out-Host
-        $rc = $LASTEXITCODE
+        $rc = Invoke-Exe $pyServer @($check)
         if ($rc -eq 0) { Say '自检通过' 'ok' }
         else { Say "自检有 FAIL 项（退出码 $rc），按上面提示补" 'warn' }
     } else {
