@@ -46,8 +46,10 @@ if "%SINGLE_UPSTREAM%"=="1" set "PORT_VOICE=%PORT_FACE%"
 rem  等上游时要凑齐几个监听端口：单进程=上游1个+活体1个；双进程=再+音频1个
 if "%SINGLE_UPSTREAM%"=="1" ( set "UPSTREAM_NEED=2" ) else ( set "UPSTREAM_NEED=3" )
 
-set "PY_RHAI=C:\Users\ZAKO3333\.conda\envs\rhai\python.exe"
-set "PY_SY=C:\Users\ZAKO3333\.conda\envs\shenying\python.exe"
+rem  默认值用 %USERPROFILE% 而不是写死本机用户名：别人 clone 下来也能双击起来，
+rem  只有 conda 装在非默认位置的人才需要改（或直接在 secrets.bat 里覆盖 PY_RHAI/PY_SY）。
+if not defined PY_RHAI set "PY_RHAI=%USERPROFILE%\.conda\envs\rhai\python.exe"
+if not defined PY_SY   set "PY_SY=%USERPROFILE%\.conda\envs\shenying\python.exe"
 
 if exist "%~dp0secrets.bat" call "%~dp0secrets.bat"
 if not defined SHENYING_TOKEN set "SHENYING_TOKEN=dev-token"

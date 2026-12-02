@@ -7,9 +7,12 @@
 跑任何脚本都先 `cd 素材与源码`，用对应环境的 Python：
 
 ```bat
-set PY_SY=C:\Users\ZAKO3333\.conda\envs\shenying\python.exe      :: 我们自己的东西
-set PY_RHAI=C:\Users\ZAKO3333\.conda\envs\rhai\python.exe        :: 对端 h5 套件
+set PY_SY=%USERPROFILE%\.conda\envs\shenying\python.exe      :: 我们自己的东西
+set PY_RHAI=%USERPROFILE%\.conda\envs\rhai\python.exe        :: 对端 h5 套件
 ```
+
+写 `%USERPROFILE%` 而不是本机用户名：别人 clone 下来双击也能跑。conda 装在非默认位置时，
+在 `secrets.bat` 里覆盖 `PY_SY` / `PY_RHAI` 即可——启动脚本优先用你覆盖的那两个值。
 
 ---
 
