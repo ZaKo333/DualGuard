@@ -80,6 +80,9 @@ class VideoSource:
     # 上传前对补丁做 USM 的强度（0 = 关）。见 _grab 里的注释：实测"糊"会被模型
     # 读成"合成"，轻锐化能把真人从 0.69 拉回 0.23 而假样本几乎不变。
     face_sharpen: float = 0.0
+    # 本帧是否真的做了锐化（0 = 没做）。逐帧写进 meta.preprocess，
+    # 让服务端与评测能分辨"锐化后的分"和"原始分"。
+    _sharpen_applied: float = 0.0
     stats: CaptureStats = field(default_factory=CaptureStats)
 
     _thread: threading.Thread | None = None
@@ -396,6 +399,7 @@ class VideoSource:
                     # 还低，判别力被我们自己抹掉了。人脸在 ROI 里只占一半宽度，把周围背景一起
                     # 缩放等于让背景吃掉脸的像素预算；直接裁脸既省字节又保住证据。
                     if self.face_patch and self.stats.face_box:
+                        self._sharpen_applied = 0.0   # 每帧重置，别把上一帧的标记留到这一帧
                         fx, fy, fw, fh = self.stats.face_box
                         pad = int(max(fw, fh) * 0.22)
                         x0 = max(0, fx - pad)
@@ -426,6 +430,9 @@ class VideoSource:
                                     blur = cv2.GaussianBlur(bgr, (0, 0), 1.2)
                                     bgr = cv2.addWeighted(bgr, 1.0 + self.face_sharpen,
                                                           blur, -self.face_sharpen, 0)
+                                    # 记下"这一帧真的锐化了"，后面写进 meta.preprocess。
+                                    # 锐化改的是输入分布，锐化分与原始分不可比，评测必须能分栏。
+                                    self._sharpen_applied = float(self.face_sharpen)
                                     self.stats.last_error = ""  # 成功一次就清掉旧错
                 else:
                     bgr = np.ascontiguousarray(buf[:, :, :3])
@@ -550,6 +557,10 @@ class VideoSource:
                 except Exception:  # noqa: BLE001
                     blink = None
                 self._push((data, {
+                    # 这一帧上传前有没有被锐化。锐化是改输入分布、分数与原始分不可比，
+                    # 所以必须逐帧告诉服务端（隔壁 2026-12-01 明确要求 preprocess 标记）。
+                    "preprocess": ({"sharpen": round(float(self._sharpen_applied), 3)}
+                                   if self._sharpen_applied else None),
                     "w": int(bgr.shape[1]),
                     "h": int(bgr.shape[0]),
                     "face_px": int(self.stats.face_px),

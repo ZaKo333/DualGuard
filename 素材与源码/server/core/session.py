@@ -65,6 +65,9 @@ class SessionStats:
     small_face_frames: int = 0
     # 脸太小以致于判不了退化档位的帧数（既不算清晰也不算被磨皮）
     grade_skipped: int = 0
+    # 被"定点锐化"处理过的帧数。锐化改的是输入分布，这些帧的分与原始分不可比，
+    # 评测必须能按这个数把会话分栏（隔壁 2026-12-01 明确要求 preprocess 标记）。
+    sharpened_frames: int = 0
     # 画面静止超过阈值的帧数：这些帧不是"证据弱"，而是"这段画面根本不是实时的"
     static_frames: int = 0
     max_static_s: float = 0.0
@@ -97,6 +100,9 @@ class SessionStats:
             "small_face_frames": self.small_face_frames,
             "grade_skipped": self.grade_skipped,
             "static_frames": self.static_frames,
+            # 被定点锐化过的帧。锐化改的是输入分布，这些帧的分与原始分不可比，
+            # 评测/汇报必须能按这个数把会话分栏（隔壁 2026-12-01 提醒）。
+            "sharpened_frames": self.sharpened_frames,
             "max_static_s": round(self.max_static_s, 2),
         }
 
@@ -463,6 +469,9 @@ class Session:
 
     async def _on_face(self, frm: Frame) -> str:
         self.stats.frames_face += 1
+        _pre = (frm.meta or {}).get("preprocess") if isinstance(frm.meta, dict) else None
+        if isinstance(_pre, dict) and _pre.get("sharpen"):
+            self.stats.sharpened_frames += 1
         t0 = time.perf_counter()
 
         # 画面静止秒数（客户端在缩放前量的帧间差累积）：物理事实，与模型分无关。
@@ -626,6 +635,8 @@ class Session:
         # 客户端没送就别硬编一个 —— 界面据此不显示，而不是显示"没眨眼"。
         if blink_live is not None:
             face_payload["live"] = blink_live
+        if isinstance(frm.meta, dict) and (frm.meta.get("preprocess") or {}).get("sharpen"):
+            face_payload["preprocess"] = frm.meta["preprocess"]
             self._last_blink = blink_live
         # 拍屏证据：每 6 帧算一次（约 2~3ms），取最近 5 次中位数。**必须用原始分辨率**，
         # 摩尔纹周期只有 2~4px，一旦缩放就没了（见 recapture.flat_hf_ratio 的注释）。
