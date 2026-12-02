@@ -1,0 +1,11 @@
+﻿tier,group,person,out_file,transform,pair_key,src_kbps,src_bytes,duration,width,height
+D3,real,p01,D3-real-p01-01_office.mp4,codec_crf28,real-p01-s1,448.7,7590861,135.33,1022,1286
+D3,real,p03,D3-real-p03-01_office.mp4,codec_crf28,real-p03-s1,323.9,5462756,134.92,1022,1286
+D3,real,p04,D3-real-p04-01_office.mp4,codec_crf28,real-p04-s1,283.7,4798702,135.33,1022,1286
+D3,real,p06,D3-real-p06-01_office.mp4,codec_crf28,real-p06-s1,492.9,8420694,136.67,1022,1286
+D3,real,p07,D3-real-p07-01_office.mp4,codec_crf28,real-p07-s1,406.9,6938611,136.42,1022,1286
+D3,fake,p03,D3-fake-p03-01_office.mp4,codec_crf28,fake-p03-dlc,545.3,2017611,29.6,1022,1286
+D3,fake,p05,D3-fake-p05-01_office.mp4,codec_crf28,fake-p05-dlc,541.0,2001797,29.6,1022,1286
+D3,fake,p04,D3-fake-p04-01_office.mp4,codec_crf28,fake-p04-dlc-gptsov,516.6,1615788,25.02,1022,1286
+D3,fake,p07,D3-fake-p07-01_office.mp4,codec_crf28,fake-p07-dlc-gptsov,560.2,1635191,23.35,1022,1286
+D3,fake,p01,D3-fake-p01-01_office.mp4,codec_crf28,fake-p01-lip-gptsov,358.0,946432,21.15,512,644

@@ -295,8 +295,15 @@ if ($VerifyOnly) {
 
 # ---------------------------------------------------------------- 4. 装完核对关键文件
 Say "核对关键文件" 'step'
+# 上游套件二选一：v2.1（鉴真模型2）在用时 v2.0 已删，两个名字都认
+$suitePath = $null
+foreach ($suiteDir in @('鉴真模型2', '鉴真模型')) {
+    $p = Join-Path $Workspace $suiteDir
+    if (Test-Path -LiteralPath $p) { $suitePath = $p; break }
+}
 $checks = @(
-    @{ path = (Join-Path $Workspace '鉴真模型'); what = '上游套件 鉴真模型/' },
+    @{ path = $(if ($suitePath) { $suitePath } else { Join-Path $Workspace '鉴真模型2' })
+       what = $(if ($suitePath) { '上游套件 ' + (Split-Path $suitePath -Leaf) + '/' } else { '上游套件 鉴真模型2/' }) },
     @{ path = (Join-Path $Workspace '素材与源码\dist'); what = '客户端 dist/' }
 )
 foreach ($c in $checks) {
