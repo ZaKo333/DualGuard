@@ -220,6 +220,11 @@ class VideoSource:
         if bgr is None or bgr.size == 0:
             return None
         if self._det is None:
+            # 必须在这里 import：上面那个 import 在 _reanchor_roi 的局部作用域里，
+            # 拿不到（2026-12-02 真机就是这么挂的——每帧 NameError，人脸帧一个都发不出去，
+            # 界面上却只看到"发帧 0"，像是采集没起来）。
+            from client.facedet import FaceDet
+
             self._det = FaceDet()
         h, w = bgr.shape[:2]
         if w < 64 or h < 64:
