@@ -49,7 +49,7 @@
 
 `安装环境.bat` 会打印每一步在做什么，任何一步失败都直接给补救命令（缺 7-Zip 会告诉你 `winget install --id 7zip.7zip -e`，缺 conda 会告诉你装 Miniconda）。已经装过环境的人可以加参数跳过：`安装环境.bat -SkipEnv`（不动 Python 环境）、`-SkipModels`（不下 2.4GB 权重）、`-SuiteRoot D:\某处\鉴真模型2`（用现成套件，只建 junction）。
 
-**什么都不补也能起演示模式**——界面、协议、判定轴全都在跑，只是分数是哈希假值，界面打「演示数据」水印：`set SHENYING_FACE_BACKEND=plugin` + `set SHENYING_FACE_PLUGIN=server.core.face.mock:analyze`，契约见 `设计与开发文档\01-人脸模块对接说明.md`。
+**什么都不补也能起演示模式**——界面、协议、判定轴全都在跑，只是分数是哈希假值，界面打「演示数据」水印：`set SHENYING_FACE_BACKEND=plugin` + `set SHENYING_FACE_PLUGIN=server.core.face.mock:analyze`，契约见 `设计与开发文档\04-接口与实现.md`。
 
 > `check_env.py` 逐项说明缺什么、影响什么、怎么补，退出码 0/1 可进 CI。它只说真话：没模型就直说"只能跑演示模式"，不会写"已就绪"。
 
@@ -133,8 +133,9 @@ tools/setup.ps1                 安装环境.bat 的实现（可 -SkipEnv / -Ski
   out/           运行时产物与日志（可随时清）
 鉴真模型2/       上游套件 v2.1（唯一在用；仓库不含，见 §1.1）
 鉴真基线测试/     样本台账、跑分脚本约定、验收报告
-设计与开发文档/   00 实施方案 / 06 检测思路 / 07 双通道判定 等
-_内部归档/        历史对话等（不入库）
+设计与开发文档/   6 篇合集：00 总览与实施方案 / 01 检测思路与判定口径 / 02 数据与档位 /
+                      03 模型与训练 / 04 接口与实现 / 05 协作结论与待办（+ 截图/）
+_对话与产物/        历史对话等（不入库）
 ```
 
 ---

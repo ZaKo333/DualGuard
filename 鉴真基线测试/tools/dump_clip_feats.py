@@ -212,7 +212,8 @@ def main(argv=None):
     cols = {k: [] for k in
             ("unit_id", "person", "tool", "role", "frame_idx", "t", "face_px",
              "bitrate_kbps", "motion_energy", "sharpness", "edge_density",
-             "hf_energy", "pair_key", "source_file", "l0_file", "seg", "clip_start_s")}
+             "hf_energy", "pair_key", "source_file", "l0_file", "seg", "clip_start_s",
+     "n_frames", "source_kind")}
     feats, dropped_tiny, dropped_noface = [], 0, 0
 
     for n, r in enumerate(rows, 1):
@@ -261,6 +262,7 @@ def main(argv=None):
                              ("edge_density", round(edge, 4)), ("hf_energy", round(hf, 6)),
                              ("pair_key", pk), ("source_file", r["file"]),
             ("seg", r["_seg"]), ("clip_start_s", r.get("clip_start_s", "")),
+                             ("n_frames", n_frames), ("source_kind", "fake"),
                              ("l0_file", l0.name if l0 else "")):
                 cols[key].append(val)
 
@@ -293,6 +295,7 @@ def main(argv=None):
                              ("edge_density", round(edge_r, 4)), ("hf_energy", round(hf_r, 6)),
                              ("pair_key", pk), ("source_file", l0.name),
         ("tool", tok), ("seg", r["_seg"]), ("clip_start_s", r.get("clip_start_s", "")),
+                             ("n_frames", n_frames), ("source_kind", "real"),
                              ("l0_file", l0.name)):
                 cols[key].append(val)
 

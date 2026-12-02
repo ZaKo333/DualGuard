@@ -10,7 +10,7 @@
 
 同时给出**同人正例分布**（同一个人不同段之间的距离），没有它这几个数没法定阈值。
 
-模型（都在 `_内部归档/模型/embed/`，共 193MB，不随仓库发布）：
+模型（都在 `_对话与产物/模型/embed/`，共 193MB，不随仓库发布）：
   w600k_r50.onnx                 insightface buffalo_l 的 ArcFace R50，512d
   campplus_cn_en_common_200k.onnx 3D-Speaker CAM++，192d，输入 80 维 fbank
 
@@ -45,7 +45,7 @@ PROJ = ROOT.parent
 V2 = ROOT / "视频" / "v2"
 L0_SRC = ROOT / "视频" / "L0"
 F_DIR = ROOT / "视频" / "AI视频" / "AI视频" / "F_换脸换声"
-EMB_DIR = PROJ / "_内部归档" / "模型" / "embed"
+EMB_DIR = PROJ / "_对话与产物" / "模型" / "embed"
 OUT_DIR = ROOT / "结果" / "验收"
 
 ARCFACE = EMB_DIR / "w600k_r50.onnx"

@@ -22,8 +22,8 @@ $tiers = [ordered]@{
     "keep  视频\AI视频（247 条假样本）" = @{ path = "鉴真基线测试\视频\AI视频"; tier = "keep";  note = "标定/训练唯一假样本" }
     "keep  素材与源码\dist"          = @{ path = "素材与源码\dist";          tier = "regen"; note = "exe 目录，重建约 40 秒" }
     "regen 素材与源码\build"         = @{ path = "素材与源码\build";         tier = "regen"; note = "打包中间物，平时不存在" }
-    "regen _内部归档\wheels-torch"   = @{ path = "_内部归档\wheels-torch-cu128"; tier = "regen"; note = "torch 已装好，重装可再下" }
-    "regen _内部归档\out-*"          = @{ path = "_内部归档\out-20261201";   tier = "regen"; note = "历史截图与日志" }
+    "regen _对话与产物\wheels-torch"   = @{ path = "_对话与产物\wheels-torch-cu128"; tier = "regen"; note = "torch 已装好，重装可再下" }
+    "regen _对话与产物\out-*"          = @{ path = "_对话与产物\out-20261201";   tier = "regen"; note = "历史截图与日志" }
     "ext   release\*suite.7z*"      = @{ path = "release";                 tier = "ext";   note = "两套模型的压缩备份（与上面重复）" }
 }
 
