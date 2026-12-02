@@ -83,6 +83,10 @@ class VideoSource:
     # 本帧是否真的做了锐化（0 = 没做）。逐帧写进 meta.preprocess，
     # 让服务端与评测能分辨"锐化后的分"和"原始分"。
     _sharpen_applied: float = 0.0
+    # 画面朝向（cv2 旋转码，0=不动）。手机横置/摄像头倒装时，会议窗口里的人会横躺，
+    # 补丁再正的脸也过不了模型——这个缓存每 10 秒重投一次票（见 _vote_orientation）。
+    _rot_code: int = 0
+    _rot_at: float = 0.0
     stats: CaptureStats = field(default_factory=CaptureStats)
 
     _thread: threading.Thread | None = None
@@ -199,6 +203,81 @@ class VideoSource:
         fcx, fcy = fx + fw / 2.0, fy + fh / 2.0
         self.roi = self._fit_roi((int(fcx - w / 2), int(fcy - h / 2), w, h), W, H)
         self.roi_note = f"手动框选 {self.roi[2]}x{self.roi[3]}（窗口缩放后已对齐人脸）"
+
+    def _vote_orientation(self, bgr: "np.ndarray") -> "int | None":
+        """判断这个窗口的画面是不是横躺/倒装的，返回要施加的 cv2 旋转码（或 None）。
+
+        为什么在**整窗**上投票、而不是逐帧猜补丁（2026-12-02 实测）：
+        YuNet 对倒置 180 的脸也会给出形似正立的关键点（眼在框高 43%、连线水平），
+        单看一个补丁的几何根本分不出朝向；但把整窗四个朝向都试一遍、再按
+        "检出置信度 × 脸框竖向性（w/h<1 更像正立脸）"打分，横躺的窗口会明显输给
+        转正后的那一档，而正常窗口在 0 度就赢了——所以只有真横了才会动画面。
+
+        返回 cv2 旋转码：ROTATE_90_CLOCKWISE / ROTATE_90_COUNTERCLOCKWISE / ROTATE_180 / None。
+        """
+        import cv2
+
+        if bgr is None or bgr.size == 0:
+            return None
+        if self._det is None:
+            self._det = FaceDet()
+        h, w = bgr.shape[:2]
+        if w < 64 or h < 64:
+            return None
+        # 投票用 320 宽的小图：4 次检测 ~8ms，比缩略图丢了脸更划算
+        scale = 320.0 / max(1, w)
+        small = cv2.resize(bgr, (320, max(32, int(h * scale))))
+
+        def _score(img) -> float:
+            try:
+                faces = self._det.detect(img, rotations=False)  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001
+                return 0.0
+            if not faces:
+                return 0.0
+            x, y, fw, fh, sc = max(faces, key=lambda f: f[2] * f[3])
+            # 正立脸的框通常比宽高一点（w/h ≈ 0.6~0.95）；横躺的脸框更方或更宽
+            ratio = fw / max(1.0, float(fh))
+            upright_bonus = 1.0 if 0.5 <= ratio <= 1.05 else 0.6
+            return float(sc) * upright_bonus
+
+        base = _score(small)
+        best = (base, None)
+        for code in (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE, cv2.ROTATE_180):
+            sc = _score(cv2.rotate(small, code))
+            if sc > best[0]:
+                best = (sc, code)
+        # 必须明显更好才转：0 度已经赢就别折腾画面（转为 0.35 以上差距）
+        if best[1] is None or best[0] < max(0.55, base * 1.25):
+            return None
+        return best[1]
+
+    def _apply_orientation(self, bgr: "np.ndarray") -> "np.ndarray":
+        """带缓存的朝向修正：每 10 秒重投一次票，其余帧直接用结果。
+
+        只在"需要转"的时候才付旋转代价；正常窗口这里是个空操作。
+        """
+        import time as _t
+
+        import cv2
+
+        now = _t.time()
+        need_vote = (now - self._rot_at) > 10.0 or self._rot_at == 0.0
+
+        def _as3(ch) -> "np.ndarray":
+            """WGC 给的是 BGRA 的 memoryview，cv2 只吃 ndarray，且多余通道要去掉。"""
+            arr = np.asarray(ch)
+            if arr.ndim == 3 and arr.shape[2] > 3:
+                arr = arr[:, :, :3]
+            return np.ascontiguousarray(arr)
+
+        if need_vote:
+            self._rot_code = self._vote_orientation(_as3(bgr)) or 0
+            self._rot_at = now
+        if not self._rot_code:
+            return bgr
+        # 只有真的要转的时候才做拷贝：正常窗口这条路径为零开销
+        return cv2.rotate(_as3(bgr), self._rot_code)
 
     def _tick_blink(self, bgr: "np.ndarray") -> None:
         """一帧一算：刷新眼中心（每 detect_every 帧）+ 喂一次能量。
@@ -337,6 +416,9 @@ class VideoSource:
                 buf = frame.frame_buffer  # BGRA
                 if buf is None or buf.size == 0:
                     return
+                # 先按需把画面转正，再算 ROI：旋转必须在最前，否则后面的框、
+                # 补丁、眨眼坐标全要跟着换坐标系，一处漏改就全错。
+                buf = self._apply_orientation(buf)
                 H, W = buf.shape[:2]
                 # 窗口尺寸变了（用户拉窗口/切布局）先把 ROI 按比例挪到位
                 self._rescale_roi(W, H)
