@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -62,10 +63,16 @@ def log(*a):
 
 
 def ascii_path(src: Path, tag: str) -> str:
+    """PyAV / ort 在 Windows 上对中文路径不稳，复制到 %TEMP% 再读。
+
+    文件名必须带上**源路径的哈希**：只用 tag+pid 会让同一批里的所有文件
+    复用第一个临时文件（曾因此让 7 个说话人拿到同一段音频、embedding 全等）。
+    """
     s = str(src)
     if s.isascii():
         return s
-    dst = Path(tempfile.gettempdir()) / f"dgemb_{tag}_{os.getpid()}{src.suffix}"
+    h = hashlib.md5(s.encode("utf-8")).hexdigest()[:10]
+    dst = Path(tempfile.gettempdir()) / f"dg_{tag}_{h}{src.suffix}"
     if not dst.exists() or dst.stat().st_size != src.stat().st_size:
         shutil.copy2(src, dst)
     return str(dst)
@@ -156,14 +163,25 @@ def campp(sess, wave: np.ndarray):
     return out / n if n > 0 else out
 
 
-def frames_at(path: Path, n=6):
+def frames_at(path: Path, n=6, t0=None, t1=None):
+    """取 n 帧。给了 t0/t1 就只在这个时间窗里均匀取（按段取脸必须用窗，
+    否则同一条 L0 的 4 个"段"会抽到完全相同的帧、同人距离恒为 0）。"""
     import av as _av
     out = []
     with _av.open(ascii_path(path, "v")) as c:
-        total = c.streams.video[0].frames or 0
-        want = set()
-        if total:
+        st = c.streams.video[0]
+        fps = float(st.average_rate or 25)
+        total = int(st.frames or 0)
+        if t0 is not None:
+            lo = int(max(0, t0) * fps)
+            hi = int((t1 if t1 is not None else (total / fps if total else (t0 + 10))) * fps)
+            if total:
+                hi = min(hi, total - 2)
+            want = {int(round(v)) for v in np.linspace(lo, max(lo, hi), n)}
+        elif total:
             want = {int(total * f) for f in np.linspace(0.15, 0.85, n)}
+        else:
+            want = set()
         for i, fr in enumerate(c.decode(video=0)):
             if not want or i in want:
                 out.append(fr.to_ndarray(format="bgr24"))
@@ -172,9 +190,9 @@ def frames_at(path: Path, n=6):
     return out
 
 
-def clip_face_emb(sess, det, path: Path, n=6):
+def clip_face_emb(sess, det, path: Path, n=6, t0=None, t1=None):
     embs = []
-    for bgr in frames_at(path, n):
+    for bgr in frames_at(path, n, t0, t1):
         f112 = align_face(bgr, det)
         if f112 is not None:
             embs.append(arcface(sess, f112))
@@ -220,7 +238,7 @@ def main(argv=None):
         src = wav if wav.exists() else mp4
         item = []
         for si, (a, b) in enumerate(SEG_SPANS, 1):
-            fe = clip_face_emb(sess, det, mp4, n=3)
+            fe = clip_face_emb(sess, det, mp4, n=4, t0=a, t1=b)
             se = clip_spk_emb(ext, src, a, b)
             item.append((f"s{si}", fe, se))
         refs[person] = item
@@ -289,8 +307,10 @@ def main(argv=None):
             continue
         fsrc, body, vsrc, seg = m.groups()
         fe = clip_face_emb(sess, det, mp4, n=6)
-        a, b = SEG_SPANS[min(int(seg), 4) - 1]
-        se = clip_spk_emb(ext, mp4, a - 5, b - 5)
+        # 这些 F 片段是"按段切好的产物"，时间轴从 0 开始，不能套 L0 的段偏移
+        # （套了会越界 → 采不到 1s → embedding 为 None，70 条里只有 24 条算得出来）。
+        # 片段长短不一（7.9s ~ 136s），统一用整条音轨；换声是全片生效的。
+        se = clip_spk_emb(ext, mp4)
         row = {
             "file": mp4.name, "face_source": fsrc, "person": body, "voice_source": vsrc,
             "segment": f"s{seg}",

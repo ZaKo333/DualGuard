@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import os
 import shutil
 import sys
@@ -53,11 +54,16 @@ def log(*a):
 
 
 def ascii_path(src: Path, tag: str) -> str:
-    """PyAV / ort 在 Windows 上对中文路径不稳，复制到 %TEMP% 再读。"""
+    """PyAV / ort 在 Windows 上对中文路径不稳，复制到 %TEMP% 再读。
+
+    文件名必须带上**源路径的哈希**：只用 tag+pid 会让同一批里的所有文件
+    复用第一个临时文件（曾因此让 7 个说话人拿到同一段音频、embedding 全等）。
+    """
     s = str(src)
     if s.isascii():
         return s
-    dst = Path(tempfile.gettempdir()) / f"dgfeat_{tag}_{os.getpid()}{src.suffix}"
+    h = hashlib.md5(s.encode("utf-8")).hexdigest()[:10]
+    dst = Path(tempfile.gettempdir()) / f"dg_{tag}_{h}{src.suffix}"
     if not dst.exists() or dst.stat().st_size != src.stat().st_size:
         shutil.copy2(src, dst)
     return str(dst)
