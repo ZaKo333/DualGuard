@@ -510,7 +510,12 @@ class VideoSource:
                                 # AUC 0.899→0.882），所以这里是定点用药而不是常规处理。
                                 try:
                                     from server.core.degradation import estimate as _est
-                                    grade = int(_est(bgr, int(min(bgr.shape[1], bgr.shape[0]))).get("grade", 0))
+                                    # 量尺必须和服务端一致：服务端拿 meta.face_px（**人脸**短边）
+                                    # 去查 `_SIZE_BANDS`。这里若传补丁短边（约人脸的 1.44 倍），
+                                    # 客户端会落进更宽的阈值带、判"不糊"，而服务端用真实脸宽判
+                                    # "重度平滑"——两边结论永远打架（2026-12-02 真机实测
+                                    # sharpened_frames=0 而服务端 331 帧 grade2）。
+                                    grade = int(_est(bgr, int(min(fw, fh))).get("grade", 0))
                                 except Exception:  # noqa: BLE001
                                     grade = 2   # 量不出来就当软的：宁可锐化，别让糊顶分
                                 if grade >= 2:

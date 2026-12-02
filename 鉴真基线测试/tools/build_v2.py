@@ -223,6 +223,31 @@ def do_one(job: dict) -> dict:
     dst = Path(job["dst"])
     dst.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
+
+    # --reuse：媒体已就绪，只重新探测 + 重写 manifest（改列/改对齐时用，省 6 分钟）
+    if job.get("reuse") and dst.exists() and dst.stat().st_size > 0:
+        try:
+            info = probe(dst)
+            row = dict(job["row"])
+            row.update({
+                "file": dst.name,
+                "sha256": sha256(dst),
+                "duration_s": info["duration_s"],
+                "fps": info["fps"],
+                "width": info["width"],
+                "height": info["height"],
+                "bitrate_kbps": info["bitrate_kbps"],
+                "audio_sr": info["audio_sr"],
+            })
+            row["_ok"] = True
+            row["_frames"] = "-"
+            row["_secs"] = round(time.time() - t0, 2)
+            return row
+        except Exception as exc:                # noqa: BLE001
+            return {"file": src.name, "_ok": False,
+                    "_err": f"reuse/probe {type(exc).__name__}: {exc}",
+                    "_secs": round(time.time() - t0, 1)}
+
     work = Path(tempfile.mkdtemp(prefix="dgv2_"))
     try:
         src_local = work / ("src" + src.suffix)
@@ -296,16 +321,22 @@ def build_jobs(only, limit):
         group = r["file"].split("-")[0]
         if only and only != group:
             continue
-        ar = align.get(r["orig_name"], {})
+        ar = align.get(r["file"]) or align.get(r["orig_name"], {})
         fs, vs, ic = identity(r)
         seg = (ar.get("segment") or r.get("segment") or "").strip() or "x"
+        clip_start = (ar.get("clip_start_s") or "").strip()
+        if not clip_start and (ar.get("offset_frames") or "").strip():
+            try:
+                clip_start = f"{float(ar['offset_frames']) / TARGET_FPS:.3f}"
+            except ValueError:
+                clip_start = ""
         job_row = {
             "file": r["file"], "orig_name": r["orig_name"], "sha256": "",
             "pair": r.get("pair", ""), "source_kind": "fake",
             "face_tool": r.get("face_tool", ""), "face_tool_ver": r.get("face_tool_ver", ""),
             "voice_tool": r.get("voice_tool", ""), "voice_tool_ver": r.get("voice_tool_ver", ""),
             "person": r.get("person", ""),
-            "segment": seg, "clip_start_s": ar.get("clip_start_s") or "",
+            "segment": seg, "clip_start_s": clip_start,
             "derived_from": r.get("derived_from", ""),
             "face_source": fs, "voice_source": vs, "identity_consistent": ic,
             "duration_s": "", "fps": "", "width": "", "height": "",
@@ -332,6 +363,7 @@ def main() -> int:
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--only", default=None, help="L0 / FR / RF / FF")
+    ap.add_argument("--reuse", action="store_true", help="媒体已在，只重写 manifest")
     ap.add_argument("--out-csv", default=str(OUT_ROOT / "manifest_v2.csv"))
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
@@ -339,6 +371,9 @@ def main() -> int:
     if not Path(FFMPEG).exists():
         raise SystemExit(f"缺 ffmpeg：{FFMPEG}")
     jobs = build_jobs(args.only, args.limit)
+    if args.reuse:
+        for j in jobs:
+            j["reuse"] = True
     print(f"待处理 {len(jobs)} 条，并发 {args.jobs}，输出 {OUT_ROOT}")
     if args.dry_run:
         for j in jobs[:12]:
