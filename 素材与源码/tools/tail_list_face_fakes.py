@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from client.facedet import FaceDet  # noqa: E402
-from tools.sample_spec import read_key, run_one  # noqa: E402
+from tools.sample_spec import STABLE_DELTA, read_key, run_one  # noqa: E402
 
 BASE = Path(__file__).resolve().parents[2]
 FAKE_DIR = BASE / "鉴真基线测试" / "视频" / "AI视频"
@@ -38,31 +38,56 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--no-stability", action="store_true")
+    ap.add_argument("--recheck-tail", default="", metavar="CSV",
+                    help="只对已有 CSV 里 p75 低于 --tail-below 的条目补稳定性复核")
+    ap.add_argument("--tail-below", type=float, default=0.75)
     args = ap.parse_args()
 
     key = read_key()
-    clips = [p for p in sorted(FAKE_DIR.rglob("*.mp4")) if p.parent.name not in VOICE_ONLY]
-    if args.limit:
-        clips = clips[:: max(1, len(clips) // args.limit)][: args.limit]
-    print(f"换脸类样本 {len(clips)} 条（已排除 {'/'.join(sorted(VOICE_ONLY))}）")
+    if args.recheck_tail:
+        # 只补"尾巴"那几条的第二次抽样：全量跑两次太贵，而稳定性只在尾巴上影响结论。
+        prev = list(csv.DictReader(Path(args.recheck_tail).open(encoding="utf-8-sig")))
+        names = {r["file"] for r in prev if float(r["p75"] or 0) < args.tail_below}
+        clips = [p for p in sorted(FAKE_DIR.rglob("*.mp4"))
+                 if p.parent.name not in VOICE_ONLY and p.name in names]
+        print(f"尾巴复核：{len(clips)} 条（p75 < {args.tail_below}）")
+    else:
+        clips = [p for p in sorted(FAKE_DIR.rglob("*.mp4")) if p.parent.name not in VOICE_ONLY]
+        if args.limit:
+            clips = clips[:: max(1, len(clips) // args.limit)][: args.limit]
+        print(f"换脸类样本 {len(clips)} 条（已排除 {'/'.join(sorted(VOICE_ONLY))}）")
 
     det = FaceDet()
     rows = []
     for i, path in enumerate(clips, 1):
         try:
-            r = run_one(path, det, URL, key)
+            # 两遍抽样：第一遍 t0、第二遍 t0+0.5s，两次段级 p75 的差就是稳定性。
+            a = run_one(path, det, URL, key, t0_extra=0.0)
+            if args.no_stability:
+                a["p75_b"] = a["p75"]
+            else:
+                b = run_one(path, det, URL, key, t0_extra=0.5)
+                a["p75_b"] = b["p75"]
+            delta = abs((a["p75"] or 0) - (a["p75_b"] or 0))
+            a["delta"] = round(delta, 4)
+            a["stable"] = delta <= STABLE_DELTA
         except Exception as e:  # noqa: BLE001
             print(f"[{i}/{len(clips)}] {path.name} 失败：{type(e).__name__}: {e}")
             continue
+        r = a
         row = {
             "tool": path.parent.name,
             "file": path.name,
-            "face_px": r.get("face_px"),
-            "p75": r.get("p75"),
-            "p75_b": r.get("p75_b"),
-            "delta": r.get("delta"),
-            "stable": r.get("stable"),
-            "frames": r.get("frames"),
+            # run_one 的键是 face_px_median / n_frames_used，不是 face_px / frames
+            # （2026-12-02 第一次跑打印了满屏 face=None Δ=None，就是这里读错了）
+            "face_px": r["face_px_median"],
+            "p75": r["p75"],
+            "p75_b": r["p75_b"],
+            "delta": r["delta"],
+            "stable": r["stable"],
+            "frames": r["n_frames_used"],
+            "duration": r["duration"],
+            "grade_hist": r["grade_hist"],
         }
         rows.append(row)
         flag = "" if row["stable"] in (True, "true", "True") else "  <未稳定>"
