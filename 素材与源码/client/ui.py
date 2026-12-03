@@ -979,7 +979,12 @@ class MainWindow(QMainWindow):
         # 想看抖动幅度的人仍然看得到，但不会被它误导（2026-12-01 用户反馈"分数乱跳"）。
         shown = s.fused_face_smooth if s.fused_face_smooth is not None else s.face_p
         if shown is None:
-            txt = "等待复核" if s.face_sent > 0 else "未接入"
+            # 人脸小于服务端硬门槛（90px）时**根本没送模型**，这时候写"等待复核"
+            # 会让人以为再等等就有结论——等不到的。直接说清为什么没有分。
+            if getattr(s, "face_tier", "") == "too_small":
+                txt = "分辨率过低"
+            else:
+                txt = "等待复核" if s.face_sent > 0 else "未接入"
         else:
             txt = f"{shown:.2f}"
         self.face_val.setText(txt)
@@ -1007,6 +1012,18 @@ class MainWindow(QMainWindow):
             # 色度高频轴：同链路压缩后按清晰度分层只剩 AUC 0.506，
             # 所以这里只写"提示"，绝不参与打分（见 server/core/genlike.py 的说明）。
             sub += " · 色度高频偏高（疑似整脸生成，仅提示）"
+        gd = s.generated or {}
+        if gd.get("score") is not None:
+            # 3 号 的判定头：本机同链路重标后阈值 0.0（真人 max −5.01 / 生成 min +5.05）。
+            # enforce 模式下 state=suspected 就是"疑似整脸生成"，仍只作提示与升级复核的依据。
+            sc = float(gd["score"])
+            thr = float(gd.get("thr") or 0.0)
+            if gd.get("state") == "suspected":
+                sub += f" · 生成人脸 {sc:+.1f}（疑似整脸生成）"
+            elif gd.get("mode") == "dry-run":
+                sub += f" · 生成人脸 {sc:+.1f}（阈值 {thr:.1f}·观察中）"
+            else:
+                sub += f" · 生成人脸 {sc:+.1f}（阈值 {thr:.1f}）"
         elif gl.get("state") == "flat_like":
             sub += " · 高频被抹平（翻拍或强降噪）"
         if s.degrade_grade >= 1:

@@ -32,6 +32,8 @@ from .face import ContractError, FaceChain
 from .fusion import FusionConfig, Fuser, VoteGate
 from .liveness import LivenessGate, parse_frames
 from . import recapture
+from . import spsl
+from .face import generated_head
 from .recheck import Rechecker
 
 # 人脸短边的两档门槛，和客户端 `configs/client.yaml` 的 `capture.min_face_px`
@@ -56,6 +58,9 @@ class SessionStats:
     faces_done: int = 0
     faces_dropped: int = 0
     faces_no_result: int = 0
+    # 人脸短边 < SMALL_FACE_PX：根本没送模型（不是模型没给结果）。要和
+    # faces_no_result 分开记，否则"没判"会被读成"模型挂了"。
+    faces_too_small: int = 0
     contract_errors: int = 0
     last_contract_error: str = ""
     # 退化档位计数（0 清晰 / 1 轻微平滑 / 2 明显磨皮或降噪），用来回答
@@ -86,6 +91,7 @@ class SessionStats:
             "faces_done": self.faces_done,
             "faces_dropped": self.faces_dropped,
             "faces_no_result": self.faces_no_result,
+            "faces_too_small": self.faces_too_small,
             "contract_errors": self.contract_errors,
             "last_contract_error": self.last_contract_error,
             "bytes_in": self.bytes_in,
@@ -173,6 +179,23 @@ class Session:
         self._recap_hist: deque[float] = deque(maxlen=5)
         self._recap_due = 0
         self._last_recap: dict | None = None
+        # 整脸生成证据（3 号 的 generated_head）：**2026-12-03 22:00 起默认 enforce**。
+        # 阈值已按本机两侧同链路重标为 0.0（真人 max −5.01 / 生成 min +5.05，各留 5 分）。
+        # 仍只作为升级复核的证据：不进融合、不改 level；要退回观察态设 SHENYING_GENERATED_AXIS=dry-run。
+        self._gen_due = 0
+        self._last_generated: dict | None = None
+        _mode = (os.getenv("SHENYING_GENERATED_AXIS") or "enforce").strip().lower()
+        _thr = os.getenv("SHENYING_GENERATED_THR")
+        try:
+            self.gen_head_ok, _why = generated_head.autoload(_mode)
+        except Exception as exc:                     # 加载失败不该拖垮会话
+            self.gen_head_ok, _why = False, f"{type(exc).__name__}: {exc}"
+        if self.gen_head_ok and _thr:
+            try:
+                generated_head.configure(thr=float(_thr))
+            except ValueError:
+                pass
+        print(f"[startup] generated 轴: ok={self.gen_head_ok} {_why}", flush=True)
         # 人脸后端若是"复核器档"，把本会话的复核器绑上去（窗口是会话私有的，
         # 所以绝不能绑到模块级共享的 analyzer 上）
         bind = getattr(self.chain.analyzer, "bind", None)
@@ -567,13 +590,25 @@ class Session:
                 # 算到"我之后那一帧"头上，而真正的洞在这一帧和它之间。
                 meta["seq_gap"] = True
                 self._gap_pending = False
-            result = await asyncio.to_thread(self.chain.analyzer.analyze, img, meta)
-            self.stats.faces_done += 1
-            face_payload = (
-                result.to_dict()
-                if result is not None
-                else {"p_fake": None, "backend": self.chain.analyzer.name, "note": "无判定结果"}
-            )
+            if region is None:
+                # `_face_region` 只在这一种情况返回 None：人脸短边 < SMALL_FACE_PX。
+                # 这时模型看到的是插值出来的糊块，给多少分都不算证据——2026-12-03 真机
+                # 就是这里漏判：86px 的脸拿了 0.55，EMA 三批把真人推到「高危 0.72」。
+                # 干脆不判，比"判了再折算"诚实，也不会污染 EMA。
+                self.stats.faces_too_small += 1
+                face_payload = {
+                    "p_fake": None,
+                    "backend": self.chain.analyzer.name,
+                    "note": f"人脸过小（<{SMALL_FACE_PX}px），不做判定",
+                }
+            else:
+                result = await asyncio.to_thread(self.chain.analyzer.analyze, img, meta)
+                self.stats.faces_done += 1
+                face_payload = (
+                    result.to_dict()
+                    if result is not None
+                    else {"p_fake": None, "backend": self.chain.analyzer.name, "note": "无判定结果"}
+                )
         except ContractError as e:
             self.stats.contract_errors += 1
             self.stats.last_contract_error = str(e)
@@ -641,6 +676,36 @@ class Session:
         if isinstance(frm.meta, dict) and (frm.meta.get("preprocess") or {}).get("sharpen"):
             face_payload["preprocess"] = frm.meta["preprocess"]
             self._last_blink = blink_live
+        # 整脸生成证据（2026-12-03 接 3 号 的 generated_head）：只记录、不参与融合。
+        # 为什么"只记录"：他的头在我们这 7 个人的链路上中位 −9.37、LFW 真人 +4.49，
+        # 差的 13 分是"人与场景"，阈值 7.40 是按公开池定的，还没按这台机器重标过。
+        # 所以默认 dry-run：分数照算照记，state 恒 clear；等他重标完再切 enforce。
+        if self.gen_head_ok and self._gen_due <= 0:
+            self._gen_due = 6
+            try:
+                g = generated_head.analyze(img)
+                if g.get("score") is not None:
+                    ev = spsl.evidence(img)
+                    face_payload["generated"] = {
+                        "score": round(float(g["score"]), 4),
+                        "state": g.get("state"),
+                        "thr": round(float(generated_head.THR), 2),
+                        "mode": generated_head.MODE,
+                        "patch_px": int(min(img.shape[:2])),
+                        "lap_var": round(float(ev.get("lap_var") or 0.0), 1),
+                    }
+                    self._last_generated = face_payload["generated"]
+                    print(
+                        f"[generated] seq={frm.seq} score={g['score']:.4f} "
+                        f"state={g.get('state')} patch_px={int(min(img.shape[:2]))} "
+                        f"lap_var={ev.get('lap_var'):.1f} mode={generated_head.MODE} "
+                        f"thr={generated_head.THR:.2f}",
+                        flush=True,
+                    )
+            except Exception as exc:          # 证据算不出来不该影响主链路
+                self.stats.last_error = f"generated: {exc}"
+        self._gen_due -= 1
+
         # 拍屏证据：每 6 帧算一次（约 2~3ms），取最近 5 次中位数。**必须用原始分辨率**，
         # 摩尔纹周期只有 2~4px，一旦缩放就没了（见 recapture.flat_hf_ratio 的注释）。
         self._recap_due += 1

@@ -402,6 +402,16 @@ class VideoSource:
         threading.Thread(target=self._encode_thread, daemon=True, name="jpeg").start()
 
     def stop(self) -> None:
+        # 一行说清锐化到底发生了没有：跑完一次就能答"为什么 sharpened_frames 是 0"。
+        # 注意这里必须是 VideoSource.stop()——2026-12-03 我把这行错写进了
+        # AudioSource.stop()，退出时直接 AttributeError: 'AudioSource' object has no
+        # attribute '_n_sharp'，把收尾流程全打断了。
+        try:
+            print(f"[sharpen] 本会话 锐化 {self._n_sharp} 帧 / 因脸过小跳过 {self._n_gate_skip} 帧"
+                  f"（最小见到 {self._gate_min_seen}px，闸门 {self.sharpen_min_face_px}px）",
+                  flush=True)
+        except Exception:  # noqa: BLE001
+            pass
         self._stop.set()
         ctrl = self._ctrl
         if ctrl is not None:
@@ -756,10 +766,6 @@ class AudioSource:
         self._thread.start()
 
     def stop(self) -> None:
-        # 一行说清锐化到底发生了没有：跑完一次就能答"为什么 sharpened_frames 是 0"。
-        print(f"[sharpen] 本会话 锐化 {self._n_sharp} 帧 / 因脸过小跳过 {self._n_gate_skip} 帧"
-              f"（最小见到 {self._gate_min_seen}px，闸门 {self.sharpen_min_face_px}px）",
-              flush=True)
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=1.5)
