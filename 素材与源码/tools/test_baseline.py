@@ -106,10 +106,13 @@ def main() -> int:
     r_blur = rows["L2-fake--02_indoor"]
     check(r_blur.grade >= 1, "磨皮脸被判到退化档位 >=1", f"grade={r_blur.grade}")
     if r_blur.grade >= 1 and r_blur.p_fake_raw is not None:
-        moved = abs(r_blur.p_fake_pipe - r_blur.p_fake_raw) > 1e-6
-        closer = abs(r_blur.p_fake_pipe - 0.5) < abs(r_blur.p_fake_raw - 0.5)
-        check(moved and closer, "pipe 比 raw 更靠近 0.5（降权真的生效）",
-              f"raw={br._fmt(r_blur.p_fake_raw)} pipe={br._fmt(r_blur.p_fake_pipe)}")
+        # 2026-12-03 契约变更：退化折扣整体废弃（GRADE_FACTOR 三档全 1.00）。
+        # 原来这条测"pipe 被拉向 0.5"，现在管线里不再有那一步，改成守相反的决定：
+        # **不许再系统性把分数拉向 0.5**，pipe 与 raw 的差只应来自裁脸/缩放/编码噪声。
+        diff = abs(r_blur.p_fake_pipe - r_blur.p_fake_raw)
+        check(diff <= 0.05, "折扣已废弃：pipe 与 raw 只差管线噪声",
+              f"raw={br._fmt(r_blur.p_fake_raw)} pipe={br._fmt(r_blur.p_fake_pipe)} "
+              f"Δ={diff:.4f}")
 
     r_tiny = rows["L2-real--03_tiny"]
     check(r_tiny.face_px < br.SMALL_FACE_PX, "小脸样本确实小于 96px", f"face_px={r_tiny.face_px}")

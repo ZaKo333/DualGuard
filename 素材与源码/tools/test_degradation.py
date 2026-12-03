@@ -61,8 +61,12 @@ def main() -> int:
 
     # --- shrink：只收缩不翻转
     check(abs(dg.shrink(0.9, 0) - 0.9) < 1e-9, "档位 0 不动分数", f"{dg.shrink(0.9, 0)}")
-    check(dg.shrink(0.9, 2) < dg.shrink(0.9, 1) < 0.9, "档位越高分数越低",
-          f"g1={dg.shrink(0.9, 1):.3f} g2={dg.shrink(0.9, 2):.3f}")
+    # 2026-12-03 契约变更：折扣整体废弃（GRADE_FACTOR 三档全 1.00），shrink 变成恒等函数。
+    # 保留这个函数是留给"以后真要恢复折扣"的位置，所以这里测的是"现在它不改变分数"，
+    # 而不是删掉断言——删掉就没人守"档位不该再影响分数"这条决定了。
+    check(all(abs(dg.shrink(0.9, g) - 0.9) < 1e-9 for g in (0, 1, 2)),
+          "折扣已废弃：任何档位都不再改变分数",
+          f"g0={dg.shrink(0.9, 0):.3f} g1={dg.shrink(0.9, 1):.3f} g2={dg.shrink(0.9, 2):.3f}")
     # 2026-12-01 口径：2 档系数从 0.60 放宽到 0.85（"糊≠假"），期望值按常量算，
     # 别再写死 0.26——那样每次调系数都要改测试，等于把测试当第二个真值来源。
     want = 0.5 + (0.1 - 0.5) * dg.GRADE_FACTOR[2]
@@ -102,7 +106,9 @@ def main() -> int:
     #     但人脸被收缩后光靠"多一帧"仍然不够——这条用例守的是"别因为权重/系数变化
     #     把重度退化帧变成永远报不出来"这个洞）
     def first_alert_at(quality: dict | None) -> int:
-        f = Fuser(cfg)
+        # strong_extra=0：这里测的是"基础命中节奏"（每轮 +1），不测强证据快通道；
+        # 快通道由 tools/test_vote_gate.py 的 test_fuser_rhythm 单独覆盖。
+        f = Fuser(FusionConfig(**{**cfg.__dict__, "strong_extra": 0}))
         for i in range(8):
             # 音频给 0.99（≥ audio_ai_threshold 0.98）才算"真双模态"；
             # 0.95 属会议链路低置信区，会被排除，融合只剩人脸那一路
@@ -114,7 +120,12 @@ def main() -> int:
     clean_at = first_alert_at({"grade": 0, "factor": 1.0})
     heavy_at = first_alert_at({"grade": 2, "factor": dg.GRADE_FACTOR[2], "name": "x"})
     check(clean_at == 2, "清晰画面第 3 帧报警（enter_hits=3）", f"at={clean_at}")
-    check(heavy_at == 3, "重度退化要多命中一帧才报警（但仍然报得出来）", f"at={heavy_at}")
+    # 2026-12-03 契约变更：折扣整体废弃（GRADE_FACTOR 三档全 1.00），
+    # "重度退化要多命中一帧"这条门槛也一并没了 —— 糊不再影响报警节奏，
+    # grade 只剩 UI 提示与 degraded_ratio 统计。这里断言"与清晰画面同拍"，
+    # 哪天有人恢复折扣，这条会立刻变红，逼他想清楚门槛规则。
+    check(heavy_at == clean_at, "重度退化不再拖慢报警节奏（折扣已废弃）",
+          f"clean={clean_at} heavy={heavy_at}")
 
     f_weak = Fuser(cfg)
     r_weak, _ = f_weak.update(0.2, None, now=100.0, quality={"grade": 2, "factor": 0.5, "name": "x"})

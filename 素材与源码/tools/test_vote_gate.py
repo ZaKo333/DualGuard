@@ -76,9 +76,15 @@ def test_none_value_rejected() -> None:
 
 
 def test_fuser_rhythm() -> None:
-    """3 轮复核结论 + 大量重复帧 → hits 只能到 3，不能到 30。"""
+    """3 轮复核结论 + 大量重复帧 → hits 只能按轮数涨，不能按帧数涨。
+
+    2026-12-03 补：`strong_extra`（强证据快通道）默认 1，p>=0.93 的一票算 2 次命中，
+    所以"hits 恰好等于轮数"只在关掉快通道时成立。这里分两段测：
+      ① strong_extra=0 → hits == 轮数（证明帧数不会把 hits 顶上去）；
+      ② 默认开（strong_extra=1, p=0.95 命中 strong_p）→ hits == 轮数 × 2（证明快通道生效）。
+    """
     fuser = Fuser(FusionConfig(ema_alpha=0.35, enter_p=0.80, exit_p=0.55,
-                               enter_hits=3, cooldown_s=10.0))
+                               enter_hits=3, cooldown_s=10.0, strong_extra=0))
     gate = VoteGate(window_s=0.0)
     alerts = 0
     frames = 0
@@ -91,9 +97,22 @@ def test_fuser_rhythm() -> None:
                 _out, alert = fuser.update(vote["face"], vote["audio"], float(frames))
                 alerts += int(alert)
     check(frames == 30, "构造了 30 帧", f"frames={frames}")
-    check(fuser.st.hits == 3, "hits 只等于复核轮数，不再随帧数暴涨",
+    check(fuser.st.hits == 3, "关掉快通道时 hits 只等于复核轮数",
           f"hits={fuser.st.hits}")
     check(alerts == 1, "只在第 3 轮触发一次告警（不是每帧都触发）", f"alerts={alerts}")
+
+    # 强证据快通道：p=0.95 >= strong_p(0.93)，每轮算 2 次命中，3 轮即 6
+    f_strong = Fuser(FusionConfig(ema_alpha=0.35, enter_p=0.80, exit_p=0.55,
+                                  enter_hits=4, cooldown_s=10.0))
+    gate2 = VoteGate(window_s=0.0)
+    for rid in range(1, 4):
+        for _ in range(10):
+            gate2.offer("face", rid, 0.95, float(rid * 10))
+        if gate2.due(float(rid * 10)):
+            v = gate2.take()
+            f_strong.update(v["face"], v["audio"], float(rid * 10))
+    check(f_strong.st.hits == 6, "强证据每轮按 1+strong_extra 记命中",
+          f"hits={f_strong.st.hits}")
 
 
 def test_audio_invalid_round_does_not_vote() -> None:

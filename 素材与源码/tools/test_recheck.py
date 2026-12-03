@@ -83,6 +83,9 @@ async def case_window() -> None:
     await wait_until(lambda: be.calls >= 1)
     check(be.calls == 1, "凑够 8 帧后起一次复核", f"calls={be.calls}")
     check(be.last_frames == 8, "窗口长度 = window_frames", f"frames={be.last_frames}")
+    # be.calls 是在后端线程里自增的，结论写回要晚一步。这里必须等"状态真的到了"，
+    # 不能靠 sleep/立刻读——2026-12-03 之前就是因为时序紧，打包+推理并发时会随机红。
+    await wait_until(lambda: rk.latest() is not None)
     latest = rk.latest()
     check(latest is not None and latest["verdict"] == "ai", "结论写回 latest()",
           str(latest))
