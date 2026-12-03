@@ -188,7 +188,7 @@ class Session:
         # 但必须先过**补丁尺寸闸门**——阈值 0.0 是在 399px 补丁上标的，小补丁是外推区：
         # 实测 94px 的真人补丁拿到 +4.15，若不加闸门会把每个远景真人判成生成脸。
         self._gen_alert: dict | None = None
-        self._gen_min_patch = int(os.getenv("SHENYING_GENERATED_MIN_PATCH", "160"))
+        self._gen_min_patch = int(os.getenv("SHENYING_GENERATED_MIN_PATCH", "200"))
         self._gen_min_lap = float(os.getenv("SHENYING_GENERATED_MIN_LAP", "200"))
         self._gen_hold_s = float(os.getenv("SHENYING_GENERATED_HOLD_S", "30"))
         _mode = (os.getenv("SHENYING_GENERATED_AXIS") or "enforce").strip().lower()
@@ -754,7 +754,17 @@ class Session:
                 # 3 号 的标定集是 399px 补丁（真人 max −5.01 / 生成 min +5.05），
                 # 补丁一旦掉到 160 以下就落进外推区，分数不可信。
                 gated = patch_px < self._gen_min_patch or lap < self._gen_min_lap
-                g = generated_head.analyze(img)
+                # **必须走线程池**：3 号 实测这个头在 CPU EP 上满载 377~800ms（空载 260ms），
+                # 在事件循环里同步调会把整条链（含复核 6s 预算）压出队。
+                # 超时按 3 号 建议给 0.8s：8 线程下中位 377 / 最差 404ms，留一倍余量即可；
+                # 超时当"这批没证据"，和 genlike 缺失一个待遇——它是并行证据轴，不该拖住主链路。
+                try:
+                    g = await asyncio.wait_for(
+                        asyncio.to_thread(generated_head.analyze, img), timeout=0.8
+                    ) or {}
+                except asyncio.TimeoutError:
+                    g = {}
+                    print(f"[generated] seq={frm.seq} **超时** >0.8s，这批没证据", flush=True)
                 if g.get("score") is not None:
                     state = g.get("state")
                     if gated:
@@ -780,7 +790,8 @@ class Session:
                     print(
                         f"[generated] seq={frm.seq} score={g['score']:.4f} "
                         f"state={state} patch_px={patch_px} "
-                        f"lap_var={lap:.1f} mode={generated_head.MODE} "
+                        f"lap_var={lap:.1f} ms={float(g.get('latency_ms') or 0):.0f} "
+                        f"mode={generated_head.MODE} "
                         f"thr={generated_head.THR:.2f}"
                         + ("（闸门：补丁过小/过糊，不下结论）" if gated else ""),
                         flush=True,
