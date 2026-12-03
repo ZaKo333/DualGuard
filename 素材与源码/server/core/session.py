@@ -113,6 +113,29 @@ class SessionStats:
         }
 
 
+def _parse_thr_bands(spec: str) -> list[tuple[int, float]]:
+    """解析 `SHENYING_GENERATED_THR_BANDS`：`"200:2.0,300:0.0"` → [(200, 2.0), (300, 0.0)]。
+
+    语义：键是**补丁短边下限**（含），命中第一个 `px >= lo` 的档；档按 lo 升序。
+    解析失败一律退回空表（= 只用单阈值），因为"证据轴"宁可不判定，也不能因为
+    一个手误的环境变量把阈值变成 0 或负数——那会让每个真人都被判成生成脸。
+    """
+    out: list[tuple[int, float]] = []
+    for part in (spec or "").split(","):
+        part = part.strip()
+        if not part or ":" not in part:
+            continue
+        lo_s, thr_s = part.split(":", 1)
+        try:
+            lo, thr = int(float(lo_s)), float(thr_s)
+        except ValueError:
+            continue
+        if lo > 0:
+            out.append((lo, thr))
+    out.sort(key=lambda t: t[0])
+    return out
+
+
 class Session:
     def __init__(
         self,
@@ -191,6 +214,16 @@ class Session:
         self._gen_min_patch = int(os.getenv("SHENYING_GENERATED_MIN_PATCH", "200"))
         self._gen_min_lap = float(os.getenv("SHENYING_GENERATED_MIN_LAP", "200"))
         self._gen_hold_s = float(os.getenv("SHENYING_GENERATED_HOLD_S", "30"))
+        # 分段阈值（2026-12-03 用户要求）：判定头的分数分布随**补丁尺寸**平移，
+        # 单一阈值在两端必有一侧吃亏。用两份同链路标定数据按 patch_px 分箱算过：
+        #   300~350px：真人 max −5.01 / 生成 min +5.59 → 中点 +0.29
+        #   350~400px：真人 max −5.90 / 生成 min +6.03 → 中点 +0.06
+        #   400px+   ：真人 max −5.13 / 生成 min +5.64 → 中点 +0.25
+        # 三档中点都在 0 附近 → **≥300px 统一用 0.0**（两侧各 5 分余量）。
+        # 200~300px 没有真人样本（210 条真机帧全 ≥300），只能用外推：3 号 的
+        # "90→160 放大"实验把真人最高抬到 −2.91，故取 +2.0（距外推最差 +4.9、距生成 min +3.05）。
+        self._gen_thr_bands = _parse_thr_bands(
+            os.getenv("SHENYING_GENERATED_THR_BANDS", "200:2.0,300:0.0"))
         _mode = (os.getenv("SHENYING_GENERATED_AXIS") or "enforce").strip().lower()
         _thr = os.getenv("SHENYING_GENERATED_THR")
         try:
@@ -203,6 +236,13 @@ class Session:
             except ValueError:
                 pass
         print(f"[startup] generated 轴: ok={self.gen_head_ok} {_why}", flush=True)
+        print(
+            "[startup] generated 分段阈值: "
+            + (", ".join(f"补丁>={lo}px→{thr:+.2f}" for lo, thr in self._gen_thr_bands)
+               or f"无（单阈值 {float(generated_head.THR):+.2f}）")
+            + f"；闸门 patch_px>={self._gen_min_patch}px 且 lap_var>={self._gen_min_lap:g}",
+            flush=True,
+        )
         # 人脸后端若是"复核器档"，把本会话的复核器绑上去（窗口是会话私有的，
         # 所以绝不能绑到模块级共享的 analyzer 上）
         bind = getattr(self.chain.analyzer, "bind", None)
@@ -767,12 +807,17 @@ class Session:
                     print(f"[generated] seq={frm.seq} **超时** >0.8s，这批没证据", flush=True)
                 if g.get("score") is not None:
                     state = g.get("state")
+                    # 分段阈值：按补丁短边取档（>=lo 的第一个档），没有匹配档才退回单阈值。
+                    thr = float(generated_head.THR)
+                    for _lo, _thr in self._gen_thr_bands:
+                        if patch_px >= _lo:
+                            thr = _thr
                     if gated:
                         state = "not_supported"
                     face_payload["generated"] = {
                         "score": round(float(g["score"]), 4),
                         "state": state,
-                        "thr": round(float(generated_head.THR), 2),
+                        "thr": round(float(thr), 2),
                         "mode": generated_head.MODE,
                         "patch_px": patch_px,
                         "lap_var": round(lap, 1),
@@ -781,18 +826,18 @@ class Session:
                     self._last_generated = face_payload["generated"]
                     # 命中（且没被闸门挡）→ 记一笔，融合层据此抬到「可疑」。
                     if (not gated) and generated_head.MODE == "enforce" \
-                            and float(g["score"]) >= float(generated_head.THR):
+                            and float(g["score"]) >= thr:
                         self._gen_alert = {
                             "score": round(float(g["score"]), 4),
                             "t": time.monotonic(),
                             "patch_px": patch_px,
+                            "thr": round(float(thr), 2),
                         }
                     print(
                         f"[generated] seq={frm.seq} score={g['score']:.4f} "
                         f"state={state} patch_px={patch_px} "
                         f"lap_var={lap:.1f} ms={float(g.get('latency_ms') or 0):.0f} "
-                        f"mode={generated_head.MODE} "
-                        f"thr={generated_head.THR:.2f}"
+                        f"mode={generated_head.MODE} thr={thr:.2f}"
                         + ("（闸门：补丁过小/过糊，不下结论）" if gated else ""),
                         flush=True,
                     )
