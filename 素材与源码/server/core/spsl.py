@@ -1,4 +1,4 @@
-﻿"""频域证据轴：相位谱 + 高频比（SPSL 思路的自研实现）。
+"""频域证据轴：相位谱 + 高频比（SPSL 思路的自研实现）。
 
 为什么单独一路：GenD 看的是"语义像不像生成"，压到 90~160px 会失效；
 频域线索（上采样残留、JPEG 块效应、相位结构异常）在低分辨率下仍可能活着。
@@ -114,6 +114,60 @@ def _blockiness(gray: np.ndarray) -> float:
 
 
 FEATURE_NAMES = ("P1_hf_lf", "P2_phase_grad", "P3_checker", "P4_blockiness")
+
+
+def _band_energy(mag: np.ndarray, lo: float, hi: float) -> float:
+    """环带能量（lo/hi 是相对 r_max 的半径）。"""
+    h, w = mag.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    r = np.hypot(yy - h / 2, xx - w / 2)
+    rmax = float(r.max())
+    sel = (r > lo * rmax) & (r < hi * rmax)
+    return float(mag[sel].sum())
+
+
+def evidence(patch: np.ndarray) -> dict[str, float]:
+    """**整脸生成**证据轴（2026-12-03 加）：色度高频比 + 两个协变量。
+
+    为什么单开一路而不并进 `features()`：这条轴服务的是"整张脸由文生图生成"这种
+    语料，和 `score()` 那套（换脸/合成检测的四个量）标定样本完全不同，混在一起
+    会互相污染；而且它目前**只做提示、不进融合加权**（见 session.py 的 gen_like）。
+
+    三个量：
+    - `chan_hf`：Cb/Cr 的高频能量 ÷ Y 的高频能量。实测生成图偏高（真人 0.116、
+      生成 0.160，按 lap_var 分层后 AUC 仍 0.71），且比"全图高频比"更抗清晰度混淆——
+      因为清晰度主要抬 Y 的高频，色度高频不跟着涨。
+    - `hf_ratio`：Y 通道高频能量占比（协变量，用来看"是不是单纯更清晰"）。
+    - `lap_var`：Laplacian 方差（清晰度协变量，必须与 chan_hf 同报）。
+
+    输入 BGR 或灰度，任意尺寸；灰度输入时 `chan_hf` 返回 nan（没有色度就没有这条证据）。
+    """
+    import cv2
+
+    if patch.ndim == 2:
+        return {"chan_hf": float("nan"), "hf_ratio": float("nan"),
+                "lap_var": float(np.var(cv2.Laplacian(patch.astype(np.float32), cv2.CV_32F)))}
+
+    bgr = cv2.resize(patch, (SIZE, SIZE), interpolation=cv2.INTER_AREA)
+    ycc = cv2.cvtColor(bgr, cv2.COLOR_BGR2YCrCb).astype(np.float32)
+    win = np.outer(np.hanning(SIZE), np.hanning(SIZE)).astype(np.float32)
+
+    def band(ch: int) -> float:
+        f = ycc[:, :, ch].copy()
+        f -= f.mean()
+        return _band_energy(np.abs(np.fft.fftshift(np.fft.fft2(f * win))), 0.35, 1.01)
+
+    ey = band(0)
+    ec = band(1) + band(2)
+    hf_y = _band_energy(np.abs(np.fft.fftshift(np.fft.fft2(
+        (ycc[:, :, 0] - ycc[:, :, 0].mean()) * win))), 0.0, 1.01) + 1e-6
+    lap = float(np.var(cv2.Laplacian(ycc[:, :, 0], cv2.CV_32F)))
+    return {
+        "chan_hf": float(ec / (ey + 1e-6)),
+        "hf_ratio": float(ey / hf_y),
+        "lap_var": lap,
+    }
+
 
 
 def features(patch: np.ndarray) -> dict[str, float]:

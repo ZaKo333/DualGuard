@@ -1002,6 +1002,13 @@ class MainWindow(QMainWindow):
             # 只作证据：平坦区高频偏高是"拍到屏幕"的物理迹象，但阈值来自单一对照样本，
             # 所以写"疑似"，不参与"是否 AI"的打分。
             sub += f" · 疑似拍到屏幕（平坦区高频 {s.recapture_hfr:.2f}）"
+        gl = s.gen_like or {}
+        if gl.get("state") == "gen_like":
+            # 色度高频轴：同链路压缩后按清晰度分层只剩 AUC 0.506，
+            # 所以这里只写"提示"，绝不参与打分（见 server/core/genlike.py 的说明）。
+            sub += " · 色度高频偏高（疑似整脸生成，仅提示）"
+        elif gl.get("state") == "flat_like":
+            sub += " · 高频被抹平（翻拍或强降噪）"
         if s.degrade_grade >= 1:
             # 对端开了美颜/降噪时，分数是被收缩过的，必须当场说清，
             # 否则用户会把"证据不足"读成"对方很干净"

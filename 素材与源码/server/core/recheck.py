@@ -61,6 +61,9 @@ class RecheckOutcome:
     # 频域证据轴的四个可解释统计量（SPSL 思路自研，见 server/core/spsl.py）。
     # 现在只记录、不参与打分：标定集还没到，任何"先验权重"都是编的。
     spsl: dict | None = None
+    # 「整脸生成」频域轴（chan_hf / P1_hf_lf / lap_var）的判定，见 server/core/genlike.py。
+    # **只做提示**：同链路压缩后该轴 AUC 只剩 0.506，不进融合、不改 level。
+    gen_like: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -73,6 +76,7 @@ class RecheckOutcome:
             "note": self.note,
             "round_id": int(self.round_id),
             "spsl": self.spsl,
+            "gen_like": self.gen_like,
         }
 
 
@@ -143,12 +147,20 @@ def _spsl_block(frames: list[bytes]) -> dict | None:
 
     step = max(1, len(frames) // SPSL_SAMPLE)
     rows: list[dict] = []
+    evs: list[dict] = []
     for blob in frames[::step][:SPSL_SAMPLE]:
         try:
             img = cv2.imdecode(np.frombuffer(blob, dtype=np.uint8), cv2.IMREAD_COLOR)
             if img is None:
                 continue
             rows.append(spsl.features(img))
+            # 整脸生成轴的三个量（chan_hf/hf_ratio/lap_var）：顺手多算一次 128×128 的
+            # YCrCb FFT，约 1ms/帧。放这里是为了"同一批帧、同一时刻"取值，
+            # 分开算会出现两块指纹对不上的情况。
+            try:
+                evs.append(spsl.evidence(img))
+            except Exception:  # noqa: BLE001
+                pass
         except Exception:  # noqa: BLE001
             continue
     if not rows:
@@ -157,6 +169,10 @@ def _spsl_block(frames: list[bytes]) -> dict | None:
     out: dict[str, float] = {}
     for name in spsl.FEATURE_NAMES:
         vals = [float(r[name]) for r in rows if name in r and r[name] == r[name]]
+        if vals:
+            out[name] = round(float(np.median(vals)), 4)
+    for name in ("chan_hf", "hf_ratio", "lap_var"):
+        vals = [float(e[name]) for e in evs if name in e and e[name] == e[name]]
         if vals:
             out[name] = round(float(np.median(vals)), 4)
     if not out:
@@ -461,7 +477,23 @@ class Rechecker:
             spsl_now = _spsl_block(frames)
         except Exception:  # noqa: BLE001
             spsl_now = None
+        gen_now: dict | None = None
         if spsl_now:
+            # 「整脸生成」提示：用同一批帧的三个量判一次，只进日志与回包，不进分数。
+            try:
+                from . import genlike
+
+                gen_now = genlike.evaluate({
+                    "chan_hf": spsl_now.get("chan_hf"),
+                    "P1_hf_lf": spsl_now.get("P1_hf_lf"),
+                    "lap_var": spsl_now.get("lap_var"),
+                })
+            except Exception:  # noqa: BLE001
+                gen_now = None
+            if gen_now:
+                print(f"[genlike] 轮次 {rid} state={gen_now.get('state')} "
+                      f"chan_hf={gen_now.get('chan_hf')} lap_var={gen_now.get('lap_var')} "
+                      f"p1={gen_now.get('p1_hf_lf')} ← {gen_now.get('reason')}", flush=True)
             z = spsl_now.get("z") or {}
             z_txt = ""
             if z:
@@ -484,7 +516,7 @@ class Rechecker:
             self.stats.timeouts += 1
             self._last = RecheckOutcome(verdict="uncertain", backend=self.backend.name,
                                         frames=len(frames), note="复核超时，本次放弃",
-                                        round_id=rid, spsl=spsl_now)
+                                        round_id=rid, spsl=spsl_now, gen_like=gen_now)
             self._last_at = time.time()
             return
         except Exception as e:  # noqa: BLE001
@@ -492,7 +524,7 @@ class Rechecker:
             self._last = RecheckOutcome(verdict="uncertain", backend=self.backend.name,
                                         frames=len(frames),
                                         note=f"复核异常：{type(e).__name__}: {e}",
-                                        round_id=rid, spsl=spsl_now)
+                                        round_id=rid, spsl=spsl_now, gen_like=gen_now)
             self._last_at = time.time()
             return
         if grade >= 2:
@@ -500,6 +532,7 @@ class Rechecker:
             outcome.note = (outcome.note + "；" if outcome.note else "") + "画面明显磨皮/降噪，复核可靠性下降"
         outcome.round_id = rid
         outcome.spsl = spsl_now
+        outcome.gen_like = gen_now
         if outcome.p_fake is None:
             # 轮次跑完了但没有有效分数（鉴权失败、上游 5xx、拒绝判定）：
             # 这不算一次成功的复核，别拿它去投票，也别让 ok 计数说谎。

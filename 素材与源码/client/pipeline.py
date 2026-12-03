@@ -67,6 +67,8 @@ class Snapshot:
     recheck_ms: float = 0.0
     recheck_age_s: float = 0.0
     recheck_spsl: dict | None = None
+    # 「整脸生成」频域轴（chan_hf/P1/lap_var）的判定：只提示，不进分数
+    gen_like: dict | None = None
     # 活体：一次性准入闸的结果。none/running/passed/failed
     liveness_status: str = "none"
     liveness_passed: bool | None = None
@@ -362,6 +364,9 @@ class Pipeline:
             # 频域四特征（只记录、不参与打分）：给界面日志和复盘用
             sp = rc.get("spsl")
             self.snap.recheck_spsl = sp if isinstance(sp, dict) else None
+            # 「整脸生成」提示（chan_hf / P1 / lap_var）：同样只提示、不进分数
+            gl = rc.get("gen_like")
+            self.snap.gen_like = gl if isinstance(gl, dict) else None
         if self._on_score:
             self._on_score(obj)
 
