@@ -602,7 +602,12 @@ class MainWindow(QMainWindow):
         self._autostart = autostart
 
         self.setWindowTitle("声影鉴真 v2 · 实时音视频合成检测")
-        self.resize(980, 620)
+        # 2026-12-03 用户反馈"右侧信息面板不足、窗口被遮挡、还有折叠"：
+        # 原来 980×620 只够塞三张卡，长句（复核 + SPSL + 眨眼 + 生成人脸…）
+        # 全被 ElidedLabel 截成省略号。改成更宽更高的默认尺寸并设下限，
+        # 右侧证据改用逐行表格（见 _build_ui 里的"证据明细"），不再折叠。
+        self.resize(1320, 880)
+        self.setMinimumSize(1180, 760)
         self._build_style()
         self._build_ui()
         self.refresh_windows()
@@ -698,12 +703,15 @@ class MainWindow(QMainWindow):
 
         # 指标区
         metrics = QVBoxLayout()
+        metrics.setSpacing(10)
         f_frame, f_lay = self._card("人脸通道 p(合成)")
         self.face_val = QLabel("—")
         self.face_val.setObjectName("v")
-        # 这几行内容不定长（分数 + 解释 + 状态），必须能截断，否则窗口被撑宽
-        self.face_sub = ElidedLabel("未连接")
+        # 2026-12-03：小字改成**换行**，不再省略号。截断会让"生成人脸 +7.7 / ≥阈值"
+        # 这种关键证据只剩半句，用户以为没显示。
+        self.face_sub = QLabel("未连接")
         self.face_sub.setObjectName("k")
+        self.face_sub.setWordWrap(True)
         f_lay.addWidget(self.face_val)
         f_lay.addWidget(self.face_sub)
         metrics.addWidget(f_frame)
@@ -711,8 +719,9 @@ class MainWindow(QMainWindow):
         a_frame, a_lay = self._card("音频通道")
         self.audio_val = ElidedLabel("—")
         self.audio_val.setObjectName("v")
-        self.audio_sub = ElidedLabel("未连接")
+        self.audio_sub = QLabel("未连接")
         self.audio_sub.setObjectName("k")
+        self.audio_sub.setWordWrap(True)
         a_lay.addWidget(self.audio_val)
         a_lay.addWidget(self.audio_sub)
         metrics.addWidget(a_frame)
@@ -729,12 +738,48 @@ class MainWindow(QMainWindow):
         s_frame, s_lay = self._card("融合判定")
         self.fused_val = QLabel("待监测")
         self.fused_val.setObjectName("v")
-        self.fused_sub = ElidedLabel("")
+        self.fused_sub = QLabel("")
         self.fused_sub.setObjectName("k")
+        self.fused_sub.setWordWrap(True)
         s_lay.addWidget(self.fused_val)
         s_lay.addWidget(self.fused_sub)
         metrics.addWidget(s_frame)
+
+        # 证据明细：把原来挤在人脸小字里的五条证据拆成一行一条。
+        # 理由很实际——一行塞 5 条，宽度不够就截断；拆行后每条都能看全，
+        # 而且"哪条命中、哪条没命中"一眼能比出来（2026-12-03 用户截图里
+        # "生成人脸 +7.7 / ≥阈值（阈…"被截断就是这个原因）。
+        e_frame, e_lay = self._card("证据明细")
+        e_grid = QGridLayout()
+        e_grid.setContentsMargins(0, 2, 0, 0)
+        e_grid.setHorizontalSpacing(10)
+        e_grid.setVerticalSpacing(6)
+        self.ev: dict[str, QLabel] = {}
+        rows = [
+            ("generated", "生成人脸"),
+            ("recheck", "GenD 复核"),
+            ("spsl", "频域 P1"),
+            ("chan", "色度高频"),
+            ("screen", "拍屏"),
+            ("blink", "眨眼"),
+            ("grade", "画面质感"),
+        ]
+        for i, (key, name) in enumerate(rows):
+            lab = QLabel(name)
+            lab.setObjectName("k")
+            lab.setMinimumWidth(72)
+            val = QLabel("—")
+            val.setWordWrap(True)
+            val.setStyleSheet("font-family:Consolas,monospace; font-size:12px; color:#c9d1d9;")
+            e_grid.addWidget(lab, i, 0)
+            e_grid.addWidget(val, i, 1)
+            self.ev[key] = val
+        e_grid.setColumnStretch(1, 1)
+        e_lay.addLayout(e_grid)
+        metrics.addWidget(e_frame)
+        metrics.addStretch(1)
         grid.addLayout(metrics, 1, 1)
+        self.metrics_box = metrics
 
         # 日志
         self.log = QPlainTextEdit()
@@ -742,10 +787,12 @@ class MainWindow(QMainWindow):
         self.log.setMaximumBlockCount(400)
         grid.addWidget(self.log, 2, 0, 1, 2)
 
-        grid.setRowStretch(1, 3)
-        grid.setRowStretch(2, 2)
-        grid.setColumnStretch(0, 3)
-        grid.setColumnStretch(1, 2)
+        grid.setRowStretch(1, 4)
+        grid.setRowStretch(2, 3)
+        # 右侧放证据明细后需要更宽：原来 3:2 时"生成人脸 +7.7 / ≥阈值（阈值 0.0）"
+        # 这种行会被压到省略；改成 5:4 并且小字换行，两栏都能读全。
+        grid.setColumnStretch(0, 5)
+        grid.setColumnStretch(1, 4)
 
         self.info("先选目标窗口，再点开始监测。目标窗口不要最小化（最小化后抓不到画面）。")
 
@@ -1053,6 +1100,7 @@ class MainWindow(QMainWindow):
         self.face_val.setStyleSheet(
             f"color:{MUTED if s.small_face else self._heat(s.face_p)};"
         )
+        self._fill_evidence(s, gd, gl, _z if isinstance(_z, dict) else {})
 
         dev = s.audio_device.split("(")[0][:22] or "—"
         # 大字那行只放"结论本身"（分数），把 dBFS 和解释挪到小字行。
@@ -1191,6 +1239,87 @@ class MainWindow(QMainWindow):
 
         if s.note and not s.note.startswith("[MOCK]"):
             self.face_sub.setToolTip(s.note)
+
+    def _fill_evidence(self, s: Snapshot, gd: dict, gl: dict, z: dict) -> None:
+        """把五条证据拆成一行一条。
+
+        2026-12-03：原来全挤在"人脸通道"小字里，窗口一窄就被省略号吃掉半句
+        （用户截图里 `生成人脸 +7.7 / ≥阈值（阈…` 就是这么没的）。拆行之后
+        每条独立成行，命中与否一眼可比。
+        """
+        def put(key: str, text: str, color: str | None = None) -> None:
+            lab = self.ev.get(key)
+            if lab is None:
+                return
+            lab.setText(text)
+            lab.setStyleSheet(
+                "font-family:Consolas,monospace; font-size:12px; "
+                f"color:{color or '#c9d1d9'};"
+            )
+
+        # 生成人脸（3 号 判定头）：本机同链路重标后阈值 0.02 附近
+        if gd.get("score") is not None:
+            sc = float(gd["score"])
+            thr = float(gd.get("thr") or 0.0)
+            hit = gd.get("state") == "suspected"
+            put("generated",
+                f"{sc:+.2f}   阈值 {thr:+.2f}   " + ("疑似整脸生成" if hit else "排除"),
+                BAD if hit else OK)
+        else:
+            put("generated", "未出结论", MUTED)
+
+        # GenD 复核
+        if s.recheck_p is None:
+            put("recheck", f"无结论（{s.recheck_verdict or '等待'}）", MUTED)
+        else:
+            put("recheck",
+                f"{s.recheck_p:.3f}   {s.recheck_verdict or '—'}   "
+                f"{s.recheck_frames} 帧 / {s.recheck_ms:.0f}ms",
+                self._heat(s.recheck_p))
+
+        # 频域 P1：比会议域真人基线低 2.5σ 以上说明画面被抹平过
+        z1 = z.get("P1_hf_lf")
+        if isinstance(z1, (int, float)):
+            low = float(z1) <= -2.5
+            put("spsl",
+                f"z(P1) {float(z1):+.2f}σ   " + ("偏低（翻拍/强降噪）" if low else "正常范围"),
+                BAD if low else OK)
+        else:
+            put("spsl", "未采集", MUTED)
+
+        # 色度高频（genlike）
+        ch = (gl or {}).get("chan_hf")
+        st = (gl or {}).get("state") or "unknown"
+        if isinstance(ch, (int, float)):
+            put("chan", f"{float(ch):.3f}   {st}", OK if st == "normal" else MUTED)
+        else:
+            put("chan", "未采集", MUTED)
+
+        # 拍屏（平坦区高频）
+        if s.recapture_hfr:
+            hit = s.recapture_state == "screen_like"
+            put("screen", f"{s.recapture_hfr:.3f}   " + ("疑似拍到屏幕" if hit else "不像拍屏"),
+                BAD if hit else OK)
+        else:
+            put("screen", "未采集", MUTED)
+
+        # 眨眼
+        if s.blink_state == "ok":
+            put("blink", f"{s.blink_count} 次 / {s.blink_window_s}s", OK)
+        elif s.blink_state == "none":
+            put("blink", f"{s.blink_window_s}s 未见眨眼（疑似静态图/回放）", BAD)
+        elif s.blink_state == "unknown":
+            put("blink", "测不到（眼睛被遮或画面过暗）", MUTED)
+        else:
+            put("blink", "预热中", MUTED)
+
+        # 画面质感（退化档位）
+        if s.degrade_grade >= 0:
+            name = s.degrade_name or f"档位{s.degrade_grade}"
+            put("grade", f"{name}（grade {s.degrade_grade}）",
+                OK if s.degrade_grade == 0 else MUTED)
+        else:
+            put("grade", "未评估", MUTED)
 
     def _heat(self, p: float | None) -> str:
         if p is None:
