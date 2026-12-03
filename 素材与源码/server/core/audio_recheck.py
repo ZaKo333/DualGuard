@@ -194,6 +194,13 @@ class RemoteAudioRecheck(AudioRecheckBackend):
         self.url = (url or "").rstrip("/")
         self.key = key or ""
         self.endpoint = endpoint or "/api/v1/detect/voice"
+        # 同 recheck.py：有人把 SHENYING_AUDIO_RECHECK_URL 写成完整接口地址时会拼重，
+        # 上游回 404「接口不存在」且只用 4ms，看着像服务没起。这里去掉重复尾巴。
+        if self.endpoint and self.url.endswith(self.endpoint):
+            fixed = self.url[: -len(self.endpoint)].rstrip("/")
+            print(f"[audio_recheck] 警告：地址里有重复的 endpoint，已自动纠正 "
+                  f"{self.url} → {fixed}", flush=True)
+            self.url = fixed
         self.timeout_s = float(timeout_s)
         self._last_error = ""
 

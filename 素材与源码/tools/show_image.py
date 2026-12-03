@@ -16,8 +16,8 @@ from pathlib import Path
 
 import cv2
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QGuiApplication, QImage, QPixmap
-from PySide6.QtWidgets import QLabel, QWidget
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import QApplication, QLabel
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -32,13 +32,19 @@ def to_qpix(img) -> QPixmap:
 
 
 class Fullscreen(QLabel):
-    def __init__(self, pix: QPixmap, seconds: float, title: str):
+    def __init__(self, pix: QPixmap, seconds: float, title: str, windowed: int = 0):
         super().__init__()
         self.setWindowTitle(title)
         self.setAlignment(Qt.AlignCenter)
         self.setStyleSheet("background:#000;")
-        self.setWindowState(Qt.WindowFullScreen)
-        self.setCursor(Qt.BlankCursor)          # 别让鼠标停在画面上被拍进去
+        if windowed > 0:
+            # 半屏窗口：给"演示检查单"当靶子用。全屏窗在 WGC 里是另一块表面，
+            # 而检查单要求"窗口 ≤1000 宽"，所以这里不做全屏。
+            side = max(240, int(windowed))
+            self.resize(side, side)
+        else:
+            self.setWindowState(Qt.WindowFullScreen)
+            self.setCursor(Qt.BlankCursor)      # 别让鼠标停在画面上被拍进去
         self._pix = pix
         self._apply()
         QTimer.singleShot(int(max(1.0, seconds) * 1000), self.close)
@@ -62,15 +68,23 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", required=True)
     ap.add_argument("--seconds", type=float, default=120.0)
+    ap.add_argument("--title", default="静帧靶子")
+    ap.add_argument("--windowed", type=int, default=0,
+                    help="窗口边长（像素）。>0 时开普通窗口而不是全屏，"
+                         "给 tools\\demo_check.py 当靶子用（检查单要求窗口 ≤1000 宽）")
     args = ap.parse_args()
     img = imread(Path(args.image))
     if img is None:
         print(f"[FAIL] 读不到 {args.image}")
         return 1
-    app = QGuiApplication(sys.argv)
-    w = Fullscreen(to_qpix(img), args.seconds, "静帧靶子（Esc 退出）")
+    # QLabel/QWidget 必须配 QApplication；只用 QGuiApplication 会抛
+    # "QWidget: Cannot create a QWidget without QApplication"。
+    app = QApplication(sys.argv)
+    w = Fullscreen(to_qpix(img), args.seconds, args.title, args.windowed)
     w.show()
-    print(f"已全屏显示 {args.image}（{img.shape[1]}x{img.shape[0]}），{args.seconds:.0f} 秒后自动关闭")
+    mode = f"窗口 {args.windowed}px" if args.windowed > 0 else "全屏"
+    print(f"已{mode}显示 {args.image}（{img.shape[1]}x{img.shape[0]}），"
+          f"标题「{args.title}」，{args.seconds:.0f} 秒后自动关闭")
     return app.exec()
 
 

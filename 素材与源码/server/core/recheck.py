@@ -244,12 +244,26 @@ class RemoteRecheck(RecheckBackend):
         self.url = url.rstrip("/")
         self.key = key
         self.endpoint = endpoint if endpoint.startswith("/") else "/" + endpoint
+        # 有人会把 SHENYING_RECHECK_URL 直接写成完整接口地址（带 /api/v1/detect/cascade），
+        # 于是 self.url + self.endpoint 会拼成
+        #   …/api/v1/detect/cascade/api/v1/detect/cascade
+        # 上游回 404「接口不存在」、耗时只有 4ms —— 看着像"上游挂了"，其实是地址拼错。
+        # 2026-12-03 在演示自检里踩到：界面一直「等待复核」，13 轮 0 成功。
+        # 这里把重复的尾巴去掉，并留一行日志，免得下次又当成网络问题查半天。
+        self._url_fixed = ""
+        if self.endpoint and self.url.endswith(self.endpoint):
+            stripped = self.url[: -len(self.endpoint)].rstrip("/")
+            self._url_fixed = f"{self.url} → {stripped}（去掉重复的 endpoint）"
+            self.url = stripped
         self.timeout_s = timeout_s
         # 只判断"url 非空"是不够的：key 错、上游 403、端口没起，日志里长得一模一样
         # （实测踩过：sessions 里 ok=2 errors=0 看着正常，其实全是 403）。
         # 这里真打一次 /api/health，把"连不上"和"鉴权失败"分成两个 reason。
         self.available = bool(url)
         self.reason = "" if self.available else "未配置复核服务地址"
+        if self._url_fixed:
+            print(f"[recheck] 警告：地址里有重复的 endpoint，已自动纠正 {self._url_fixed}",
+                  flush=True)
         if self.available:
             self._probe()
 

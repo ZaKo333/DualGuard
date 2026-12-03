@@ -185,7 +185,21 @@ def main() -> int:
                 add(WARN, "回包率", f"{done}/{sent} 偏低 —— 复核在超时（现场会一直显示等待复核）")
         add(OK if int(sess.get("sharpened_frames") or 0) else WARN, "锐化",
             f"已锐化 {int(sess.get('sharpened_frames') or 0)} 帧（<150px 会跳过，属正常）")
-        add(OK if recheck else WARN, "复核器", json.dumps(recheck, ensure_ascii=False) if recheck else "无统计")
+        # 复核器要分开看"跑了没"和"成了没"：runs>0 但 ok==0 时界面会一直"等待复核"，
+        # 这在现场是致命的（观众以为程序死了），所以必须单独报，不能只打一行统计。
+        rk_runs = int((recheck or {}).get("runs") or 0)
+        rk_ok = int((recheck or {}).get("ok") or 0)
+        rk_bad = int((recheck or {}).get("invalid") or 0)
+        rk_to = int((recheck or {}).get("timeouts") or 0)
+        if not recheck:
+            add(WARN, "复核器", "无统计（还没跑过一轮）")
+        elif rk_runs and not rk_ok:
+            add(WARN, "复核器",
+                f"{rk_runs} 轮 0 成功（invalid {rk_bad} / timeout {rk_to}）—— "
+                "invalid 多是送去的人脸太小（<160px）或画面没人脸，timeout 是上游太慢；"
+                "界面会一直「等待复核」")
+        else:
+            add(OK, "复核器", json.dumps(recheck, ensure_ascii=False))
         hwnd, why = args.hwnd, ""
         if not hwnd:
             hwnd, why = _pick_window()
