@@ -17,6 +17,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+import cv2
 import numpy as np
 
 from shared.audio_devices import pick_loopback
