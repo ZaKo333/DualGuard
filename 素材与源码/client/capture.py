@@ -80,6 +80,9 @@ class VideoSource:
     # 上传前对补丁做 USM 的强度（0 = 关）。见 _grab 里的注释：实测"糊"会被模型
     # 读成"合成"，轻锐化能把真人从 0.69 拉回 0.23 而假样本几乎不变。
     face_sharpen: float = 0.0
+    # 锐化闸门：人脸短边 >= 这个值才动手。2026-12-03 的 A/B 里 160 是分水岭——
+    # 低于它的一律不碰（118px 的小脸假样本一旦被锐化，证据从 0.87 掉到 0.51）。
+    sharpen_min_face_px: int = 160
     # 本帧是否真的做了锐化（0 = 没做）。逐帧写进 meta.preprocess，
     # 让服务端与评测能分辨"锐化后的分"和"原始分"。
     _sharpen_applied: float = 0.0
@@ -504,21 +507,21 @@ class VideoSource:
                             # 一旦写成补丁尺寸（约 1.44×）就会把 91px 的脸当 131px 报。
                             self.stats.patch_px = int(min(bgr.shape[1], bgr.shape[0]))
                             if self.face_sharpen > 0:
-                                # 只对"被判明显发糊"的帧动手（用户 2026-12-01 拍板：
-                                # 糊≠假，但也不能让糊把分数顶上去）。清晰帧原样走——
-                                # 全局锐化会把中等强度的假样本证据一起削掉（A/B 实测
-                                # AUC 0.899→0.882），所以这里是定点用药而不是常规处理。
-                                try:
-                                    from server.core.degradation import estimate as _est
-                                    # 量尺必须和服务端一致：服务端拿 meta.face_px（**人脸**短边）
-                                    # 去查 `_SIZE_BANDS`。这里若传补丁短边（约人脸的 1.44 倍），
-                                    # 客户端会落进更宽的阈值带、判"不糊"，而服务端用真实脸宽判
-                                    # "重度平滑"——两边结论永远打架（2026-12-02 真机实测
-                                    # sharpened_frames=0 而服务端 331 帧 grade2）。
-                                    grade = int(_est(bgr, int(min(fw, fh))).get("grade", 0))
-                                except Exception:  # noqa: BLE001
-                                    grade = 2   # 量不出来就当软的：宁可锐化，别让糊顶分
-                                if grade >= 2:
+                                # 闸门 = "人脸够不够大"，不是"够不够糊"（2026-12-03 定档）。
+                                # 同批补丁四策略对照（鉴真基线测试\结果\锐化闸门A_B.csv）：
+                                #   不锐化    真人中位 0.556 / 假 0.896 / 间隔 0.341
+                                #   全开      0.271 / 0.856 / 0.585，但 118px 小脸假样本 0.870→0.505
+                                #   脸>=160   **0.318 / 0.870 / 0.552**，小脸假样本不动，b02 0.509→0.325
+                                #   grade>=2  0.519 / 0.885 / 0.366 —— b02 只有 12% 帧判重糊，
+                                #             闸门根本不开，高分的真人一帧都救不到（这就是换闸门的原因）
+                                # 直觉解释：脸小 → 一放大就糊，两者在像素层面几乎等价；
+                                # 用尺寸当闸门，既覆盖"真糊"也覆盖"尺寸不够导致的假糊"。
+                                if int(min(fw, fh)) >= int(self.sharpen_min_face_px):
+                                    import os as _os
+                                    if _os.getenv("SHENYING_DEBUG_SHARPEN"):
+                                        import sys as _sys
+                                        print(f"[sharpen] face={int(min(fw, fh))}px gate={self.sharpen_min_face_px} "
+                                              f"amount={self.face_sharpen}", file=_sys.stderr, flush=True)
                                     blur = cv2.GaussianBlur(bgr, (0, 0), 1.2)
                                     bgr = cv2.addWeighted(bgr, 1.0 + self.face_sharpen,
                                                           blur, -self.face_sharpen, 0)
@@ -541,13 +544,17 @@ class VideoSource:
                         self.stats.last_error = f"眨眼计算失败：{type(e).__name__}: {e}"
 
                 # 队列满 = 编码跟不上，丢旧帧，保住实时性
+                # 锐化标记必须跟着帧一起进队列：它是"这一帧"的属性，写在 self 上会被
+                # 下一帧的重置覆盖（2026-12-03 真机实测 sharpened_frames 恒为 0，
+                # 就是因为编码线程读的是实例属性、抓帧线程已经把它清成 0 了）。
+                item = (bgr, float(self._sharpen_applied))
                 try:
-                    self._work_q.put_nowait(bgr)
+                    self._work_q.put_nowait(item)
                 except Exception:  # noqa: BLE001
                     self.stats.video_dropped += 1
                     try:
                         self._work_q.get_nowait()
-                        self._work_q.put_nowait(bgr)
+                        self._work_q.put_nowait(item)
                     except Exception:  # noqa: BLE001
                         pass
 
@@ -591,6 +598,11 @@ class VideoSource:
                 bgr = self._work_q.get(timeout=0.2)
             except Exception:  # noqa: BLE001
                 continue
+            # 队列里现在放的是 (帧, 这一帧的锐化强度)；兼容老的裸数组写法。
+            if isinstance(bgr, tuple) and len(bgr) == 2 and not isinstance(bgr[0], (int, float)):
+                bgr, frame_sharpen = bgr
+            else:
+                frame_sharpen = 0.0
             try:
                 # 降帧只在编码线程做：WGC 的帧率是启动时定死的，改它要重建 capture，
                 # 而丢弃未编码的帧几乎不花钱，效果一样。
@@ -651,8 +663,8 @@ class VideoSource:
                 self._push((data, {
                     # 这一帧上传前有没有被锐化。锐化是改输入分布、分数与原始分不可比，
                     # 所以必须逐帧告诉服务端（隔壁 2026-12-01 明确要求 preprocess 标记）。
-                    "preprocess": ({"sharpen": round(float(self._sharpen_applied), 3)}
-                                   if self._sharpen_applied else None),
+                    "preprocess": ({"sharpen": round(float(frame_sharpen), 3)}
+                                   if frame_sharpen else None),
                     "w": int(bgr.shape[1]),
                     "h": int(bgr.shape[0]),
                     "face_px": int(self.stats.face_px),

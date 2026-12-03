@@ -71,6 +71,15 @@ class App:
             roi=roi_t,  # type: ignore[arg-type]
             max_width=int(get(self.cfg, "capture.max_width", 960)),
             quality=int(get(self.cfg, "capture.jpeg_quality", 80)),
+            # 调试 CLI 过去只传四项，与人脸补丁/锐化相关的开关全留在默认值上，
+            # 于是"改 yaml → 用 client.app 验证"永远验不出效果（2026-12-03 踩过）。
+            # 这里补齐，保证 app / ui 两条路径读同一套开关。
+            face_patch=bool(get(self.cfg, "capture.face_patch", True)),
+            face_sharpen=float(get(self.cfg, "capture.face_sharpen", 0.0)),
+            sharpen_min_face_px=int(get(self.cfg, "capture.sharpen_min_face_px", 160)),
+            min_face_px=int(get(self.cfg, "capture.min_face_px", 90)),
+            tiny_face_px=int(get(self.cfg, "capture.tiny_face_px", 160)),
+            detect_every=int(get(self.cfg, "capture.detect_every", 3)),
         )
         if str(get(self.cfg, "audio.backend", "loopback")).lower() != "none":
             self.audio = AudioSource(device_hint=str(get(self.cfg, "audio.device", "") or ""))
