@@ -508,12 +508,16 @@ class Rechecker:
                 f"{z_txt}",
                 flush=True,
             )
+        t_round = time.perf_counter()
         try:
             outcome = await asyncio.wait_for(
                 asyncio.to_thread(self._call, frames, meta), timeout=self.timeout_s
             )
         except asyncio.TimeoutError:
             self.stats.timeouts += 1
+            # 把耗时打出来：否则"是上游慢到超时"还是"线程卡死"永远分不清
+            print(f"[recheck] 轮次 {rid} **超时** 已等 {time.perf_counter() - t_round:.2f}s"
+                  f"（timeout_s={self.timeout_s:.1f}，帧数 {len(frames)}）", flush=True)
             self._last = RecheckOutcome(verdict="uncertain", backend=self.backend.name,
                                         frames=len(frames), note="复核超时，本次放弃",
                                         round_id=rid, spsl=spsl_now, gen_like=gen_now)
@@ -521,6 +525,8 @@ class Rechecker:
             return
         except Exception as e:  # noqa: BLE001
             self.stats.errors += 1
+            print(f"[recheck] 轮次 {rid} 异常 {time.perf_counter() - t_round:.2f}s"
+                  f"：{type(e).__name__}: {e}", flush=True)
             self._last = RecheckOutcome(verdict="uncertain", backend=self.backend.name,
                                         frames=len(frames),
                                         note=f"复核异常：{type(e).__name__}: {e}",
@@ -537,9 +543,14 @@ class Rechecker:
             # 轮次跑完了但没有有效分数（鉴权失败、上游 5xx、拒绝判定）：
             # 这不算一次成功的复核，别拿它去投票，也别让 ok 计数说谎。
             self.stats.invalid += 1
+            print(f"[recheck] 轮次 {rid} 无效 {time.perf_counter() - t_round:.2f}s"
+                  f"（上游 {outcome.latency_ms:.0f}ms）{outcome.note or ''}", flush=True)
         else:
             self.stats.ok += 1
             self.stats.latencies.append(outcome.latency_ms)
+            print(f"[recheck] 轮次 {rid} 完成 {time.perf_counter() - t_round:.2f}s"
+                  f"（上游 {outcome.latency_ms:.0f}ms, p={outcome.p_fake:.3f},"
+                  f" 帧 {len(frames)}）", flush=True)
         self._last = outcome
         self._last_at = time.time()
 
