@@ -4,10 +4,17 @@
 刚改的那个"——这次眨眼改完漏跑 `test_static_verdict` 才发现契约变了。这里把
 "有哪些、过没过、跑了多久、失败在哪行"一次说清。
 
+每个脚本都有**独立的超时上限**（默认 120s，`--timeout` 可改）。为什么要它：
+2026-12-03 打包 exe 与上游推理同时跑时，某个脚本卡在等一个永远不来的回调上，
+`run_tests` 就跟着一起卡死，看上去像"整个测试套件挂了"，实际只有一条有问题。
+超时不是放宽断言，是**把"卡住"和"失败"分开报告**，并且把它的子进程一起杀掉
+（`subprocess.run(timeout=)` 只杀直接子进程，孙进程会活下来继续占端口）。
+
 用法：
     python tools\\run_tests.py            # 全跑
     python tools\\run_tests.py blink roi  # 只跑名字里含这些词的
     python tools\\run_tests.py --list     # 只列不跑
+    python tools\\run_tests.py --timeout 300   # 放宽单测上限
 
 退出码：全绿 0，有红 1（可以直接接进 CI / pre-commit）。
 """
@@ -15,6 +22,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -24,7 +32,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ROOT / "tools"
 PY = sys.executable
-TIMEOUT_S = 600
+# 单测上限：现在最慢的是 test_recheck ≈ 2.9s，120s 等于 40 倍余量。
+# 定这么宽是为了**只抓"卡死"**，不去抓"慢"——慢是性能问题，不该变成红。
+DEFAULT_TIMEOUT_S = 120
 
 # 已知会红、且原因已记录的脚本：不算失败，但要显眼地挂在最后一行。
 # 2026-12-01 起为空——`test_liveness_flow` 已按"动作数由 ACTIONS_PER_CHALLENGE 决定"
@@ -51,30 +61,62 @@ def parse_summary(out: str) -> tuple[int | None, int | None]:
     return None, None
 
 
-def run_one(path: Path) -> dict:
-    t0 = time.perf_counter()
+def _kill_tree(pid: int) -> None:
+    """连孙进程一起杀。`subprocess.run(timeout=)` 只杀直接子进程，
+    测试脚本起的服务/线程会活下来继续占端口，下一个用例就莫名失败。"""
     try:
-        cp = subprocess.run([PY, str(path)], cwd=str(ROOT), capture_output=True,
-                            text=True, encoding="utf-8", errors="replace",
-                            timeout=TIMEOUT_S)
-        out = (cp.stdout or "") + (cp.stderr or "")
-        code = cp.returncode
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
+                           capture_output=True, timeout=15)
+        else:                                            # pragma: no cover
+            os.killpg(os.getpgid(pid), 9)
+    except Exception:                                     # noqa: BLE001
+        pass
+
+
+def run_one(path: Path, timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
+    t0 = time.perf_counter()
+    kwargs: dict = {}
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:                                                 # pragma: no cover
+        kwargs["start_new_session"] = True
+
+    cp = subprocess.Popen([PY, str(path)], cwd=str(ROOT),
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace", **kwargs)
+    timed_out = False
+    try:
+        out, _ = cp.communicate(timeout=timeout_s)
     except subprocess.TimeoutExpired:
-        return {"name": path.stem, "ok": False, "note": f"超时 >{TIMEOUT_S}s",
-                "ms": TIMEOUT_S * 1000, "tail": ""}
+        timed_out = True
+        _kill_tree(cp.pid)
+        try:
+            out, _ = cp.communicate(timeout=10)
+        except Exception:                                 # noqa: BLE001
+            out = ""
     dt = (time.perf_counter() - t0) * 1000
+    out = out or ""
+
+    if timed_out:
+        return {"name": path.stem, "ok": False, "timeout": True,
+                "note": f"超时 >{timeout_s:g}s", "ms": dt, "tail": ""}
+
     ok_n, total = parse_summary(out)
-    ok = code == 0 and (ok_n is None or ok_n == total)
+    ok = cp.returncode == 0 and (ok_n is None or ok_n == total)
     tail = "\n".join([ln for ln in out.strip().splitlines()
                       if ("FAIL" in ln or "Traceback" in ln or "Error" in ln)][:6])
-    return {"name": path.stem, "ok": ok, "note": "" if total is None else f"{ok_n}/{total}",
-            "ms": dt, "tail": tail, "code": code}
+    return {"name": path.stem, "ok": ok, "timeout": False,
+            "note": "" if total is None else f"{ok_n}/{total}",
+            "ms": dt, "tail": tail, "code": cp.returncode}
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("filters", nargs="*")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S,
+                    help=f"单个脚本的上限秒数（默认 {DEFAULT_TIMEOUT_S}）")
     args = ap.parse_args()
 
     files = discover(args.filters)
@@ -86,12 +128,12 @@ def main() -> int:
             print(f.name)
         return 0
 
-    print(f"共 {len(files)} 个脚本，解释器 {PY}\n")
+    print(f"共 {len(files)} 个脚本，单测上限 {args.timeout:g}s，解释器 {PY}\n")
     results = []
     for f in files:
-        r = run_one(f)
+        r = run_one(f, timeout_s=args.timeout)
         results.append(r)
-        mark = "ok  " if r["ok"] else "FAIL"
+        mark = "ok  " if r["ok"] else ("TIME" if r.get("timeout") else "FAIL")
         print(f"  [{mark}] {r['name']:<28} {r['note']:<9} {r['ms']:>7.0f}ms", flush=True)
         if not r["ok"] and r.get("tail"):
             for ln in r["tail"].splitlines():
@@ -100,6 +142,7 @@ def main() -> int:
     bad = [r for r in results if not r["ok"]]
     known = [r for r in bad if r["name"] in KNOWN_RED]
     real_bad = [r for r in bad if r["name"] not in KNOWN_RED]
+    slow = sorted(results, key=lambda r: -r["ms"])[:3]
 
     print("\n" + "=" * 62)
     print(f"绿 {len(results) - len(bad)} / 共 {len(results)}"
@@ -107,7 +150,10 @@ def main() -> int:
     for r in known:
         print(f"  [已知红] {r['name']} —— {KNOWN_RED[r['name']]}")
     for r in real_bad:
-        print(f"  [真红]   {r['name']} {r['note']}")
+        tag = "[超时]" if r.get("timeout") else "[真红]"
+        print(f"  {tag} {r['name']} {r['note']}"
+              + ("   ← 它卡住了，不是断言失败；单独跑一遍看卡在哪" if r.get("timeout") else ""))
+    print(f"  最慢三个： " + "、".join(f"{r['name']} {r['ms'] / 1000:.1f}s" for r in slow))
     print("=" * 62)
     return 0 if not real_bad else 1
 
