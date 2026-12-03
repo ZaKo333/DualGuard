@@ -114,11 +114,20 @@ class SessionStats:
 
 
 def _parse_thr_bands(spec: str) -> list[tuple[int, float]]:
-    """解析 `SHENYING_GENERATED_THR_BANDS`：`"200:2.0,300:0.0"` → [(200, 2.0), (300, 0.0)]。
+    """解析 `SHENYING_GENERATED_THR_BANDS`：`"200:4.0,300:0.0"` → [(200, 4.0), (300, 0.0)]。
 
     语义：键是**补丁短边下限**（含），命中第一个 `px >= lo` 的档；档按 lo 升序。
     解析失败一律退回空表（= 只用单阈值），因为"证据轴"宁可不判定，也不能因为
     一个手误的环境变量把阈值变成 0 或负数——那会让每个真人都被判成生成脸。
+
+    为什么 200–300 档是 **+4.0** 而不是 +2.0（2026-12-03 实测改）：
+    该档原先没有任何真人样本，+2.0 是从"90→160px 放大"实验外推的。当晚补录了
+    半身入镜样本 `L0-real--08_halfbody-p08.mp4`（脸 168px → 补丁 205~210px，
+    正是这一档），逐帧打分出现 **+3.704**（12/13 帧在有分范围内 max +3.70）。
+    也就是说 +2.0 会误报这条真人的某一帧。取 +4.0 的依据：
+      真人 max +3.70 ←→ 生成 min +5.05（38 条 200–300px 样本），中点 4.37，
+    取 4.0 略偏生成侧（宁可少报，不要拿真人开刀），两侧余量 0.30 / 1.05。
+    样本量：真人这一档只有 4 帧有分，**不足以定档**，等补到 ≥30 帧再重算。
     """
     out: list[tuple[int, float]] = []
     for part in (spec or "").split(","):
@@ -223,7 +232,7 @@ class Session:
         # 200~300px 没有真人样本（210 条真机帧全 ≥300），只能用外推：3 号 的
         # "90→160 放大"实验把真人最高抬到 −2.91，故取 +2.0（距外推最差 +4.9、距生成 min +3.05）。
         self._gen_thr_bands = _parse_thr_bands(
-            os.getenv("SHENYING_GENERATED_THR_BANDS", "200:2.0,300:0.0"))
+            os.getenv("SHENYING_GENERATED_THR_BANDS", "200:4.0,300:0.0"))
         _mode = (os.getenv("SHENYING_GENERATED_AXIS") or "enforce").strip().lower()
         _thr = os.getenv("SHENYING_GENERATED_THR")
         try:

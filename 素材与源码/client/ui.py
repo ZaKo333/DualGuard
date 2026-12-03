@@ -1036,7 +1036,8 @@ class MainWindow(QMainWindow):
             txt = f"{shown:.2f}"
         self.face_val.setText(txt)
         self.face_val.setStyleSheet(f"color:{self._heat(shown)};")
-        sub = f"发帧 {s.face_sent} · 回包 {s.replies} · RTT {s.rtt_ms:.0f}ms"
+        sub = (f"发帧 {s.face_sent} · 回包 {s.replies} · RTT {s.rtt_ms:.0f}ms"
+               f" · 采集 {s.capture_fps:.1f}fps")
         if (shown is not None and s.face_p is not None
                 and abs(shown - s.face_p) >= 0.02):
             sub += f" · 本批 {s.face_p:.2f}"

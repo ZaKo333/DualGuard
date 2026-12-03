@@ -22,6 +22,9 @@ class Snapshot:
 
     t: float = 0.0
     video_fps: float = 0.0
+    # 原始抓帧率（WGC 交付速率）。与 video_fps 分开放：0.2fps 可能是"抓不动"，
+    # 也可能是"画面里没人脸所以不发帧"，只有两个数一起看才分得清。
+    capture_fps: float = 0.0
     video_src: str = ""
     audio_dbfs: float = -180.0
     audio_device: str = ""
@@ -412,6 +415,7 @@ class Pipeline:
         s = self.snap
         s.t = time.perf_counter() - self.t0
         s.video_fps = vs.video_fps
+        s.capture_fps = vs.capture_fps
         s.video_src = vs.source
         s.audio_dbfs = au.audio_level_dbfs
         s.audio_device = au.device

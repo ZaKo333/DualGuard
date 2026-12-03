@@ -29,6 +29,9 @@ class CaptureStats:
     video_frames: int = 0
     video_dropped: int = 0
     video_fps: float = 0.0
+    # **原始抓帧率**（WGC 交给我们多少帧/秒），与 video_fps（实际处理/发出多少帧）
+    # 分开记：真机踩过"0.17fps"其实是画面里没有人脸 → 不发帧，不是抓不动。
+    capture_fps: float = 0.0
     audio_chunks: int = 0
     audio_dropped: int = 0
     audio_gated: int = 0
@@ -133,6 +136,9 @@ class VideoSource:
     # 整段会被判"没有可信脸"而完全不眨眼。踩这条线的是"游戏画面里的像脸区域"
     # （实测会把整屏明暗数成眨眼），那种脸的分数普遍 <0.5，0.65 能挡住。
     blink_min_score: float = 0.65
+    # 原始抓帧计数器（每秒结算一次 → stats.capture_fps）
+    _cap_n: int = 0
+    _cap_t0: float = 0.0
 
     def preview(self) -> "np.ndarray | None":
         """最近一帧的缩略图（给界面预览用）。返回的是副本，调用方随便改。"""
@@ -447,6 +453,18 @@ class VideoSource:
                 buf = frame.frame_buffer  # BGRA
                 if buf is None or buf.size == 0:
                     return
+                # 原始抓帧率：**在一切处理之前**记，和"发帧率"分开。
+                # 2026-12-03 真机踩过：界面显示 0.17fps，我以为是 WGC 抓不动大窗口，
+                # 实际是"画面里没有人脸 → 不发帧"。两个数不分开，现场永远分不清
+                # "程序坏了"和"人不在镜头前"。
+                self._cap_n += 1
+                _now_cap = time.perf_counter()
+                if self._cap_t0 <= 0:
+                    self._cap_t0 = _now_cap
+                elif _now_cap - self._cap_t0 >= 1.0:
+                    self.stats.capture_fps = self._cap_n / (_now_cap - self._cap_t0)
+                    self._cap_n = 0
+                    self._cap_t0 = _now_cap
                 # 先按需把画面转正，再算 ROI：旋转必须在最前，否则后面的框、
                 # 补丁、眨眼坐标全要跟着换坐标系，一处漏改就全错。
                 buf = self._apply_orientation(buf)
