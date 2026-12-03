@@ -816,7 +816,9 @@ class Session:
                     print(f"[generated] seq={frm.seq} **超时** >0.8s，这批没证据", flush=True)
                 if g.get("score") is not None:
                     state = g.get("state")
-                    # 分段阈值：按补丁短边取档（>=lo 的第一个档），没有匹配档才退回单阈值。
+                    # 分段阈值：按补丁短边取档。档按 lo 升序**全部走一遍、最后一个命中的生效**
+                    # （等价于"取满足条件的最大下限档"）。不能命中第一个就 break——200 档一定
+                    # 先命中，那样 512px 的大补丁会按小补丁的 +4.0 判。
                     thr = float(generated_head.THR)
                     for _lo, _thr in self._gen_thr_bands:
                         if patch_px >= _lo:
