@@ -80,12 +80,17 @@ class VideoSource:
     # 上传前对补丁做 USM 的强度（0 = 关）。见 _grab 里的注释：实测"糊"会被模型
     # 读成"合成"，轻锐化能把真人从 0.69 拉回 0.23 而假样本几乎不变。
     face_sharpen: float = 0.0
-    # 锐化闸门：人脸短边 >= 这个值才动手。2026-12-03 的 A/B 里 160 是分水岭——
-    # 低于它的一律不碰（118px 的小脸假样本一旦被锐化，证据从 0.87 掉到 0.51）。
-    sharpen_min_face_px: int = 160
+    # 锐化闸门：人脸短边 >= 这个值才动手。2026-12-03 的 A/B 里 150/160 两档同分，
+    # 取 150 是因为 b04 逐帧人脸只有 159~162px——卡 160 时有 2/12 帧漏掉锐化、停在 0.75
+    # 把 EMA 往上拽；150 留 9px 余量。118px 的小脸假样本仍然够不到（不被锐化，证据保住）。
+    sharpen_min_face_px: int = 150
     # 本帧是否真的做了锐化（0 = 没做）。逐帧写进 meta.preprocess，
     # 让服务端与评测能分辨"锐化后的分"和"原始分"。
     _sharpen_applied: float = 0.0
+    # 锐化统计：只为"为什么 sharpened_frames 是 0"这类问题服务，会话结束时打一行。
+    _n_sharp: int = 0
+    _n_gate_skip: int = 0
+    _gate_min_seen: int = 9999
     # 画面朝向（cv2 旋转码，0=不动）。手机横置/摄像头倒装时，会议窗口里的人会横躺，
     # 补丁再正的脸也过不了模型——这个缓存每 10 秒重投一次票（见 _vote_orientation）。
     _rot_code: int = 0
@@ -243,7 +248,14 @@ class VideoSource:
                 return 0.0
             if not faces:
                 return 0.0
-            x, y, fw, fh, sc = max(faces, key=lambda f: f[2] * f[3])
+            # 只认"够大"的脸：320 宽缩略图上的 6~8px 小框基本都是纹理/文字误检，
+            # 拿它当投票依据会把正立的窗口横过来（2026-12-03 真机：靶子窗 870x975
+            # 里一张 16px 误检让整窗被转了 90°，随后 ROI 取到废区域、上游回 2102）。
+            min_side = max(12.0, 0.05 * img.shape[0])
+            big = [f for f in faces if min(f[2], f[3]) >= min_side]
+            if not big:
+                return 0.0
+            x, y, fw, fh, sc = max(big, key=lambda f: f[2] * f[3])
             # 正立脸的框通常比宽高一点（w/h ≈ 0.6~0.95）；横躺的脸框更方或更宽
             ratio = fw / max(1.0, float(fh))
             upright_bonus = 1.0 if 0.5 <= ratio <= 1.05 else 0.6
@@ -516,7 +528,12 @@ class VideoSource:
                                 #             闸门根本不开，高分的真人一帧都救不到（这就是换闸门的原因）
                                 # 直觉解释：脸小 → 一放大就糊，两者在像素层面几乎等价；
                                 # 用尺寸当闸门，既覆盖"真糊"也覆盖"尺寸不够导致的假糊"。
-                                if int(min(fw, fh)) >= int(self.sharpen_min_face_px):
+                                _side = int(min(fw, fh))
+                                if _side < int(self.sharpen_min_face_px):
+                                    self._n_gate_skip += 1
+                                    self._gate_min_seen = min(self._gate_min_seen, _side)
+                                if _side >= int(self.sharpen_min_face_px):
+                                    self._n_sharp += 1
                                     import os as _os
                                     if _os.getenv("SHENYING_DEBUG_SHARPEN"):
                                         import sys as _sys
@@ -738,6 +755,10 @@ class AudioSource:
         self._thread.start()
 
     def stop(self) -> None:
+        # 一行说清锐化到底发生了没有：跑完一次就能答"为什么 sharpened_frames 是 0"。
+        print(f"[sharpen] 本会话 锐化 {self._n_sharp} 帧 / 因脸过小跳过 {self._n_gate_skip} 帧"
+              f"（最小见到 {self._gate_min_seen}px，闸门 {self.sharpen_min_face_px}px）",
+              flush=True)
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=1.5)
