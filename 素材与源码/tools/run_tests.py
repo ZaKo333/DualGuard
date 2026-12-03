@@ -42,6 +42,11 @@ DEFAULT_TIMEOUT_S = 120
 # 若以后又出现"确实是已知问题"的红，把条目加回来并写清原因，别直接放宽断言。
 KNOWN_RED: dict[str, str] = {}
 
+# 「跳过」约定：脚本自己判断"当前环境不适用"时打印一行 `SKIP <原因>` 并退出 0。
+# 以前这种脚本会被算成"绿"——看上去全绿，其实有一条根本没跑（test_liveness_flow
+# 就是这样跟着 v2.0 一起退场的）。现在单列，绿/跳过/红三栏分开。
+SKIP_RE = re.compile(r"^\s*SKIP\b[\s:：]*(.*)$", re.M)
+
 
 def discover(filters: list[str]) -> list[Path]:
     files = sorted(TOOLS.glob("test_*.py"))
@@ -106,7 +111,16 @@ def run_one(path: Path, timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
     ok = cp.returncode == 0 and (ok_n is None or ok_n == total)
     tail = "\n".join([ln for ln in out.strip().splitlines()
                       if ("FAIL" in ln or "Traceback" in ln or "Error" in ln)][:6])
-    return {"name": path.stem, "ok": ok, "timeout": False,
+
+    # 只有"本身通过"的脚本才谈得上跳过；失败的脚本里出现 SKIP 字样不算
+    skip_reason = ""
+    if ok:
+        m = SKIP_RE.search(out)
+        if m:
+            skip_reason = (m.group(1) or "").strip()
+
+    return {"name": path.stem, "ok": ok, "timeout": False, "skip": bool(skip_reason),
+            "skip_reason": skip_reason,
             "note": "" if total is None else f"{ok_n}/{total}",
             "ms": dt, "tail": tail, "code": cp.returncode}
 
@@ -133,20 +147,29 @@ def main() -> int:
     for f in files:
         r = run_one(f, timeout_s=args.timeout)
         results.append(r)
-        mark = "ok  " if r["ok"] else ("TIME" if r.get("timeout") else "FAIL")
+        if r["ok"] and r.get("skip"):
+            mark = "SKIP"
+        else:
+            mark = "ok  " if r["ok"] else ("TIME" if r.get("timeout") else "FAIL")
         print(f"  [{mark}] {r['name']:<28} {r['note']:<9} {r['ms']:>7.0f}ms", flush=True)
+        if r.get("skip"):
+            print(f"         跳过：{r['skip_reason']}")
         if not r["ok"] and r.get("tail"):
             for ln in r["tail"].splitlines():
                 print(f"         {ln}")
 
     bad = [r for r in results if not r["ok"]]
+    skipped = [r for r in results if r["ok"] and r.get("skip")]
     known = [r for r in bad if r["name"] in KNOWN_RED]
     real_bad = [r for r in bad if r["name"] not in KNOWN_RED]
+    passed = [r for r in results if r["ok"] and not r.get("skip")]
     slow = sorted(results, key=lambda r: -r["ms"])[:3]
 
     print("\n" + "=" * 62)
-    print(f"绿 {len(results) - len(bad)} / 共 {len(results)}"
+    print(f"绿 {len(passed)} / 跳过 {len(skipped)} / 共 {len(results)}"
           f"（失败 {len(bad)}：已知 {len(known)}，真红 {len(real_bad)}）")
+    for r in skipped:
+        print(f"  [跳过]   {r['name']} —— {r['skip_reason']}")
     for r in known:
         print(f"  [已知红] {r['name']} —— {KNOWN_RED[r['name']]}")
     for r in real_bad:
