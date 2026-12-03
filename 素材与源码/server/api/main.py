@@ -132,7 +132,8 @@ def load_cfg() -> dict:
 
 
 CFG = load_cfg()
-FACE = build_face_chain(CFG.get("face", {}) or {})
+FACE_CFG = CFG.get("face", {}) or {}
+FACE = build_face_chain(FACE_CFG)
 FUSION_CFG = FusionConfig(**(CFG.get("fusion", {}) or {}))
 DEMO = bool((CFG.get("debug", {}) or {}).get("demo_scores", False))
 TOKEN = str((CFG.get("auth", {}) or {}).get("token", "dev-token"))
@@ -325,30 +326,57 @@ async def _broadcast_session(event: str, sid: str, summary: dict) -> None:
                                  "summary": summary}, ensure_ascii=False))
 
 
+def _say(msg: str) -> None:
+    """启动日志统一走这里：**必须 flush**。
+
+    被 svc_host / 重定向拉起时 stdout 是管道不是终端，Python 会按块缓冲（约 8KB），
+    启动信息要等到攒满才落盘——表现就是"日志里根本没有启动那几行"，
+    而这恰恰是调参时最想看的。2026-12-03 在这里踩过一次，改成显式 flush。
+    """
+    print(msg, flush=True)
+
+
 @app.on_event("startup")
 async def _startup() -> None:
     info = FACE.info()
-    print(f"[startup] face backend={info['backend']} available={info['available']} reason={info['reason']}")
+    _say(f"[startup] face backend={info['backend']} available={info['available']} reason={info['reason']}")
     for a in info["attempts"]:
-        print(f"[startup]   尝试 {a['backend']}: available={a['available']} {a['reason']}")
+        _say(f"[startup]   尝试 {a['backend']}: available={a['available']} {a['reason']}")
     if DEMO:
-        print("[startup] ⚠ demo_scores=true，下行分数为伪造值，仅供联调")
-    print(f"[startup] recheck backend={RECHECK_BACKEND.name} available={RECHECK_BACKEND.available} "
-          f"{RECHECK_BACKEND.reason or ''}")
-    print(f"[startup] audio_recheck backend={AUDIO_RECHECK_BACKEND.name} "
-          f"available={AUDIO_RECHECK_BACKEND.available} {AUDIO_RECHECK_BACKEND.reason or ''}")
+        _say("[startup] ⚠ demo_scores=true，下行分数为伪造值，仅供联调")
+    _say(f"[startup] recheck backend={RECHECK_BACKEND.name} available={RECHECK_BACKEND.available} "
+         f"{RECHECK_BACKEND.reason or ''}")
+    _say(f"[startup] audio_recheck backend={AUDIO_RECHECK_BACKEND.name} "
+         f"available={AUDIO_RECHECK_BACKEND.available} {AUDIO_RECHECK_BACKEND.reason or ''}")
     # 兜底校验：配了 url 但服务没起来时，明确告警而不是等到第一个会话才发现。
     # 此时不替换后端（后端替换成 Null 会让人以为"功能没做"），只让日志和
     # /api/model-info 把真实原因说清楚；每次复核失败也都会记进 stats.errors。
     if RECHECK_BACKEND.available:
         ok, why = _probe_http(str(RECHECK_CFG.get("url", "")), str(RECHECK_CFG.get("key", "")))
         if not ok:
-            print(f"[startup] ⚠ 人脸复核器不可达（{why}），复核将失败并记为 uncertain；"
-                  f"轻量通道不受影响")
+            _say(f"[startup] ⚠ 人脸复核器不可达（{why}），复核将失败并记为 uncertain；"
+                 f"轻量通道不受影响")
     if AUDIO_RECHECK_BACKEND.available:
         ok, why = _probe_http(str(AUDIO_RECHECK_CFG.get("url", "")), str(AUDIO_RECHECK_CFG.get("key", "")))
         if not ok:
-            print(f"[startup] ⚠ 音频复核器不可达（{why}），音频通道将退回只报链路指标")
+            _say(f"[startup] ⚠ 音频复核器不可达（{why}），音频通道将退回只报链路指标")
+    # 生效阈值一次打全：调参时最常见的误会就是"我明明改了 yaml"，
+    # 而实际生效的可能是环境变量或代码默认值。打出来就不用猜了。
+    from server.core.degradation import GRADE_FACTOR as _GF
+
+    _say(f"[startup] 生效阈值 fusion: enter_p={FUSION_CFG.enter_p} exit_p={FUSION_CFG.exit_p} "
+         f"enter_hits={FUSION_CFG.enter_hits} ema_alpha={FUSION_CFG.ema_alpha} "
+         f"audio_ai_threshold={FUSION_CFG.audio_ai_threshold} "
+         f"grade_factor={{{', '.join(f'{k}: {v:.2f}' for k, v in sorted(_GF.items()))}}}")
+    _say(f"[startup] 生效阈值 recheck: interval_s={RECHECK_CFG.get('interval_s')} "
+         f"stale_s={FACE_CFG.get('recheck_stale_s')} "
+         f"timeout_s={(RECHECK_CFG.get('timeout_ms') or 0) / 1000:.1f} "
+         f"window_frames={RECHECK_CFG.get('window_frames')}")
+    _say(f"[startup] 生效阈值 audio_recheck: interval_s={AUDIO_RECHECK_CFG.get('interval_s')} "
+         f"window_s={AUDIO_RECHECK_CFG.get('window_s')} "
+         f"stale_s={AUDIO_RECHECK_CFG.get('stale_s')} "
+         f"timeout_s={(AUDIO_RECHECK_CFG.get('timeout_ms') or 0) / 1000:.1f} "
+         f"silence_floor_dbfs={AUDIO_RECHECK_CFG.get('silence_floor_dbfs', -55)}")
 
 
 def _probe_http(base: str, key: str) -> tuple[bool, str]:

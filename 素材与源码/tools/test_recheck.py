@@ -75,7 +75,9 @@ async def case_window() -> None:
     rk = Rechecker(be, interval_s=0.05, window_frames=8, min_new_frames=6, timeout_s=2.0)
     for i in range(3):
         rk.feed(b"frame-%d" % i)
-    await asyncio.sleep(0.15)
+    # 负向断言（"还没起"）没法用 wait_until 等，只能给一段观察窗口；
+    # 窗口从 0.15s 缩到 0.12s——真正的兜底靠下面那次 wait_until。
+    await asyncio.sleep(0.12)
     check(be.calls == 0, "窗口没满时不起复核", f"calls={be.calls}")
 
     for i in range(5):
@@ -115,7 +117,8 @@ async def case_timeout() -> None:
     check(latest is not None and latest["verdict"] == "uncertain",
           "超时后 latest 是 uncertain，不是默认真人", str(latest))
     check(latest is not None and "超时" in latest["note"], "超时原因写进 note")
-    # 线程还在跑时不应该再起一轮
+    # 线程还在跑时不应该再起一轮。同样是负向断言：这里只能"看一会儿"确认没新增，
+    # 不能用 wait_until（它等的是"发生了"，而我们要证明"没发生"）。
     before = be.calls
     for i in range(4):
         rk.feed(b"t%d" % i)
@@ -129,7 +132,7 @@ async def case_escalation() -> None:
                    fake_threshold=0.85, escalate_grey=True)
     for i in range(4):
         rk.feed(b"e%d" % i)
-    await asyncio.sleep(0.25)
+    await wait_until(lambda: rk.latest() is not None)
     check(rk.should_escalate("grey"), "灰区 + 复核 ai → 应当升级")
     check(rk.should_escalate("low"), "低区 + 复核 ai → 应当升级")
     check(not rk.should_escalate("high"), "已经是高危就不重复升级")
@@ -139,7 +142,7 @@ async def case_escalation() -> None:
     rk2 = Rechecker(be2, interval_s=0.05, window_frames=4, min_new_frames=1, timeout_s=2.0)
     for i in range(4):
         rk2.feed(b"h%d" % i)
-    await asyncio.sleep(0.25)
+    await wait_until(lambda: rk2.latest() is not None)
     check(not rk2.should_escalate("grey"),
           "复核说真人**不**降级（找不到伪造痕迹 ≠ 清白）")
 
@@ -148,7 +151,7 @@ async def case_escalation() -> None:
                     fake_threshold=0.85)
     for i in range(4):
         rk3.feed(b"m%d" % i)
-    await asyncio.sleep(0.25)
+    await wait_until(lambda: rk3.latest() is not None)
     check(not rk3.should_escalate("grey"), "复核 ai 但 p 低于阈值 → 不升级",
           f"p={be3.p}")
 
@@ -160,7 +163,7 @@ async def case_degraded_linkage() -> None:
                    fake_threshold=0.85)
     for i in range(4):
         rk.feed(b"d%d" % i, {"grade": 2, "name": "明显磨皮/降噪"})
-    await asyncio.sleep(0.25)
+    await wait_until(lambda: rk.latest() is not None)
     latest = rk.latest()
     check(latest is not None and "磨皮" in latest["note"],
           "重度退化原因写进复核 note", str(latest and latest["note"]))
@@ -173,7 +176,7 @@ async def case_degraded_linkage() -> None:
                     fake_threshold=0.85)
     for i in range(4):
         rk2.feed(b"d%d" % i, {"grade": 2})
-    await asyncio.sleep(0.25)
+    await wait_until(lambda: rk2.latest() is not None)
     check(rk2.should_escalate("grey"), "重度磨皮下 0.97 仍然升级（只是门槛更高）")
 
     be3 = FakeBackend(p=0.90, verdict="ai")
@@ -181,7 +184,7 @@ async def case_degraded_linkage() -> None:
                     fake_threshold=0.85)
     for i in range(4):
         rk3.feed(b"c%d" % i, {"grade": 0})
-    await asyncio.sleep(0.25)
+    await wait_until(lambda: rk3.latest() is not None)
     check(rk3.should_escalate("grey"), "清晰画面下 0.90 照常升级")
 
 
@@ -189,7 +192,7 @@ async def case_null_backend() -> None:
     rk = Rechecker(NullRecheck("没接"), interval_s=0.05, window_frames=4, min_new_frames=1)
     for i in range(4):
         rk.feed(b"n%d" % i)
-    await asyncio.sleep(0.2)
+    await wait_until(lambda: rk.latest() is not None)
     latest = rk.latest()
     check(latest is not None and latest["verdict"] == "uncertain",
           "空后端返回 uncertain", str(latest))

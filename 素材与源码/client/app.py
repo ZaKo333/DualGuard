@@ -95,6 +95,14 @@ class App:
         )
 
         self.video.start(loop, self.video_q)
+        # 客户端侧"生效阈值"也打一次：调参最常见的误会是"我改了 yaml 但没生效"，
+        # 而 app/ui 两条路径过去读的开关不一致（2026-12-03 踩过），打出来最快。
+        print(f"[client] 生效参数 fps={self.video.fps:g} max_width={self.video.max_width} "
+              f"jpeg_quality={self.video.quality} face_patch={self.video.face_patch} "
+              f"face_sharpen={self.video.face_sharpen:g} "
+              f"sharpen_min_face_px={self.video.sharpen_min_face_px} "
+              f"min_face_px={self.video.min_face_px} tiny_face_px={self.video.tiny_face_px} "
+              f"detect_every={self.video.detect_every}", flush=True)
         if self.audio:
             self.audio.start(loop, self.audio_q)
 
