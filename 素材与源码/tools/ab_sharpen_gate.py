@@ -69,6 +69,7 @@ def main() -> int:
         ("真·b01", vd / "B" / "B-real--01_src-b01.mp4"),
         ("真·b02", vd / "B" / "B-real--02b_src-b02.mp4"),
         ("真·b02软3", vd / "B" / "B-real--02b_soft3-b02.mp4"),
+        ("真·b04", vd / "B" / "B-real--04_mid-b04.mp4"),
     ]
     items = reals + pick_fakes(vd)
 
@@ -86,11 +87,23 @@ def main() -> int:
         grades = [estimate(p, face_px)["grade"] for p in patches]
         grade_med = int(np.median(grades))
 
+        # 每个补丁只请求两次（原样 / 锐化），闸门策略只是"按条件挑哪一份"。
+        # 早先每个策略都重算一遍 sharp，等于把上游请求数翻了 5 倍（一次跑 27 分钟）。
+        s_native = [v_native(p) for p in patches]
+        s_sharp = [v_sharp(p) for p in patches]
+
+        def pick(cond) -> list[float]:
+            return [sh if cond(i) else na for i, (na, sh) in enumerate(zip(s_native, s_sharp))]
+
         res: dict[str, float] = {}
-        res["native"] = p75_of([v_native(p) for p in patches], key)[0]
-        res["always"] = p75_of([v_sharp(p) for p in patches], key)[0]
-        res["size>=160"] = p75_of([v_sharp(p) if face_px >= 160 else p for p in patches], key)[0]
-        res["grade>=2"] = p75_of([v_sharp(p) if g >= 2 else p for p, g in zip(patches, grades)], key)[0]
+        res["native"] = p75_of(s_native, key)[0]
+        res["always"] = p75_of(s_sharp, key)[0]
+        # 闸门阈值扫一遍：150 是 2026-12-03 新增（b04 三帧 159~162px 压在 160 上，
+        # 差 1px 就不锐化 → 直接 0.75 误报；150 给它余量，代价是小脸假样本会被削）
+        res["size>=150"] = p75_of(pick(lambda i: face_px >= 150), key)[0]
+        res["size>=160"] = p75_of(pick(lambda i: face_px >= 160), key)[0]
+        res["grade>=2"] = p75_of([sh if g >= 2 else na
+                                  for na, sh, g in zip(s_native, s_sharp, grades)], key)[0]
 
         rows.append({"name": name, "face_px": face_px, "grade_med": grade_med,
                      **{k: round(v, 4) for k, v in res.items()}})
@@ -107,7 +120,7 @@ def main() -> int:
     print("\n=== 策略对比（真人 n=%d / 假人 n=%d）===" % (len(real), len(fake)))
     print("策略".ljust(12) + "真人中位".rjust(9) + "假人中位".rjust(9) + "间隔".rjust(8)
           + "b02".rjust(8) + "小脸假".rjust(9))
-    for pol in ("native", "always", "size>=160", "grade>=2"):
+    for pol in ("native", "always", "size>=150", "size>=160", "grade>=2"):
         r = float(np.median([x[pol] for x in real]))
         f = float(np.median([x[pol] for x in fake])) if fake else float("nan")
         b02 = next((x[pol] for x in rows if x["name"] == "真·b02"), float("nan"))

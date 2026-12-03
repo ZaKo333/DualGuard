@@ -39,7 +39,7 @@ OUT_CSV = WS / "鉴真基线测试" / "结果" / "真人难例集.csv"
 URL = "http://127.0.0.1:20091/api/v1/detect/cascade"
 
 PERSON_RE = re.compile(r"-(p\d{2}|b\d{2})")
-VARIANT_RE = re.compile(r"_(office|src|soft[123])-")
+VARIANT_RE = re.compile(r"_(office|src|mid|soft[123])-")
 
 
 def median(xs: list[float]) -> float:
@@ -119,7 +119,10 @@ def main() -> int:
     #   hard_real       原始片段就难（可以拿去回归、可以拿来解释误报）
     #   derived_control 派生软度（只用来观察"软度→分数"敏感性，不进回归门槛）
     for r in hard:
-        src_like = r["variant"] in ("office", "src")
+        # mid 是 2026-12-03 加的：B-real--04_mid-b04（真人中距离 159~162px、p75 0.76），
+        # 名字里带了距离标记而不是 office/src，漏掉它会把一条真正难的原始片段
+        # 错分到 derived_control 里去（派生样本才不该进回归门槛）。
+        src_like = r["variant"] in ("office", "src", "mid")
         r["role"] = "hard_real" if (src_like and any(
             t in r["buckets"] for t in ("H1_grey_boundary", "H2_soft_high", "H4_model_blind"))) \
             else "derived_control"

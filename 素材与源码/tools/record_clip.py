@@ -56,6 +56,70 @@ AUDIO_CHUNK_MS = 100
 # ---------------------------------------------------------------------------- 视频
 
 
+def precheck(hwnd: int, min_mean: float = 60.0, min_face_px: int = 60) -> dict:
+    """开录前先抢一帧，确认"是真的有画面、画面里真的有人"。
+
+    为什么必须做：2026-12-03 录 H3 样本时对方摄像头没开，WGC 抓到的是
+    「等待主持人开启视频」占位图（855×936、mean 34.5、std≈0.5），180 秒全白录，
+    而且自检报告只看帧数/尺寸/音频电平——那三项全部"正常"，没人会起疑。
+
+    判据故意宽松：只挡"黑屏/占位图/明显没人"这三种，不挡"人太远太小"
+    （那是采样设计问题，不是录制故障，应该录下来再看）。
+    """
+    import cv2
+    from windows_capture import WindowsCapture
+    from client.facedet import FaceDet
+
+    # 抢一帧：WindowsCapture 是异步回调，用 Event 等第一帧（最多 3 秒）
+    box: dict = {}
+    got = threading.Event()
+
+    cap = WindowsCapture(cursor_capture=False, draw_border=False, window_hwnd=hwnd)
+
+    @cap.event
+    def on_frame_arrived(frame, capture_control):  # noqa: ANN001
+        if not got.is_set():
+            box["bgr"] = np.ascontiguousarray(frame.frame_buffer[:, :, :3]).copy()
+            got.set()
+        capture_control.stop()
+
+    @cap.event
+    def on_closed():
+        got.set()
+
+    try:
+        cap.start()
+    except Exception as e:  # noqa: BLE001
+        # 有些窗口（例如 242×36 的小工具条）WGC 建不出 GraphicsCaptureItem，
+        # 这不是"画面没人"，是"这个窗口不能抓"——分开报，别让人去开摄像头。
+        return {"ok": False, "reason": f"这个窗口抓不了：{type(e).__name__}: {e}"}
+    finally:
+        got.wait(timeout=3.0)
+
+    bgr = box.get("bgr")
+    if bgr is None:
+        return {"ok": False, "reason": "抢帧失败（窗口最小化或不可见）"}
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    mean = float(gray.mean())
+    std = float(gray.std())
+
+    faces = FaceDet().detect(bgr) or []
+    face_px = max((min(f[2], f[3]) for f in faces), default=0)
+
+    # 判据以"有没有脸"为主、亮度只作解释：
+    # 会议界面本身很暗（合成靶子 mean 40 但有脸），而"等待开启视频"占位图
+    # 是 mean 37 且一张脸都没有——真正要挡的是后者，不是"暗"。
+    if face_px >= min_face_px:
+        ok, reason = True, ""
+    elif mean < min_mean:
+        ok, reason = False, (f"画面太暗且找不到脸（mean {mean:.1f} < {min_mean:.0f}），"
+                             "多半是没开摄像头/占位图")
+    else:
+        ok, reason = False, f"画面里找不到脸（最大短边 {face_px}px < {min_face_px}），对方可能不在镜头前"
+    return {"ok": ok, "mean": round(mean, 1), "std": round(std, 1),
+            "face_px": face_px, "faces": len(faces), "reason": reason}
+
+
 def record_video(hwnd: int, out_path: Path, seconds: float, fps: float, max_width: int) -> dict:
     """抓窗口画面写 mp4。返回统计信息。"""
     import cv2
@@ -176,6 +240,8 @@ def main() -> int:
     ap.add_argument("--device", default="", help="回环设备名片段，留空=默认扬声器")
     ap.add_argument("--note", default="")
     ap.add_argument("--out-dir", type=Path, default=VIDEO_DIR)
+    ap.add_argument("--skip-precheck", action="store_true",
+                    help="跳过开录前的内容预检（默认会先抢一帧，暗屏/没人就拒绝录）")
     args = ap.parse_args()
 
     name = args.name or time.strftime("clip-%Y%m%d-%H%M%S")
@@ -187,6 +253,16 @@ def main() -> int:
     hwnd, wtitle = (0, "") if args.no_video else find_hwnd(args.title, args.hwnd)
     if not args.no_video:
         print(f"录制窗口 hwnd={hwnd} 「{wtitle}」 {args.seconds:.0f}s @ {args.fps}fps")
+        if not args.skip_precheck:
+            chk = precheck(hwnd)
+            if chk.get("ok"):
+                print(f"  [预检通过] 亮度 {chk.get('mean')} / 标准差 {chk.get('std')} / "
+                      f"人脸 {chk.get('face_px')}px（{chk.get('faces')} 张）")
+            else:
+                print(f"  [预检失败] {chk.get('reason')}")
+                print("  未开始录制（不要浪费 3 分钟；确认对方开了摄像头再跑，"
+                      "或用 --skip-precheck 强制录）")
+                return 2
 
     stop = threading.Event()
     aud: dict = {}
