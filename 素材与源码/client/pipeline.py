@@ -44,6 +44,9 @@ class Snapshot:
     # 服务端真正送进融合的人脸分（批内 p75 + 跨批中位数），用于解释融合分与复核分的差
     fused_face_smooth: float | None = None
     fused_face_hist_n: int = 0
+    # 整脸生成证据命中时的判定头分数（服务端 generated_alert）；None 表示没命中。
+    # 方案 A（2026-12-03 用户拍板）：命中即把融合抬到「可疑」，界面要能说清"为什么突然可疑"。
+    fused_generated_alert: float | None = None
     # 对端画面退化档位：0 清晰 / 1 轻微平滑 / 2 明显磨皮或降噪；-1 表示还没收到
     degrade_grade: int = -1
     degrade_name: str = ""
@@ -59,6 +62,8 @@ class Snapshot:
     # 拍屏证据：脸颊平坦区高频占比（原始分辨率算，缩放会抹掉摩尔纹）
     recapture_state: str = ""
     recapture_hfr: float = 0.0
+    # 整脸生成证据（3 号 的判定头，dry-run 期间只显示分数、不改任何判定）
+    generated: dict | None = None
     static_s: float = 0.0
     # 复核器（重模型）的第二意见：每 2s 一次，比逐帧分数慢但更稳
     recheck_p: float | None = None
@@ -328,6 +333,9 @@ class Pipeline:
         if isinstance(recap, dict):
             self.snap.recapture_state = str(recap.get("state") or "")
             self.snap.recapture_hfr = float(recap.get("hfr") or 0.0)
+        gen = face.get("generated")
+        if isinstance(gen, dict):
+            self.snap.generated = gen
         if audio.get("p_fake") is not None:
             self.snap.audio_p = audio.get("p_fake")
             self.snap.audio_evidence = audio.get("evidence")
@@ -350,6 +358,14 @@ class Pipeline:
             # 融合分是 EMA（带记忆）。界面上"人脸 0.28 / 融合 0.58"看着像算错，
             # 其实是前几批更高——把窗口里有几批带出来，用户自己能对上账。
             self.snap.fused_face_hist_n = int(fused.get("face_hist_n") or 0)
+            # 整脸生成轴命中（方案 A）：界面要把"为什么可疑"写出来，否则用户只看到
+            # 结论从"正常"跳到"可疑"，会以为是模型抽风。
+            ga = fused.get("generated_alert")
+            if isinstance(ga, dict):
+                gs = ga.get("score")
+                self.snap.fused_generated_alert = float(gs) if isinstance(gs, (int, float)) else 0.0
+            else:
+                self.snap.fused_generated_alert = None
         if fused.get("state") == "gated":
             self.snap.alerts += 1
         rc = obj.get("recheck")

@@ -184,6 +184,13 @@ class Session:
         # 仍只作为升级复核的证据：不进融合、不改 level；要退回观察态设 SHENYING_GENERATED_AXIS=dry-run。
         self._gen_due = 0
         self._last_generated: dict | None = None
+        # 2026-12-03 22:10 用户拍板方案 A：判定头命中即把融合抬到「可疑」。
+        # 但必须先过**补丁尺寸闸门**——阈值 0.0 是在 399px 补丁上标的，小补丁是外推区：
+        # 实测 94px 的真人补丁拿到 +4.15，若不加闸门会把每个远景真人判成生成脸。
+        self._gen_alert: dict | None = None
+        self._gen_min_patch = int(os.getenv("SHENYING_GENERATED_MIN_PATCH", "160"))
+        self._gen_min_lap = float(os.getenv("SHENYING_GENERATED_MIN_LAP", "200"))
+        self._gen_hold_s = float(os.getenv("SHENYING_GENERATED_HOLD_S", "30"))
         _mode = (os.getenv("SHENYING_GENERATED_AXIS") or "enforce").strip().lower()
         _thr = os.getenv("SHENYING_GENERATED_THR")
         try:
@@ -281,6 +288,9 @@ class Session:
         # L2 证据是"当下这一帧就成立"的物理检查（眨眼窗口、频域 z），不该等下一票
         # 才生效：音频静音时投票可能好几分钟不动，界面却一直在说"正常"。
         self._apply_static_suspect(out)
+        # 整脸生成证据同理：判定头一命中就该让界面看见，不该等下一票
+        # （2026-12-03 方案 A：单独一条轴，命中即升「可疑」）。
+        self._apply_generated_alert(out)
         # 进融合的人脸分是"批内 p75 → 跨批中位数"两道聚合后的值，界面要能看到
         # 这个平滑后的数，否则 0.43 的复核分和 0.29 的融合分之间没有解释。
         if self._face_smoothed is not None:
@@ -289,6 +299,38 @@ class Session:
         # 否则用户看到"人脸 0.28 / 融合 0.58"只会以为算错了（2026-12-02 用户实测）。
         out["face_hist_n"] = len(self._face_hist)
         return out
+
+    def _generated_alert_now(self) -> dict | None:
+        """最近一次"判定头命中"是否还在有效期内（默认 30 秒）。"""
+        a = self._gen_alert
+        if not a:
+            return None
+        try:
+            age = time.monotonic() - float(a.get("t", 0.0))
+        except (TypeError, ValueError):
+            return None
+        if age > self._gen_hold_s:
+            return None
+        return a
+
+    def _apply_generated_alert(self, out: dict) -> None:
+        """方案 A（2026-12-03 用户拍板）：整脸生成命中 → 融合至少是「可疑」。
+
+        为什么不是直接判"高危"：这条轴只有一个 4KB 线性头，训练身份 7 个、
+        验证是公开池（LFW/FairFace），本机真人分布也只是 7 个人。它能靠谱表达的
+        只是"这张脸不像自然图像"，够格升到「可疑」让人去看，不够格直接定罪。
+        已经有更高的 level（high）时不降级。
+        """
+        a = self._generated_alert_now()
+        if not a:
+            return
+        out["generated_alert"] = {
+            "score": a.get("score"),
+            "patch_px": a.get("patch_px"),
+            "hold_s": self._gen_hold_s,
+        }
+        if out.get("level") in (None, "", "low"):
+            out["level"] = "grey"
 
     def _smooth_face(self, latest: dict) -> float:
         """批内用 p75、跨批用中位数——两道聚合都必要。
@@ -491,7 +533,29 @@ class Session:
                 s = min(3.0, cls._RECHECK_MIN_PX / short)
                 crop = cv2.resize(crop, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC)
         ok, buf = cv2.imencode(".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
-        return buf.tobytes() if ok else payload
+        data = buf.tobytes() if ok else payload
+
+        # 2026-12-03：真机上复核 24 轮全报 `2102 未检测到人脸`，而离线用同一帧
+        # 五种裁剪方式全部 code=0。所以问题不在"脸小"，而在**我们实际送出去的
+        # 那一张图长什么样**。开这个开关把每轮真正送检的 JPEG 落盘，一眼就能看出
+        # 是送了背景、送了横躺的脸、还是送了全黑。
+        if os.getenv("SHENYING_DEBUG_RECHECK") == "1":
+            try:
+                dump = os.getenv("SHENYING_DEBUG_RECHECK_DIR") or "out"
+                os.makedirs(dump, exist_ok=True)
+                n = getattr(cls, "_dbg_n", 0) + 1
+                cls._dbg_n = n
+                if n <= 12:
+                    with open(os.path.join(dump, f"recheck_{n:02d}.jpg"), "wb") as fh:
+                        fh.write(data)
+                    src_ok, src_buf = cv2.imencode(
+                        ".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+                    if src_ok:
+                        with open(os.path.join(dump, f"recheck_{n:02d}_src.jpg"), "wb") as fh:
+                            fh.write(src_buf.tobytes())
+            except Exception:  # noqa: BLE001
+                pass
+        return data
 
     async def _on_face(self, frm: Frame) -> str:
         self.stats.frames_face += 1
@@ -683,23 +747,42 @@ class Session:
         if self.gen_head_ok and self._gen_due <= 0:
             self._gen_due = 6
             try:
+                ev = spsl.evidence(img)
+                patch_px = int(min(img.shape[:2]))
+                lap = float(ev.get("lap_var") or 0.0)
+                # 闸门：补丁太小或太糊时**不做结论**。这两个阈值不是拍脑袋——
+                # 3 号 的标定集是 399px 补丁（真人 max −5.01 / 生成 min +5.05），
+                # 补丁一旦掉到 160 以下就落进外推区，分数不可信。
+                gated = patch_px < self._gen_min_patch or lap < self._gen_min_lap
                 g = generated_head.analyze(img)
                 if g.get("score") is not None:
-                    ev = spsl.evidence(img)
+                    state = g.get("state")
+                    if gated:
+                        state = "not_supported"
                     face_payload["generated"] = {
                         "score": round(float(g["score"]), 4),
-                        "state": g.get("state"),
+                        "state": state,
                         "thr": round(float(generated_head.THR), 2),
                         "mode": generated_head.MODE,
-                        "patch_px": int(min(img.shape[:2])),
-                        "lap_var": round(float(ev.get("lap_var") or 0.0), 1),
+                        "patch_px": patch_px,
+                        "lap_var": round(lap, 1),
+                        "gated": bool(gated),
                     }
                     self._last_generated = face_payload["generated"]
+                    # 命中（且没被闸门挡）→ 记一笔，融合层据此抬到「可疑」。
+                    if (not gated) and generated_head.MODE == "enforce" \
+                            and float(g["score"]) >= float(generated_head.THR):
+                        self._gen_alert = {
+                            "score": round(float(g["score"]), 4),
+                            "t": time.monotonic(),
+                            "patch_px": patch_px,
+                        }
                     print(
                         f"[generated] seq={frm.seq} score={g['score']:.4f} "
-                        f"state={g.get('state')} patch_px={int(min(img.shape[:2]))} "
-                        f"lap_var={ev.get('lap_var'):.1f} mode={generated_head.MODE} "
-                        f"thr={generated_head.THR:.2f}",
+                        f"state={state} patch_px={patch_px} "
+                        f"lap_var={lap:.1f} mode={generated_head.MODE} "
+                        f"thr={generated_head.THR:.2f}"
+                        + ("（闸门：补丁过小/过糊，不下结论）" if gated else ""),
                         flush=True,
                     )
             except Exception as exc:          # 证据算不出来不该影响主链路

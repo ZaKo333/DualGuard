@@ -1156,6 +1156,15 @@ class MainWindow(QMainWindow):
             # 含义是"这个模型在这一档给不出判断"，所以如实写"未定"，把分数留给用户看。
             word = {"low": "正常", "grey": "未定", "high": "高危"}.get(s.fused_level, "—")
             color = {"low": OK, "grey": MUTED, "high": BAD}.get(s.fused_level, MUTED)
+            # 整脸生成轴命中（2026-12-03 方案 A）：单独一条轴，命中即升「可疑」。
+            # 它不改 fused p（那个数仍然只由 GenD 的分数算出），改的是结论口径：
+            # "有一条独立证据说这张脸不像自然图像"——足够让人去看，不够格直接高危。
+            _gen_state = (s.generated or {}).get("state")
+            gen_hit = s.fused_generated_alert is not None or _gen_state == "suspected"
+            gen_hit = gen_hit and s.fused_level != "high"
+            if gen_hit:
+                word = "可疑"
+                color = BAD
             # 退化联动（2026-12-01 改口径）：以前"重度磨皮 + 正常"直接改口成"证据不足"，
             # 做法本身没错，但配上"糊会被模型读成合成"这个事实就变成罚两次——先因为糊
             # 被抬高分数，再因为糊被判不可信。用户拍板"糊≠假、以提高特征检测权重为主"，
@@ -1183,8 +1192,22 @@ class MainWindow(QMainWindow):
                     and abs(s.fused_p - s.fused_face_smooth) >= 0.05):
                 base += (f" · 含 {s.fused_face_hist_n} 批记忆"
                          f"（本批 {s.fused_face_smooth:.2f}）")
-            if s.fused_level == "grey":
+            if s.fused_level == "grey" and not gen_hit:
                 base += f" · 分数落在灰区（{s.fused_p and round(s.fused_p, 2)}），未达告警门槛 {0.80:.2f}"
+            if gen_hit:
+                # 说清"是谁把它抬上来的"：融合分照旧（GenD 的数字），升到可疑的是这条独立轴。
+                # 分数可能来自两处：融合层记的命中（带时间）或本帧的判定头结果，
+                # 后者在没有投票（fused 为空）时也会命中，所以不能用 None 直接格式化。
+                _gs = s.fused_generated_alert
+                if _gs is None:
+                    try:
+                        _gs = float((s.generated or {}).get("score"))
+                    except (TypeError, ValueError):
+                        _gs = None
+                if _gs is not None:
+                    base += f" · 疑似整脸生成（判定头 {_gs:+.2f}，阈值 {0.00:+.2f}）"
+                else:
+                    base += " · 疑似整脸生成（判定头命中）"
             # 复核是"第二意见"：慢（每 2s 一次）但更稳。必须带年龄，否则 8 秒前的
             # 结论会被当成此刻的判断——那正是最容易误导人的地方。
             if s.recheck_verdict:
@@ -1200,6 +1223,22 @@ class MainWindow(QMainWindow):
         elif s.fused_state == "insufficient":
             self.fused_val.setText("数据不足")
             self.fused_val.setStyleSheet(f"color:{MUTED};")
+        else:
+            # 还没有任何一票（复核还没出结论）时，融合卡本来是"待监测"。
+            # 但整脸生成是"这一帧就成立"的证据，不该被"等复核"拖住——
+            # 2026-12-03 真机：判定头已 +8.2 命中，界面却仍显示待监测。
+            if (s.generated or {}).get("state") == "suspected":
+                _gs = (s.generated or {}).get("score")
+                self.fused_val.setText("可疑")
+                self.fused_val.setStyleSheet(f"color:{BAD};")
+                self.fused_sub.setText(
+                    "疑似整脸生成（判定头 "
+                    + (f"{float(_gs):+.2f}" if isinstance(_gs, (int, float)) else "命中")
+                    + f"），GenD 复核还没出结论"
+                )
+            else:
+                self.fused_val.setText("待监测")
+                self.fused_val.setStyleSheet(f"color:{MUTED};")
 
         # 复核结论变化时记一行，方便事后对着日志复盘"哪一秒重模型改了口"
         if s.recheck_verdict and s.recheck_verdict != self._last_recheck:
