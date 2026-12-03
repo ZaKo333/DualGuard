@@ -87,9 +87,14 @@ def run_one(path: Path, timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
     else:                                                 # pragma: no cover
         kwargs["start_new_session"] = True
 
+    # 子进程用 GBK 写中文 stdout 时，父进程按 utf-8+replace 解码会得到 \ufffd，
+    # 再往 GBK 控制台打印就 UnicodeEncodeError。这里照 svc_launch/svc_host 的约定
+    # 强制子进程走 UTF-8，两边编码对齐，跳过原因里的中文才能原样回来。
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     cp = subprocess.Popen([PY, str(path)], cwd=str(ROOT),
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, encoding="utf-8", errors="replace", **kwargs)
+                          text=True, encoding="utf-8", errors="replace",
+                          env=env, **kwargs)
     timed_out = False
     try:
         out, _ = cp.communicate(timeout=timeout_s)
@@ -125,7 +130,31 @@ def run_one(path: Path, timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
             "ms": dt, "tail": tail, "code": cp.returncode}
 
 
+def _configure_stdout() -> None:
+    """按控制台实际码页转码，避免 GBK 控制台打不出中文（与 check_env.py 同款）。
+
+    不看 isatty：被 cmd/CI 管道接走时同样按控制台码页转，否则日志里是乱码。
+    真需要 UTF-8 输出就设 PYTHONIOENCODING=utf-8，这里不覆盖已有的显式设置。
+    """
+    if "PYTHONIOENCODING" in os.environ:
+        return
+    enc = "utf-8"
+    try:
+        import ctypes
+
+        cp = ctypes.windll.kernel32.GetConsoleOutputCP()
+        enc = {936: "gbk", 950: "big5", 65001: "utf-8"}.get(cp, "utf-8")
+    except Exception:                                     # noqa: BLE001
+        pass
+    try:
+        sys.stdout.reconfigure(encoding=enc, errors="replace")
+        sys.stderr.reconfigure(encoding=enc, errors="replace")
+    except Exception:                                     # noqa: BLE001
+        pass
+
+
 def main() -> int:
+    _configure_stdout()
     ap = argparse.ArgumentParser()
     ap.add_argument("filters", nargs="*")
     ap.add_argument("--list", action="store_true")

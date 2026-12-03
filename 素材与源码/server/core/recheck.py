@@ -348,6 +348,16 @@ class RemoteRecheck(RecheckBackend):
         # 批内 p75：per_frame 才是"这一批里 8 帧各自的分"，p_fake 是他们自己聚合过的。
         per_frame = list(heavy_stage.get("per_frame") or []) + list(light_stage.get("per_frame") or [])
         p_batch = _percentile([x for x in (_clamp01(v) for v in per_frame) if x is not None], 0.75)
+        # 高价批留痕（2026-12-03）：真人偶发被判 ai 时，只有逐帧分数能说清"是整批都高
+        # 还是个别坏帧把 p75 顶上去"。只在超过告警中线时打，正常批次不刷屏。
+        if p_batch is not None and float(p_batch) >= 0.60:
+            print(
+                f"[recheck] 高价批 p_batch={float(p_batch):.4f} p_fake={p} "
+                + "per_frame=["
+                + ", ".join("None" if v is None else f"{float(v):.4f}" for v in per_frame)
+                + f"] verdict={data.get('final_verdict')} heavy={heavy} light={light}",
+                flush=True,
+            )
         verdict = str(data.get("final_verdict") or "uncertain").lower()
         if verdict not in ("ai", "human"):
             verdict = "uncertain"

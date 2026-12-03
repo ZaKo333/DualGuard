@@ -57,11 +57,15 @@ def h264_roundtrip(img: np.ndarray, crf: int = 23) -> np.ndarray:
         return img
     with tempfile.TemporaryDirectory() as td:
         src, dst = Path(td) / "in.png", Path(td) / "out.mp4"
-        cv2.imwrite(str(src), img)
+        # x264 + yuv420p 要求宽高都是偶数，奇数列的补丁会让 ffmpeg 直接写不出 moov
+        # （报错是 VideoCapture 端的 "moov atom not found"，看着像读取问题，其实是编码失败）
+        h, w = img.shape[:2]
+        even = cv2.copyMakeBorder(img, 0, h % 2, 0, w % 2, cv2.BORDER_REPLICATE)
+        cv2.imwrite(str(src), even)
         cmd = [FFMPEG, "-y", "-loglevel", "error", "-i", str(src), "-c:v", "libx264",
                "-crf", str(crf), "-pix_fmt", "yuv420p", str(dst)]
-        subprocess.run(cmd, check=False, capture_output=True)
-        if not dst.exists():
+        r = subprocess.run(cmd, check=False, capture_output=True)
+        if r.returncode != 0 or not dst.exists():
             return img
         cap = cv2.VideoCapture(str(dst))
         ok, frame = cap.read()
