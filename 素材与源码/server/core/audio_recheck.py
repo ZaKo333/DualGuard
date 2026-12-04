@@ -429,10 +429,16 @@ class AudioRechecker:
                                    note=f"音频复核异常 {type(error).__name__}: {error}")
         elif outcome is None:  # pragma: no cover
             return
+        # `slow` 只统计"超过预算但仍拿到分数"的轮次；超时且无分数的那种
+        # 记在 invalid 上（与 recheck.py 同一口径，否则日志会自相矛盾）。
         if elapsed > self.timeout_s:
-            self.stats.slow += 1
-            print(f"[audio] 轮次 {rid} 慢轮 {elapsed:.2f}s（预算 {self.timeout_s:.1f}s，仍采纳）",
-                  flush=True)
+            if outcome.p_fake is not None:
+                self.stats.slow += 1
+                print(f"[audio] 轮次 {rid} 慢轮 {elapsed:.2f}s（预算 {self.timeout_s:.1f}s，仍采纳）",
+                      flush=True)
+            else:
+                print(f"[audio] 轮次 {rid} 超时未取到结论 {elapsed:.2f}s"
+                      f"（预算 {self.timeout_s:.1f}s）", flush=True)
 
         # 只有"拿到有效概率"才算一次成功的复核。HTTP 往返成功但返回 403/5xx/code!=0
         # 时 p_fake 是 None——那种情况记 invalid，不能记 ok，否则统计会骗人

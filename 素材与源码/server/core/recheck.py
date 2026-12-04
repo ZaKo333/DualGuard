@@ -585,11 +585,20 @@ class Rechecker:
             return
         if outcome is None:  # pragma: no cover - 正常路径不会
             return
+        # 注意：`slow` 的语义是"超过预算但还是拿到了结论"。
+        # 后端自己吞掉 urllib 超时的那条路径会返回"无分数 + note=TimeoutError"，
+        # 它既 slow 又没结论——不能记成 slow，否则日志会出现自相矛盾的
+        # "慢轮…仍采纳结论"紧跟"无效…复核调用失败"。真机 10 分钟实测 18/79
+        # 轮都是这种"超时无结论"，全部落在 invalid 上。
+        has_score = outcome.p_fake is not None
         if elapsed > self.timeout_s:
-            # 慢轮不再是失败：结论仍然有效，只是记一笔供事后查上游抖动
-            self.stats.slow += 1
-            print(f"[recheck] 轮次 {rid} 慢轮 {elapsed:.2f}s（预算 {self.timeout_s:.1f}s，"
-                  f"仍采纳结论）", flush=True)
+            if has_score:
+                self.stats.slow += 1
+                print(f"[recheck] 轮次 {rid} 慢轮 {elapsed:.2f}s（预算 {self.timeout_s:.1f}s，"
+                      f"仍采纳结论）", flush=True)
+            else:
+                print(f"[recheck] 轮次 {rid} 超时未取到结论 {elapsed:.2f}s"
+                      f"（预算 {self.timeout_s:.1f}s）", flush=True)
         if self._grade >= 2:
             # 重模型看到的也是被磨过的画面，"找不到伪造痕迹"这句话在重度磨皮下更不可信
             outcome.note = (outcome.note + "；" if outcome.note else "") + "画面明显磨皮/降噪，复核可靠性下降"
