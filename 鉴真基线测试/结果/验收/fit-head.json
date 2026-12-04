@@ -1,0 +1,41 @@
+{
+  "n_train_real": 300,
+  "n_train_gen": 246,
+  "n_lfw": 600,
+  "thr": 6.6223,
+  "tpr@thr": 0.9878,
+  "fpr_ours_7ident": 0.0,
+  "fpr_lfw_600ident": 0.0617,
+  "auc_ours_vs_gen_in_sample": 1.0,
+  "auc_lfw_vs_gen": 0.997,
+  "score_p50": {
+    "real_ours": -9.41,
+    "gen": 11.534,
+    "lfw": 4.492
+  },
+  "score_max_real_ours": -5.371,
+  "score_max_lfw": 8.129,
+  "score_min_gen": 6.146,
+  "caveat": "LFW 只做留出 FPR，未进训练；生成侧只有 SD 家族（SD-Turbo/SDXL）",
+  "threshold_sweep": [
+    {
+      "thr": 6.622,
+      "tpr": 0.9878,
+      "fpr_ours": 0.0,
+      "fpr_lfw": 0.0617
+    },
+    {
+      "thr": 7.395,
+      "tpr": 0.9512,
+      "fpr_ours": 0.0,
+      "fpr_lfw": 0.01
+    },
+    {
+      "thr": 7.913,
+      "tpr": 0.9146,
+      "fpr_ours": 0.0,
+      "fpr_lfw": 0.005
+    }
+  ],
+  "finding": "同一个阈值在我们 7 人上 0% 误报、在 LFW 600 身份上 6.2%——阈值随真人池漂移，上线不能只用我们自己那批人标定"
+}

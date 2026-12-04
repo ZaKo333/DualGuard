@@ -1,0 +1,271 @@
+{
+  "n": {
+    "all": 546,
+    "gen": 246,
+    "real": 300
+  },
+  "feat_dim": 1024,
+  "cv": {
+    "all_5fold": {
+      "auc": 1.0,
+      "tpr@1%": 1.0
+    },
+    "lopo_person": {
+      "folds": [
+        {
+          "hold": "p01",
+          "auc": 1.0
+        },
+        {
+          "hold": "p02",
+          "auc": 1.0
+        },
+        {
+          "hold": "p03",
+          "auc": 1.0
+        },
+        {
+          "hold": "p04",
+          "auc": 1.0
+        },
+        {
+          "hold": "p05",
+          "auc": 1.0
+        },
+        {
+          "hold": "p06",
+          "auc": 1.0
+        },
+        {
+          "hold": "p07",
+          "auc": 1.0
+        }
+      ],
+      "auc_median": 1.0,
+      "auc_min": 1.0,
+      "auc_max": 1.0
+    },
+    "loprompt_gen": {
+      "folds": [
+        {
+          "hold": "p1_cnwoman",
+          "auc": 1.0
+        },
+        {
+          "hold": "p2_elderly",
+          "auc": 1.0
+        },
+        {
+          "hold": "p3_side",
+          "auc": 1.0
+        },
+        {
+          "hold": "p4_glasses",
+          "auc": 1.0
+        },
+        {
+          "hold": "p5_beard",
+          "auc": 1.0
+        },
+        {
+          "hold": "p6_lowlight",
+          "auc": 1.0
+        }
+      ],
+      "auc_median": 1.0,
+      "auc_min": 1.0,
+      "auc_max": 1.0
+    },
+    "dual_holdout": {
+      "n_folds": 42,
+      "auc_median": 1.0,
+      "auc_min": 0.9912,
+      "auc_max": 1.0,
+      "folds": [
+        {
+          "hold": "p01+p1_cnwoman",
+          "auc": 0.9912
+        },
+        {
+          "hold": "p01+p2_elderly",
+          "auc": 1.0
+        },
+        {
+          "hold": "p01+p3_side",
+          "auc": 1.0
+        },
+        {
+          "hold": "p01+p4_glasses",
+          "auc": 1.0
+        },
+        {
+          "hold": "p01+p5_beard",
+          "auc": 1.0
+        },
+        {
+          "hold": "p01+p6_lowlight",
+          "auc": 1.0
+        },
+        {
+          "hold": "p02+p1_cnwoman",
+          "auc": 1.0
+        },
+        {
+          "hold": "p02+p2_elderly",
+          "auc": 1.0
+        },
+        {
+          "hold": "p02+p3_side",
+          "auc": 1.0
+        },
+        {
+          "hold": "p02+p4_glasses",
+          "auc": 1.0
+        },
+        {
+          "hold": "p02+p5_beard",
+          "auc": 1.0
+        },
+        {
+          "hold": "p02+p6_lowlight",
+          "auc": 1.0
+        },
+        {
+          "hold": "p03+p1_cnwoman",
+          "auc": 1.0
+        },
+        {
+          "hold": "p03+p2_elderly",
+          "auc": 1.0
+        },
+        {
+          "hold": "p03+p3_side",
+          "auc": 1.0
+        },
+        {
+          "hold": "p03+p4_glasses",
+          "auc": 1.0
+        },
+        {
+          "hold": "p03+p5_beard",
+          "auc": 1.0
+        },
+        {
+          "hold": "p03+p6_lowlight",
+          "auc": 1.0
+        },
+        {
+          "hold": "p04+p1_cnwoman",
+          "auc": 1.0
+        },
+        {
+          "hold": "p04+p2_elderly",
+          "auc": 1.0
+        },
+        {
+          "hold": "p04+p3_side",
+          "auc": 1.0
+        },
+        {
+          "hold": "p04+p4_glasses",
+          "auc": 1.0
+        },
+        {
+          "hold": "p04+p5_beard",
+          "auc": 1.0
+        },
+        {
+          "hold": "p04+p6_lowlight",
+          "auc": 1.0
+        },
+        {
+          "hold": "p05+p1_cnwoman",
+          "auc": 1.0
+        },
+        {
+          "hold": "p05+p2_elderly",
+          "auc": 1.0
+        },
+        {
+          "hold": "p05+p3_side",
+          "auc": 1.0
+        },
+        {
+          "hold": "p05+p4_glasses",
+          "auc": 1.0
+        },
+        {
+          "hold": "p05+p5_beard",
+          "auc": 1.0
+        },
+        {
+          "hold": "p05+p6_lowlight",
+          "auc": 1.0
+        },
+        {
+          "hold": "p06+p1_cnwoman",
+          "auc": 1.0
+        },
+        {
+          "hold": "p06+p2_elderly",
+          "auc": 1.0
+        },
+        {
+          "hold": "p06+p3_side",
+          "auc": 1.0
+        },
+        {
+          "hold": "p06+p4_glasses",
+          "auc": 1.0
+        },
+        {
+          "hold": "p06+p5_beard",
+          "auc": 1.0
+        },
+        {
+          "hold": "p06+p6_lowlight",
+          "auc": 1.0
+        },
+        {
+          "hold": "p07+p1_cnwoman",
+          "auc": 1.0
+        },
+        {
+          "hold": "p07+p2_elderly",
+          "auc": 1.0
+        },
+        {
+          "hold": "p07+p3_side",
+          "auc": 1.0
+        },
+        {
+          "hold": "p07+p4_glasses",
+          "auc": 1.0
+        },
+        {
+          "hold": "p07+p5_beard",
+          "auc": 1.0
+        },
+        {
+          "hold": "p07+p6_lowlight",
+          "auc": 1.0
+        }
+      ]
+    }
+  },
+  "stratified_auc_by_lapvar": 1.0,
+  "genD_baseline_auc": 0.4991,
+  "score_ranges": {
+    "real_p50": -8.753,
+    "gen_p50": 10.4271
+  },
+  "blur_control": {
+    "target_lap_var": 305.2,
+    "sigma_p50": 0.488,
+    "gen_lap_after": 296.7,
+    "auc_after_blur": 1.0,
+    "gen_score_p50_before": 11.534,
+    "gen_score_p50_after": 11.231,
+    "real_score_p50": -9.41
+  }
+}

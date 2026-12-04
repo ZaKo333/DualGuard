@@ -1,0 +1,45 @@
+{
+  "n_real": 300,
+  "n_pasted": 289,
+  "auc_5fold": 1.0,
+  "tpr@1%": 1.0,
+  "genD_auc_same_set": 0.6218,
+  "lopo": {
+    "folds": [
+      {
+        "hold": "p01",
+        "auc": 1.0
+      },
+      {
+        "hold": "p02",
+        "auc": 1.0
+      },
+      {
+        "hold": "p03",
+        "auc": 1.0
+      },
+      {
+        "hold": "p04",
+        "auc": 1.0
+      },
+      {
+        "hold": "p05",
+        "auc": 1.0
+      },
+      {
+        "hold": "p06",
+        "auc": 1.0
+      },
+      {
+        "hold": "p07",
+        "auc": 1.0
+      }
+    ],
+    "auc_median": 1.0
+  },
+  "face_px_median": {
+    "real": 397.0,
+    "pasted": 425.0
+  },
+  "note": "等条件对照：背景/光照/画幅/压缩全部来自真人帧，唯一变量是脸"
+}

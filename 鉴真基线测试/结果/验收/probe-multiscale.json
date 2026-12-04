@@ -1,0 +1,32 @@
+{
+ "gen": {
+  "n": 300,
+  "hit_orig": 246,
+  "hit_multi": 50,
+  "miss": 4,
+  "by_scale": {
+   "0.5": 42,
+   "0.35": 3,
+   "0.25": 2,
+   "-0.5": 2,
+   "-1": 1
+  },
+  "recovered_scores": {
+   "n": 50,
+   "median": 8.93,
+   "min": 6.4,
+   "max": 11.94,
+   "over_thr": 50
+  },
+  "coverage": 0.9867
+ },
+ "real": {
+  "n": 300,
+  "hit_orig": 299,
+  "hit_multi": 1,
+  "miss": 0,
+  "by_scale": {
+   "0.5": 1
+  }
+ }
+}

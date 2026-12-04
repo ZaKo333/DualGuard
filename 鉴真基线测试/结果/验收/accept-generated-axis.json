@@ -1,0 +1,79 @@
+{
+ "head": {
+  "mode": "enforce",
+  "thr": 0.0,
+  "min_patch_px": 160,
+  "low_conf_px": 200,
+  "last_ms": 547.4,
+  "attached": true,
+  "head_version": "gen-head-2026-12-03.1"
+ },
+ "cases": [
+  {
+   "case": "1 AI 人脸补丁",
+   "expect": "全部 suspected",
+   "got": "30/30 为 suspected",
+   "detail": "n=30 中位 +12.27",
+   "pass": true
+  },
+  {
+   "case": "2 真人补丁",
+   "expect": "全部 clear",
+   "got": "39/39 为 clear",
+   "detail": "n=39 中位 -7.23",
+   "pass": true
+  },
+  {
+   "case": "3 补丁 160px",
+   "expect": "not_supported",
+   "got": "not_supported",
+   "detail": "补丁 160px 低于本机标定下限 200px（分数仅供参考）",
+   "pass": true
+  },
+  {
+   "case": "4 损坏输入 None",
+   "expect": "not_supported",
+   "got": "not_supported",
+   "detail": "补丁为空",
+   "pass": true
+  },
+  {
+   "case": "4 损坏输入 空数组",
+   "expect": "not_supported",
+   "got": "not_supported",
+   "detail": "补丁短边 0px < 160px，判不了",
+   "pass": true
+  },
+  {
+   "case": "4 损坏输入 灰度",
+   "expect": "not_supported",
+   "got": "not_supported",
+   "detail": "补丁不是三通道（shape=(300, 300)）",
+   "pass": true
+  },
+  {
+   "case": "4 损坏输入 1px",
+   "expect": "not_supported",
+   "got": "not_supported",
+   "detail": "补丁短边 1px < 160px，判不了",
+   "pass": true
+  },
+  {
+   "case": "5 纯背景块",
+   "expect": "（已知局限）高分",
+   "got": "suspected +5.79",
+   "detail": "调用方必须先确认补丁里有脸",
+   "pass": true
+  },
+  {
+   "case": "6 延迟",
+   "expect": "p50 < 800ms",
+   "got": "p50 566ms / max 577ms",
+   "detail": "n=6 线程 n/a",
+   "pass": true
+  }
+ ],
+ "passed": 9,
+ "total": 9,
+ "all_pass": true
+}

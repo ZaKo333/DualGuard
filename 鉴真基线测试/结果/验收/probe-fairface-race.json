@@ -1,0 +1,82 @@
+{
+  "thresholds": {
+    "gen_p01": 6.622,
+    "lfw_p99": 7.395
+  },
+  "per_race": {
+    "White": {
+      "n": 150,
+      "p50": 1.352,
+      "p95": 4.001,
+      "max": 5.935,
+      "fpr@gen_p01": 0.0,
+      "fpr@lfw_p99": 0.0,
+      "lap_var_p50": 61.6
+    },
+    "Black": {
+      "n": 150,
+      "p50": 3.181,
+      "p95": 6.322,
+      "max": 7.911,
+      "fpr@gen_p01": 0.0333,
+      "fpr@lfw_p99": 0.0133,
+      "lap_var_p50": 63.5
+    },
+    "Latino": {
+      "n": 150,
+      "p50": 3.965,
+      "p95": 6.214,
+      "max": 7.455,
+      "fpr@gen_p01": 0.0267,
+      "fpr@lfw_p99": 0.0067,
+      "lap_var_p50": 79.6
+    },
+    "EastAsian": {
+      "n": 150,
+      "p50": 4.113,
+      "p95": 6.245,
+      "max": 8.526,
+      "fpr@gen_p01": 0.0467,
+      "fpr@lfw_p99": 0.0133,
+      "lap_var_p50": 79.6
+    },
+    "SoutheastAsian": {
+      "n": 150,
+      "p50": 3.71,
+      "p95": 6.074,
+      "max": 7.23,
+      "fpr@gen_p01": 0.0133,
+      "fpr@lfw_p99": 0.0,
+      "lap_var_p50": 74.3
+    },
+    "Indian": {
+      "n": 150,
+      "p50": 3.156,
+      "p95": 6.065,
+      "max": 7.621,
+      "fpr@gen_p01": 0.02,
+      "fpr@lfw_p99": 0.0067,
+      "lap_var_p50": 66.5
+    },
+    "MiddleEastern": {
+      "n": 150,
+      "p50": 2.14,
+      "p95": 5.3,
+      "max": 7.564,
+      "fpr@gen_p01": 0.0133,
+      "fpr@lfw_p99": 0.0133,
+      "lap_var_p50": 61.0
+    }
+  },
+  "n_per_race": {},
+  "all_races": {
+    "n": 1050,
+    "p50": 3.252,
+    "fpr@gen_p01": 0.0219,
+    "fpr@lfw_p99": 0.0076
+  },
+  "east_asian_vs_all_delta": {
+    "p50_delta": 0.861,
+    "fpr_delta_at_lfw_p99": 0.0057
+  }
+}

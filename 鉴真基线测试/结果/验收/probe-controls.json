@@ -1,0 +1,48 @@
+{
+  "n": 529,
+  "n_real": 300,
+  "bg_auc_5fold": 1.0,
+  "face_auc_reference": "见 clip-linear-probe.json（1.0000）",
+  "bg_lopo": {
+    "folds": [
+      {
+        "hold": "p01",
+        "auc": 1.0
+      },
+      {
+        "hold": "p02",
+        "auc": 1.0
+      },
+      {
+        "hold": "p03",
+        "auc": 1.0
+      },
+      {
+        "hold": "p04",
+        "auc": 1.0
+      },
+      {
+        "hold": "p05",
+        "auc": 1.0
+      },
+      {
+        "hold": "p06",
+        "auc": 1.0
+      },
+      {
+        "hold": "p07",
+        "auc": 1.0
+      }
+    ],
+    "auc_median": 1.0
+  },
+  "real_person_medians": {
+    "p01": -8.029,
+    "p02": -8.722,
+    "p03": -9.082,
+    "p04": -8.784,
+    "p05": -9.197,
+    "p06": -8.218,
+    "p07": -8.828
+  }
+}

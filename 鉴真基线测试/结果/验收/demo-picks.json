@@ -1,0 +1,63 @@
+{
+ "gen_total": 300,
+ "gen_scored": 246,
+ "gen_qualified": 37,
+ "picked_gen": 6,
+ "picked_real": 6,
+ "real_ref_median": {
+  "brightness": 135.89,
+  "sat": 53.89,
+  "colour": 32.57,
+  "lap_var": 230.79
+ },
+ "picks": [
+  {
+   "file": "g048_p1_cnwoman.png",
+   "group": "p1_cnwoman",
+   "score": 9.8188,
+   "patch_px": 385,
+   "cover": 0.299,
+   "look_z": 3.635
+  },
+  {
+   "file": "g033_p1_cnwoman.png",
+   "group": "p1_cnwoman",
+   "score": 7.1945,
+   "patch_px": 286,
+   "cover": 0.164,
+   "look_z": 4.286
+  },
+  {
+   "file": "g173_p4_glasses.png",
+   "group": "p4_glasses",
+   "score": 11.5493,
+   "patch_px": 340,
+   "cover": 0.234,
+   "look_z": 5.307
+  },
+  {
+   "file": "g151_p4_glasses.png",
+   "group": "p4_glasses",
+   "score": 11.986,
+   "patch_px": 389,
+   "cover": 0.309,
+   "look_z": 5.608
+  },
+  {
+   "file": "g236_p5_beard.png",
+   "group": "p5_beard",
+   "score": 15.031,
+   "patch_px": 334,
+   "cover": 0.226,
+   "look_z": 8.655
+  },
+  {
+   "file": "g233_p5_beard.png",
+   "group": "p5_beard",
+   "score": 14.2731,
+   "patch_px": 279,
+   "cover": 0.151,
+   "look_z": 8.724
+  }
+ ]
+}
