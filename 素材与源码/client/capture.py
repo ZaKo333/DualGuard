@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from client.grade import estimate_grade
 from shared.audio_devices import pick_loopback
 from shared.protocol import AUDIO_CHUNK_SAMPLES, AUDIO_SR
 
@@ -558,10 +559,17 @@ class VideoSource:
                                 # 直觉解释：脸小 → 一放大就糊，两者在像素层面几乎等价；
                                 # 用尺寸当闸门，既覆盖"真糊"也覆盖"尺寸不够导致的假糊"。
                                 _side = int(min(fw, fh))
-                                if _side < int(self.sharpen_min_face_px):
+                                # 闸门 = 尺寸够大 **且** 画面确实糊（2026-12-04 补后半句）。
+                                # 只按尺寸开闸会误伤清晰的假脸：同批补丁原样 0.942(ai)
+                                # → 锐化 0.8 后 0.889(human)，USM 伪造的高频把合成感抹掉了。
+                                # 现在对 grade 0（清晰）不锐化，只救 grade≥1 的糊画面。
+                                _grade = estimate_grade(bgr, _side)
+                                _too_small = _side < int(self.sharpen_min_face_px)
+                                _clear = _grade <= 0
+                                if _too_small or _clear:
                                     self._n_gate_skip += 1
                                     self._gate_min_seen = min(self._gate_min_seen, _side)
-                                if _side >= int(self.sharpen_min_face_px):
+                                if not _too_small and not _clear:
                                     self._n_sharp += 1
                                     import os as _os
                                     if _os.getenv("SHENYING_DEBUG_SHARPEN"):

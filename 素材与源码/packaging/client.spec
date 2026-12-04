@@ -39,6 +39,7 @@ hidden = [
     "_cffi_backend",
     "client.pipeline",
     "client.capture",
+    "client.grade",          # 抓帧线程里判"糊不糊"，决定要不要锐化
     "client.wsclient",
     "shared.config",
     "shared.protocol",
