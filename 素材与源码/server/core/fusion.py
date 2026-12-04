@@ -190,6 +190,10 @@ class Fuser:
             "need_hits": need_hits,
             "live": "static" if static else "live",
             "static_s": round(float(static_s or 0.0), 2),
+            # 门槛随结论一起下发：客户端要用它解释"为什么这分数没告警"。
+            # 曾经界面写死 0.80、代码是 0.70，现场自相矛盾（2026-12-04）。
+            "enter_p": round(float(self.cfg.enter_p), 3),
+            "exit_p": round(float(self.cfg.exit_p), 3),
         }
         if static:
             # 非实时是独立判决：分数可以低，画面却在原地不动，那这段视频本身就不可信。

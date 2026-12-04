@@ -47,6 +47,9 @@ class Snapshot:
     # 服务端真正送进融合的人脸分（批内 p75 + 跨批中位数），用于解释融合分与复核分的差
     fused_face_smooth: float | None = None
     fused_face_hist_n: int = 0
+    # 服务端当前生效的高危门槛（fused.enter_p）。界面解释"为什么这分数没告警"要用它，
+    # 不能写死——曾写 0.80 而代码是 0.70，现场自相矛盾。
+    enter_p: float | None = None
     # 整脸生成证据命中时的判定头分数（服务端 generated_alert）；None 表示没命中。
     # 方案 A（2026-12-03 用户拍板）：命中即把融合抬到「可疑」，界面要能说清"为什么突然可疑"。
     fused_generated_alert: float | None = None
@@ -361,6 +364,9 @@ class Pipeline:
             # 融合分是 EMA（带记忆）。界面上"人脸 0.28 / 融合 0.58"看着像算错，
             # 其实是前几批更高——把窗口里有几批带出来，用户自己能对上账。
             self.snap.fused_face_hist_n = int(fused.get("face_hist_n") or 0)
+            # 门槛由服务端下发，界面不再写死数字（曾写 0.80 而代码是 0.70）
+            ep = fused.get("enter_p")
+            self.snap.enter_p = float(ep) if isinstance(ep, (int, float)) else None
             # 整脸生成轴命中（方案 A）：界面要把"为什么可疑"写出来，否则用户只看到
             # 结论从"正常"跳到"可疑"，会以为是模型抽风。
             ga = fused.get("generated_alert")

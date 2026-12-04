@@ -1194,7 +1194,11 @@ class MainWindow(QMainWindow):
                 base += (f" · 含 {s.fused_face_hist_n} 批记忆"
                          f"（本批 {s.fused_face_smooth:.2f}）")
             if s.fused_level == "grey" and not gen_hit:
-                base += f" · 分数落在灰区（{s.fused_p and round(s.fused_p, 2)}），未达告警门槛 {0.80:.2f}"
+                # 门槛从服务端下发的 fused.enter_p 读；老版本服务端没这个字段时只写"灰区"，
+                # 不编一个数字（曾经写死 0.80，而实际是 0.70，现场自相矛盾）。
+                _ep = getattr(s, "enter_p", None)
+                _gap = f"，未达告警门槛 {_ep:.2f}" if _ep else ""
+                base += f" · 分数落在灰区（{s.fused_p and round(s.fused_p, 2)}）{_gap}"
             if gen_hit:
                 # 说清"是谁把它抬上来的"：融合分照旧（GenD 的数字），升到可疑的是这条独立轴。
                 # 分数可能来自两处：融合层记的命中（带时间）或本帧的判定头结果，
