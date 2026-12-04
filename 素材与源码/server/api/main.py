@@ -40,6 +40,7 @@ from server.core.fusion import FusionConfig
 from server.core.liveness import LivenessGate, NullLiveness, RemoteLiveness
 from server.core.recheck import NullRecheck, Rechecker, RemoteRecheck
 from server.core.session import Session
+from server.core.viewfilter import ViewFilter
 from shared.protocol import PROTOCOL_VERSION, Frame, MsgType, score_message
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -258,6 +259,10 @@ STARTED = time.time()
 
 # 只读订阅者（前端面板）。永不参与标定、永不改 Session 状态。
 VIEWERS: set[WebSocket] = set()
+# 面板去重：同一会话每秒最多 5 条、内容没变则 2 秒保活一条。
+# 之所以要它：上行 12fps 的回包原样转发时，面板每秒收到十几条"除了 seq 全一样"
+# 的消息，前端每条都重渲染，而且"分数没变"和"分数在抖"看起来一模一样。
+VIEW_FILTER = ViewFilter()
 VIEW_IP_COUNT: dict[str, int] = defaultdict(int)
 # 每个会话最近一条下行，供 viewer 连上时补发，否则新面板要等下一刻才有数
 LAST_REPLY: dict[str, str] = {}
@@ -307,12 +312,18 @@ async def _broadcast_frame(sid: str, reply: str) -> None:
 
     这里复用同一个 reply 字符串而不是重新构造消息，避免两条通道的字段
     将来各改各的、面板和客户端看到不一样的东西。
+
+    去重（2026-12-04）：`ViewFilter` 按"面板真会看到的内容"算指纹，
+    seq/t/latency 这类每帧都变的字段不参与比较；内容没变就压掉，
+    最多 5 条/秒，另外 2 秒保活一条（否则面板分不清"稳定"和"断线"）。
     """
     if not VIEWERS:
         return
     try:
         obj = json.loads(reply)
     except (ValueError, TypeError):
+        return
+    if not VIEW_FILTER.should_send(sid, obj, time.monotonic()):
         return
     obj["type"] = "frame"
     obj["sid"] = sid
@@ -578,11 +589,26 @@ async def ws_view(ws: WebSocket, token: str = Query(default=""),
             "audio_recheck_backend": AUDIO_RECHECK_BACKEND.name,
             "demo": DEMO, "viewers": len(VIEWERS),
         }, ensure_ascii=False))
-        # 补发每个会话的最后一帧：否则新开的面板要等下一帧才有数
+        # 补发每个会话的最后一帧：否则新开的面板要等下一帧才有数。
+        # **只发给这个新连上的 ws**——早先这里走的是 `_broadcast_frame`，等于
+        # 每来一个新面板就把"最后一帧"再群发一遍给所有面板，老面板看到的是
+        # 一条和上一条完全相同的消息（2号 报的"重复帧"就是这个）。
         for s in sids:
             last = LAST_REPLY.get(s)
-            if last:
-                await _broadcast_frame(s, last)
+            if not last:
+                continue
+            try:
+                obj = json.loads(last)
+            except (ValueError, TypeError):
+                continue
+            # 登记为已发：新面板刚拿到这份内容，不该立刻又被广播一遍
+            VIEW_FILTER.touch(s, obj, time.monotonic())
+            obj["type"] = "frame"
+            obj["sid"] = s
+            try:
+                await ws.send_text(json.dumps(obj, ensure_ascii=False))
+            except Exception:  # noqa: BLE001
+                break
         while True:
             msg = await ws.receive()
             if msg.get("type") == "websocket.disconnect":
@@ -701,5 +727,6 @@ async def ws_session(ws: WebSocket, token: str = Query(default="")) -> None:
         RECENT.append(snap)
         print(f"[session] close {sid} {json.dumps(snap, ensure_ascii=False)}")
         LAST_REPLY.pop(sid, None)
+        VIEW_FILTER.forget(sid)
         await _broadcast_session("close", sid, snap)
         del RECENT[:-50]
