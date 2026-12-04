@@ -62,7 +62,7 @@ def main() -> int:
     ap.add_argument("--min-lap", type=int,
                     default=int(os.getenv("SHENYING_GENERATED_MIN_LAP", "200")))
     ap.add_argument("--bands", default=os.getenv("SHENYING_GENERATED_THR_BANDS",
-                                                "200:4.4,300:0.0"))
+                                                "200:4.6,300:0.0"))
     args = ap.parse_args()
 
     bands = _parse_thr_bands(args.bands)
