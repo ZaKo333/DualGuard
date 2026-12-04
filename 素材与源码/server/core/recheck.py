@@ -35,6 +35,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
+from .latest_worker import LatestOnlyWorker
+
 # 每轮抽几帧算频域特征：补丁之间高度相关，抽 4 帧足够稳，再多只是白花 CPU。
 SPSL_SAMPLE = max(1, int(os.getenv("SHENYING_SPSL_FRAMES", "4")))
 _SPSL_BASE: dict | None = None   # configs/spsl_baseline.json 的进程级缓存
@@ -394,9 +396,12 @@ class RecheckStats:
     runs: int = 0
     ok: int = 0  # 只有拿到有效 p_fake 才算 ok；鉴权失败/上游 5xx 记 invalid
     invalid: int = 0
-    timeouts: int = 0
+    timeouts: int = 0  # 已废弃：B-4 之后不再用 wait_for 掐线程，恒为 0（保留字段兼容旧看板）
     errors: int = 0
-    skipped_busy: int = 0
+    skipped_busy: int = 0  # 已废弃：B-4 之后不再有"忙就跳过"，恒为 0
+    dropped: int = 0  # 队列里被更新的一批顶掉（来不及跑）
+    dropped_stale: int = 0  # 跑完了但会话已切换，结论作废
+    slow: int = 0  # 超过 timeout_s 但仍采纳（慢轮不再是失败）
     latencies: deque = field(default_factory=lambda: deque(maxlen=50))
 
     def snapshot(self) -> dict:
@@ -409,6 +414,9 @@ class RecheckStats:
             "timeouts": self.timeouts,
             "errors": self.errors,
             "skipped_busy": self.skipped_busy,
+            "dropped": self.dropped,
+            "dropped_stale": self.dropped_stale,
+            "slow": self.slow,
             "latency_p50_ms": None if p50 is None else round(p50, 1),
         }
 
@@ -438,13 +446,15 @@ class Rechecker:
         self.stats = RecheckStats()
         self._buf: deque = deque(maxlen=self.window_frames * 3)
         self._since_last = 0
-        self._task: asyncio.Task | None = None
-        self._thread_alive = False
         self._last: RecheckOutcome | None = None
         self._last_at = 0.0
         self._last_start = 0.0
         self._grade = 0
         self._round_id = 0
+        self._session_id = ""
+        # B-4：常驻线程 + 容量 1 的队列。主链路只 put_nowait，不等上游。
+        self._worker = LatestOnlyWorker("recheck", self._analyze, self._on_result)
+        self._started = False
 
     # ------------------------------------------------------------ 接入点
 
@@ -474,34 +484,43 @@ class Rechecker:
         # 频率闸：12fps 下 min_new_frames=6 就是每 0.5s 一次，对 CPU 上的重模型太密了
         if now - self._last_start < self.interval_s:
             return
-        if self._task is not None and not self._task.done():
-            self.stats.skipped_busy += 1
-            return
-        if self._thread_alive:
-            # 上一轮已超时但线程还在跑：这时候再起一轮只会把它们叠起来
-            self.stats.skipped_busy += 1
-            return
         frames = list(self._buf)[-self.window_frames:]
         self._since_last = 0
         self._last_start = now
-        self._task = asyncio.create_task(self._run(frames))
-
-    async def _run(self, frames: list[bytes]) -> None:
-        self.stats.runs += 1
-        self._thread_alive = True
-        grade = self._grade
-        # 每跑一轮就是一个新轮次：融合层只允许同一轮次投一次票（见 fusion.VoteGate）
         self._round_id += 1
         rid = self._round_id
-        meta = {"frames": len(frames), "at": time.time(), "grade": grade}
-        # 频域四特征描述的是"输入长什么样"，与上游给什么结论无关，所以先算再等：
-        # 这样即使这一轮超时/上游报错，日志里仍有这一批画面的频域指纹可复盘。
+        # 频域四特征描述的是"输入长什么样"，与上游给什么结论无关，所以先算再交出去：
+        # 这样即使这一轮上游报错，日志里仍有这一批画面的频域指纹可复盘。
         # 补丁在我们手里，4 帧 × 128×128 FFT ≈ 4ms，直接算，不进线程池。
+        spsl_now, gen_now = self._fingerprint(rid, frames)
+        job = {
+            "rid": rid,
+            "frames": frames,
+            "meta": {"frames": len(frames), "at": now, "grade": self._grade},
+            "session_id": self._session_id,
+            "spsl": spsl_now,
+            "gen_like": gen_now,
+        }
+        if not self._started:
+            try:
+                self._worker.start(asyncio.get_running_loop())
+            except RuntimeError:  # 不在事件循环里（单测直接调 feed）
+                self._worker.start()
+            self._started = True
+        # 非阻塞：队列满时由 worker 丢掉最旧一批并记 dropped。
+        # 这一步永远不会等上游，所以 12fps 的主链路不会被慢推理拖住。
+        self._worker.submit(job)
+        # worker 自己才是"丢了几批"的唯一事实来源（它可能在我们不提交的间隙也丢），
+        # 这里每次同步一次，避免两处计数各说各话。
+        self.stats.dropped = self._worker.dropped
+
+    def _fingerprint(self, rid: int, frames: list[bytes]) -> tuple[dict | None, dict | None]:
+        spsl_now: dict | None = None
+        gen_now: dict | None = None
         try:
             spsl_now = _spsl_block(frames)
         except Exception:  # noqa: BLE001
             spsl_now = None
-        gen_now: dict | None = None
         if spsl_now:
             # 「整脸生成」提示：用同一批帧的三个量判一次，只进日志与回包，不进分数。
             try:
@@ -532,32 +551,46 @@ class Rechecker:
                 f"{z_txt}",
                 flush=True,
             )
-        t_round = time.perf_counter()
-        try:
-            outcome = await asyncio.wait_for(
-                asyncio.to_thread(self._call, frames, meta), timeout=self.timeout_s
-            )
-        except asyncio.TimeoutError:
-            self.stats.timeouts += 1
-            # 把耗时打出来：否则"是上游慢到超时"还是"线程卡死"永远分不清
-            print(f"[recheck] 轮次 {rid} **超时** 已等 {time.perf_counter() - t_round:.2f}s"
-                  f"（timeout_s={self.timeout_s:.1f}，帧数 {len(frames)}）", flush=True)
-            self._last = RecheckOutcome(verdict="uncertain", backend=self.backend.name,
-                                        frames=len(frames), note="复核超时，本次放弃",
-                                        round_id=rid, spsl=spsl_now, gen_like=gen_now)
-            self._last_at = time.time()
+        return spsl_now, gen_now
+
+    def _analyze(self, job: dict) -> RecheckOutcome:
+        """在 worker 线程里跑：只有这一行会等上游，且**没有超时**。
+
+        超时在这里没有意义——掐掉的只是 await，线程还在跑。真正的选择是
+        "要么拿这个结论（慢），要么丢下一批（不慢）"，后者由容量 1 的队列完成。
+        """
+        return self.backend.analyze(job["frames"], job["meta"])
+
+    def _on_result(self, job: dict, outcome: RecheckOutcome | None, error: BaseException | None,
+                   elapsed: float) -> None:
+        """回到事件循环线程：统计、日志、采纳结论。"""
+        rid = int(job["rid"])
+        spsl_now = job.get("spsl")
+        gen_now = job.get("gen_like")
+        if job.get("session_id") != self._session_id:
+            # 会话已经换了（客户端断线重连/换了目标窗口）：这条结论属于上一段画面
+            self.stats.dropped_stale += 1
+            print(f"[recheck] 轮次 {rid} 丢弃 {elapsed:.2f}s：会话已切换，结论作废", flush=True)
             return
-        except Exception as e:  # noqa: BLE001
+        self.stats.runs += 1
+        if error is not None:
             self.stats.errors += 1
-            print(f"[recheck] 轮次 {rid} 异常 {time.perf_counter() - t_round:.2f}s"
-                  f"：{type(e).__name__}: {e}", flush=True)
+            print(f"[recheck] 轮次 {rid} 异常 {elapsed:.2f}s"
+                  f"：{type(error).__name__}: {error}", flush=True)
             self._last = RecheckOutcome(verdict="uncertain", backend=self.backend.name,
-                                        frames=len(frames),
-                                        note=f"复核异常：{type(e).__name__}: {e}",
+                                        frames=len(job["frames"]),
+                                        note=f"复核异常：{type(error).__name__}: {error}",
                                         round_id=rid, spsl=spsl_now, gen_like=gen_now)
             self._last_at = time.time()
             return
-        if grade >= 2:
+        if outcome is None:  # pragma: no cover - 正常路径不会
+            return
+        if elapsed > self.timeout_s:
+            # 慢轮不再是失败：结论仍然有效，只是记一笔供事后查上游抖动
+            self.stats.slow += 1
+            print(f"[recheck] 轮次 {rid} 慢轮 {elapsed:.2f}s（预算 {self.timeout_s:.1f}s，"
+                  f"仍采纳结论）", flush=True)
+        if self._grade >= 2:
             # 重模型看到的也是被磨过的画面，"找不到伪造痕迹"这句话在重度磨皮下更不可信
             outcome.note = (outcome.note + "；" if outcome.note else "") + "画面明显磨皮/降噪，复核可靠性下降"
         outcome.round_id = rid
@@ -567,23 +600,24 @@ class Rechecker:
             # 轮次跑完了但没有有效分数（鉴权失败、上游 5xx、拒绝判定）：
             # 这不算一次成功的复核，别拿它去投票，也别让 ok 计数说谎。
             self.stats.invalid += 1
-            print(f"[recheck] 轮次 {rid} 无效 {time.perf_counter() - t_round:.2f}s"
+            print(f"[recheck] 轮次 {rid} 无效 {elapsed:.2f}s"
                   f"（上游 {outcome.latency_ms:.0f}ms）{outcome.note or ''}", flush=True)
         else:
             self.stats.ok += 1
             self.stats.latencies.append(outcome.latency_ms)
-            print(f"[recheck] 轮次 {rid} 完成 {time.perf_counter() - t_round:.2f}s"
+            print(f"[recheck] 轮次 {rid} 完成 {elapsed:.2f}s"
                   f"（上游 {outcome.latency_ms:.0f}ms, p={outcome.p_fake:.3f},"
-                  f" 帧 {len(frames)}）", flush=True)
+                  f" 帧 {len(job['frames'])}）", flush=True)
         self._last = outcome
         self._last_at = time.time()
 
-    def _call(self, frames: list[bytes], meta: dict) -> RecheckOutcome:
-        try:
-            return self.backend.analyze(frames, meta)
-        finally:
-            # 无论超时与否，线程真正结束时才允许下一轮启动
-            self._thread_alive = False
+    def set_session(self, session_id: str) -> None:
+        """切换会话时调用：之后到达的旧会话结论会被丢弃（见 _on_result）。"""
+        self._session_id = str(session_id or "")
+
+    def stop(self) -> None:
+        self._worker.stop()
+        self._started = False
 
     # ------------------------------------------------------------ 结果
 

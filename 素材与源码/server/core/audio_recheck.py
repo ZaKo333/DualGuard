@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .latest_worker import LatestOnlyWorker
+
 SR = 16000
 MODEL_WINDOW_SAMPLES = 64600   # tropa 写死的输入长度（4.04s @16k）
 
@@ -122,9 +124,12 @@ class AudioRecheckStats:
     runs: int = 0
     ok: int = 0       # 只有拿到有效 p_fake 才算 ok
     invalid: int = 0  # HTTP 通了但没有结论（403/5xx/code!=0/无可判定窗口）
-    timeouts: int = 0
+    timeouts: int = 0  # 已废弃：B-4 之后不再掐线程，恒为 0（保留字段兼容旧看板）
     errors: int = 0
-    skipped_busy: int = 0
+    skipped_busy: int = 0  # 已废弃：B-4 之后不再有"忙就跳过"，恒为 0
+    dropped: int = 0       # 队列里被更新的一批顶掉
+    dropped_stale: int = 0  # 跑完了但会话已切换
+    slow: int = 0          # 超过 timeout_s 但仍采纳
     silent_skips: int = 0
     p50_ms: float = 0.0
     _lat: list = field(default_factory=list)
@@ -143,6 +148,9 @@ class AudioRecheckStats:
             "timeouts": self.timeouts,
             "errors": self.errors,
             "skipped_busy": self.skipped_busy,
+            "dropped": self.dropped,
+            "dropped_stale": self.dropped_stale,
+            "slow": self.slow,
             "silent_skips": self.silent_skips,
             "p50_ms": self.p50_ms,
         }
@@ -307,10 +315,13 @@ class AudioRechecker:
         self._buf = np.zeros(0, dtype=np.int16)
         self._since_last = 0
         self._last_start = 0.0
-        self._task: asyncio.Task | None = None
-        self._thread_alive = False
         self._latest: dict | None = None
         self._round_id = 0
+        self._session_id = ""
+        # B-4：与 face recheck 同一套调度——常驻线程 + 容量 1 的队列。
+        # 原来用 wait_for(to_thread(...)) 掐 await，线程却杀不掉，于是"超时"变成"堆积"。
+        self._worker = LatestOnlyWorker("audio", self._analyze, self._on_result)
+        self._started = False
         # 最后一次收到 PCM 的时间。会议里对方闭嘴后客户端会按静音门控停发，但缓冲区里
         # 还留着几十秒前的说话声——不复位就会每 6 秒拿同一段旧音频重算一次，界面上于是
         # 出现"−240 dBFS 却 p=0.99"（实测踩到，别再靠 stale_s 兜底：它只管结果新旧，
@@ -357,12 +368,6 @@ class AudioRechecker:
         now = time.time()
         if now - self._last_start < self.interval_s:
             return False
-        if self._task is not None and not self._task.done():
-            self.stats.skipped_busy += 1
-            return False
-        if self._thread_alive:
-            self.stats.skipped_busy += 1
-            return False
         ratio, db = self.voiced()
         # 相对门限之外还要一条绝对地板：整段只有 -78dBFS 的底噪时，"相对门限"
         # 会把噪声全判成发声（p60-10 比噪声还低），tropa 在纯噪声上会给出 ai 0.97
@@ -375,46 +380,59 @@ class AudioRechecker:
             self.stats.silent_skips += 1
             self._since_last = 0                            # 静音段不值得攒
             return False
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return False
 
         chunk = self._buf[-self.window_samples:].copy()
         self._since_last = 0
         self._last_start = now
-        self._task = loop.create_task(self._run(chunk))
-        return True
-
-    async def _run(self, chunk: np.ndarray) -> None:
-        self._thread_alive = True
         self._round_id += 1
         rid = self._round_id
-        chunk = _normalize_gain(chunk)
-        # 证据轴在 await 之前算：它描述的是"这段音频长什么样"，与上游结论无关，
-        # 上游超时/5xx 时也应该留在这轮日志里（同 SPSL 的理由）。
+        # 证据轴在提交之前算：它描述的是"这段音频长什么样"，与上游结论无关，
+        # 上游报错时也应该留在这轮日志里（同 SPSL 的理由）。20ms 级，主线程算得起。
         ev = None
         try:
             from . import audio_evidence as _ae
 
-            ev = _ae.classify(_ae.features(chunk))
+            ev = _ae.classify(_ae.features(_normalize_gain(chunk)))
         except Exception:  # noqa: BLE001
             ev = None
-        try:
-            outcome = await asyncio.wait_for(
-                asyncio.to_thread(self._call, chunk), timeout=self.timeout_s
-            )
-        except asyncio.TimeoutError:
-            self.stats.timeouts += 1
-            outcome = AudioOutcome(
-                backend=self.backend.name, seconds=chunk.size / float(SR),
-                latency_ms=self.timeout_s * 1000, note="音频复核超时，本次放弃",
-            )
-        except Exception as e:  # noqa: BLE001
+        job = {"rid": rid, "chunk": chunk, "evidence": ev, "session_id": self._session_id}
+        if not self._started:
+            try:
+                self._worker.start(asyncio.get_running_loop())
+            except RuntimeError:
+                self._worker.start()
+            self._started = True
+        self._worker.submit(job)
+        # 丢弃数只有 worker 知道（它也在我们不提交的间隙丢），每次同步一次
+        self.stats.dropped = self._worker.dropped
+        return True
+
+    def _analyze(self, job: dict) -> AudioOutcome:
+        """worker 线程：只在这里等上游，且不设超时（慢就慢，别掐线程）。"""
+        chunk = _normalize_gain(job["chunk"])
+        return self.backend.analyze(chunk.tobytes(), SR)
+
+    def _on_result(self, job: dict, outcome: AudioOutcome | None, error: BaseException | None,
+                   elapsed: float) -> None:
+        """回到事件循环线程：统计、日志、采纳结论。"""
+        rid = int(job["rid"])
+        ev = job.get("evidence")
+        chunk = job["chunk"]
+        if job.get("session_id") != self._session_id:
+            self.stats.dropped_stale += 1
+            print(f"[audio] 轮次 {rid} 丢弃 {elapsed:.2f}s：会话已切换，结论作废", flush=True)
+            return
+        if error is not None:
             self.stats.errors += 1
             outcome = AudioOutcome(backend=self.backend.name,
                                    seconds=chunk.size / float(SR),
-                                   note=f"音频复核异常 {type(e).__name__}: {e}")
+                                   note=f"音频复核异常 {type(error).__name__}: {error}")
+        elif outcome is None:  # pragma: no cover
+            return
+        if elapsed > self.timeout_s:
+            self.stats.slow += 1
+            print(f"[audio] 轮次 {rid} 慢轮 {elapsed:.2f}s（预算 {self.timeout_s:.1f}s，仍采纳）",
+                  flush=True)
 
         # 只有"拿到有效概率"才算一次成功的复核。HTTP 往返成功但返回 403/5xx/code!=0
         # 时 p_fake 是 None——那种情况记 invalid，不能记 ok，否则统计会骗人
@@ -443,11 +461,12 @@ class AudioRechecker:
                 flush=True,
             )
 
-    def _call(self, chunk: np.ndarray) -> AudioOutcome:
-        try:
-            return self.backend.analyze(chunk.tobytes(), SR)
-        finally:
-            self._thread_alive = False
+    def set_session(self, session_id: str) -> None:
+        self._session_id = str(session_id or "")
+
+    def stop(self) -> None:
+        self._worker.stop()
+        self._started = False
 
     # ------------------------------------------------------------ 输出
     def latest(self) -> dict | None:

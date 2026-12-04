@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -60,14 +61,26 @@ class FakeBackend(RecheckBackend):
         self.sleep_s = sleep_s
         self.calls = 0
         self.last_frames = 0
+        # 并发度：B-4 之后调度器保证"同一时刻只有一个后端调用"，
+        # 用它来证明没有并发，而不是靠看 calls 总数猜。
+        self.max_concurrent = 0
+        self._live = 0
+        self._lock = threading.Lock()
 
     def analyze(self, frames, meta):
-        self.calls += 1
-        self.last_frames = len(frames)
-        if self.sleep_s:
-            time.sleep(self.sleep_s)
-        return RecheckOutcome(p_fake=self.p, verdict=self.verdict, backend=self.name,
-                              frames=len(frames), latency_ms=self.sleep_s * 1000 or 5.0)
+        with self._lock:
+            self.calls += 1
+            self.last_frames = len(frames)
+            self._live += 1
+            self.max_concurrent = max(self.max_concurrent, self._live)
+        try:
+            if self.sleep_s:
+                time.sleep(self.sleep_s)
+            return RecheckOutcome(p_fake=self.p, verdict=self.verdict, backend=self.name,
+                                  frames=len(frames), latency_ms=self.sleep_s * 1000 or 5.0)
+        finally:
+            with self._lock:
+                self._live -= 1
 
 
 async def case_window() -> None:
@@ -95,35 +108,44 @@ async def case_window() -> None:
 
 
 async def case_single_flight() -> None:
+    """B-4 之后"单飞"的含义变了：不是"忙就跳过"，而是"永不并发、只留最新一批"。
+
+    旧实现靠 `skipped_busy` 把后来的批次挡掉；现在它们进容量 1 的队列，
+    来不及的那批记 `dropped`。不变的是：同一时刻只有一个后端调用在跑。
+    """
     be = FakeBackend(sleep_s=0.4)
     rk = Rechecker(be, interval_s=0.05, window_frames=8, min_new_frames=1, timeout_s=5.0)
-    # 快速灌 40 帧：如果没单飞，会起好几轮
-    for i in range(40):
+    # 灌 1.2 秒的帧：interval 下限 0.2s 而单轮要 0.4s，第三批开始必然来不及
+    for i in range(60):
         rk.feed(b"x%d" % i)
-        await asyncio.sleep(0.01)
-    await wait_until(lambda: rk.stats.skipped_busy >= 1)
-    check(be.calls <= 2, "单飞：慢后端不会叠起来", f"calls={be.calls}")
-    check(rk.stats.skipped_busy >= 1, "跳过的复核有计数", f"skipped={rk.stats.skipped_busy}")
+        await asyncio.sleep(0.02)
+    await wait_until(lambda: rk.stats.dropped >= 1)
+    check(be.max_concurrent <= 1, "不并发：同一时刻只有一个后端调用", f"max={be.max_concurrent}")
+    check(rk.stats.dropped >= 1, "来不及的批次记 dropped", f"dropped={rk.stats.dropped}")
+    check(rk.stats.skipped_busy == 0, "不再有 skipped_busy（忙等状态已删除）",
+          f"skipped={rk.stats.skipped_busy}")
 
 
 async def case_timeout() -> None:
+    """B-4 之后"超时"不再是失败：慢轮仍采纳结论，只记 `slow`。
+
+    理由见 server/core/latest_worker.py：`wait_for` 杀不掉线程，掐掉它的结果
+    只会让我们既丢了结论、又留着线程。
+    """
     be = FakeBackend(sleep_s=1.0)
     rk = Rechecker(be, interval_s=0.1, window_frames=4, min_new_frames=1, timeout_s=0.15)
     for i in range(4):
         rk.feed(b"t%d" % i)
-    await wait_until(lambda: rk.stats.timeouts >= 1)
-    check(rk.stats.timeouts >= 1, "超时被记下来", f"timeouts={rk.stats.timeouts}")
+    await wait_until(lambda: rk.stats.ok >= 1)
+    check(rk.stats.slow >= 1, "慢轮被记下来", f"slow={rk.stats.slow}")
+    check(rk.stats.timeouts == 0, "不再有 timeouts（字段保留恒 0）",
+          f"timeouts={rk.stats.timeouts}")
     latest = rk.latest()
-    check(latest is not None and latest["verdict"] == "uncertain",
-          "超时后 latest 是 uncertain，不是默认真人", str(latest))
-    check(latest is not None and "超时" in latest["note"], "超时原因写进 note")
-    # 线程还在跑时不应该再起一轮。同样是负向断言：这里只能"看一会儿"确认没新增，
-    # 不能用 wait_until（它等的是"发生了"，而我们要证明"没发生"）。
-    before = be.calls
-    for i in range(4):
-        rk.feed(b"t%d" % i)
-    await asyncio.sleep(0.05)
-    check(be.calls == before, "上一轮线程未结束时不再启动", f"calls={be.calls}")
+    check(latest is not None and latest["verdict"] == "ai",
+          "慢轮结论仍被采纳（不退回 uncertain）", str(latest))
+    check(latest is not None and latest["p_fake"] == 0.95, "慢轮分数原样保留", str(latest))
+    # 线程忙时新批次进队列，不并发。负向断言：只能说"看一会儿没并发"。
+    check(be.max_concurrent <= 1, "线程忙时不并发", f"max={be.max_concurrent}")
 
 
 async def case_escalation() -> None:

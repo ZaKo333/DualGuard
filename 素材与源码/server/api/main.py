@@ -617,13 +617,21 @@ async def ws_session(ws: WebSocket, token: str = Query(default="")) -> None:
 
     await ws.accept()
     sid = f"{client_ip}-{int(time.time())}-{len(LIVE)}"
+    _recheck = make_rechecker()
+    _audio_recheck = make_audio_rechecker()
+    # 让复核器知道自己是哪个会话的：客户端断线重连后，上一段画面跑完的结果
+    # 会带着旧 sid 回来，必须丢掉（B-4 验收第 4 条）。
+    if _recheck is not None and hasattr(_recheck, "set_session"):
+        _recheck.set_session(sid)
+    if _audio_recheck is not None and hasattr(_audio_recheck, "set_session"):
+        _audio_recheck.set_session(sid)
     ses = Session(
         sid,
         make_chain(),          # recheck 档需要每会话独立（绑定自己的复核器）
         FUSION_CFG,
         demo=DEMO,
-        recheck=make_rechecker(),
-        audio_recheck=make_audio_rechecker(),
+        recheck=_recheck,
+        audio_recheck=_audio_recheck,
         liveness=make_liveness_gate(),
     )
     LIVE[sid] = ses

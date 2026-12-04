@@ -932,7 +932,16 @@ class Session:
                     pass
             except Exception:  # noqa: BLE001
                 pass
-        # 音频复核任务如果还在跑，取消掉——否则会话关掉后线程还在算，白烧 CPU
+        # 复核器的常驻线程要一起收掉：会话关掉后它不该还在算上一段画面。
+        # （audio 的 _task 取消只是历史兼容分支，B-4 之后两边都走 worker.stop()。）
+        for name in ("recheck", "audio_recheck"):
+            rk = getattr(self, name, None)
+            fn = getattr(rk, "stop", None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001
+                    pass
         task = getattr(self.audio_recheck, "_task", None) if self.audio_recheck else None
         if task is not None and not task.done():
             try:
