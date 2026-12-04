@@ -39,6 +39,10 @@ def main() -> int:
                          "做闸门实验必须用它：NORMAL 会把视频缩进窗口，人脸跟着变小，"
                          "测出来的就不是原来那条片子的人脸像素了。")
     ap.add_argument("--fps", type=float, default=0.0, help="0=按视频原帧率")
+    ap.add_argument("--crop-h", type=int, default=0,
+                    help="居中裁一条高 N 像素的横带、保持 1:1（不缩放）。"
+                         "竖屏 1080×1920 放不进 1440 屏时用它：直接缩到 0.69 会把脸从 "
+                         "219px 缩到 150px，GenD 分数从 0.94 掉到 0.83，演示就判不出来了。")
     args = ap.parse_args()
 
     src = Path(args.video)
@@ -72,6 +76,10 @@ def main() -> int:
                 print("[FAIL] 视频读不出帧")
                 break
         h, w = frame.shape[:2]
+        if args.crop_h and h > args.crop_h:
+            # 1:1 居中裁横带：画面不变形、人脸像素不被缩小
+            y0 = (h - args.crop_h) // 2
+            frame = frame[y0:y0 + args.crop_h, :]
         if args.max_side and max(h, w) > args.max_side:
             k = args.max_side / max(h, w)
             frame = cv2.resize(frame, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
