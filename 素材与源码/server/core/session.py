@@ -857,6 +857,9 @@ class Session:
                         "patch_px": patch_px,
                         "lap_var": round(lap, 1),
                         "gated": bool(gated),
+                        # 24 §4.1 与 2号 的字段并集要求：这两个由判定头自己给出
+                        "latency_ms": round(float(g.get("latency_ms") or 0.0), 1),
+                        "head_version": str(getattr(generated_head, "HEAD_VERSION", "") or ""),
                     }
                     self._last_generated = face_payload["generated"]
                     # 命中（且没被闸门挡）→ 记一笔，融合层据此抬到「可疑」。
