@@ -190,16 +190,29 @@ def main() -> int:
         rk_runs = int((recheck or {}).get("runs") or 0)
         rk_ok = int((recheck or {}).get("ok") or 0)
         rk_bad = int((recheck or {}).get("invalid") or 0)
-        rk_to = int((recheck or {}).get("timeouts") or 0)
+        # B-4 之后 `timeouts` 恒 0（不再掐线程），健康口径改为：
+        #   slow 占比高 = 上游偏慢；dropped>0 = 队列被顶掉（批次跟不上，会丢结论）。
+        # 还按 timeouts>0 判故障的话，永远是"健康"，真出问题看不见。
+        rk_slow = int((recheck or {}).get("slow") or 0)
+        rk_drop = int((recheck or {}).get("dropped") or 0)
+        rk_stale = int((recheck or {}).get("dropped_stale") or 0)
+        slow_ratio = (rk_slow / rk_runs) if rk_runs else 0.0
         if not recheck:
             add(WARN, "复核器", "无统计（还没跑过一轮）")
         elif rk_runs and not rk_ok:
             add(WARN, "复核器",
-                f"{rk_runs} 轮 0 成功（invalid {rk_bad} / timeout {rk_to}）—— "
-                "invalid 多是送去的人脸太小（<160px）或画面没人脸，timeout 是上游太慢；"
+                f"{rk_runs} 轮 0 成功（invalid {rk_bad} / slow {rk_slow} / dropped {rk_drop}）—— "
+                "invalid 多是送去的人脸太小（<160px）或画面没人脸；"
+                "slow 是上游比预算慢（结论仍采纳，但会晚到）；"
                 "界面会一直「等待复核」")
+        elif slow_ratio > 0.5 or rk_drop > 0:
+            add(WARN, "复核器",
+                f"{rk_runs} 轮里慢轮 {rk_slow}（{slow_ratio:.0%}）、丢弃 {rk_drop}、"
+                f"跨会话作废 {rk_stale} —— 上游偏慢，结论会迟；分数仍是有效的")
         else:
-            add(OK, "复核器", json.dumps(recheck, ensure_ascii=False))
+            add(OK, "复核器",
+                f"{rk_runs} 轮 / 成功 {rk_ok} / invalid {rk_bad} / "
+                f"慢轮 {rk_slow} / 丢弃 {rk_drop} / 作废 {rk_stale}")
         hwnd, why = args.hwnd, ""
         if not hwnd:
             hwnd, why = _pick_window()
