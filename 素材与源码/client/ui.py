@@ -1079,10 +1079,14 @@ class MainWindow(QMainWindow):
             # 否则用户会把"证据不足"读成"对方很干净"
             sub += f" · 画面{s.degrade_name}，分数已下调"
         if s.small_face:
-            # 两档分开说：<90px 是"根本看不清"，90~159px 是"偏小、分数只能当参考"。
-            # 不分档的话，用户会对 120px 的 0.9 和 60px 的 0.9 一视同仁。
+            # 三档分开说：<90px 是"根本看不清"，90~130px 是"算了分但不参与判定"，
+            # 130~159px 是"偏小、分数只能当参考"。不分档的话，用户会对 120px 的
+            # 0.9 和 60px 的 0.9 一视同仁。
             if s.face_tier == "too_small" or (s.face_px and s.face_px < 90):
                 sub += f" · 人脸仅 {s.face_px}px，分辨率过低，判定不可靠"
+            elif s.face_tier == "reference":
+                # T12：分数照显示，但明确告诉用户它没进融合、不会触发告警
+                sub += f" · 人脸 {s.face_px}px < 130px，仅供参考（不参与判定）"
             else:
                 sub += f" · 人脸 {s.face_px}px 偏小，仅供参考"
         if s.static_s >= 3.0:

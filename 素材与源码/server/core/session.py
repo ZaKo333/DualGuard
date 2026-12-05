@@ -46,6 +46,50 @@ from .recheck import Rechecker
 #   不是不能判，是判错的代价更高。
 SMALL_FACE_PX = 90
 TINY_FACE_PX = 160
+# 130px：**参与告警**的下限（T12，2026-12-05）。
+#
+# 为什么在 90/160 之外还要一条 130：2026-12-04 真机里同一个人在
+#   face_px 113~133 → p 0.24~0.47
+#   face_px 151     → p 0.86（三批 0.861/0.832/0.770，中位 0.83，×0.9 就 0.75 ≥ 0.70 → 误报"高危"）
+# 分数与"脸在画面里多大"强相关，而且方向和离线标定相反：100~130px 是我方复检
+# 裁剪把脸放大后的**插值结果**，模型看到的是"被平滑过的脸"，正好与"合成脸"同向。
+# 90~130px 这段的证据不足以推翻一个人，所以保留分数（界面仍显示）但**不进融合、
+# 不投票、不告警**——宁可不判，也不能拿放大后的糊脸给人扣帽子。
+# 130~159 仍参与判定（沿用 TINY_FACE_PX 的"偏小、仅供参考"），因为那段是客户端
+# 原生像素、没有放大插值，实测真人落在 0.2~0.5 的常态区间。
+ALARM_MIN_FACE_PX = 130
+
+
+def face_tier(face_px: int) -> str:
+    """人脸短边 → 证据等级（界面文案与服务端判定共用这套边界）。
+
+    - `too_small`  < 90   ：不判（插值糊块，任何分数都不算证据）
+    - `reference`  90~129 ：仍算分、仍显示，但不进融合、不投票、不告警（T12）
+    - `small`      130~159：参与判定，界面提示"偏小、仅供参考"
+    - `ok`         >=160  ：正常
+    """
+    try:
+        px = int(face_px)
+    except (TypeError, ValueError):
+        return "unknown"
+    if px <= 0:
+        return "unknown"
+    if px < SMALL_FACE_PX:
+        return "too_small"
+    if px < ALARM_MIN_FACE_PX:
+        return "reference"
+    if px < TINY_FACE_PX:
+        return "small"
+    return "ok"
+
+
+def should_vote(face_px: int) -> bool:
+    """这一帧的人脸尺寸够不够格参与投票/告警（T12）。
+
+    只有 `reference` 与 `too_small` 两档被挡：前者算分但不投票（放大插值出来的糊脸），
+    后者根本不判。`small`(130~159) 仍投票——那段是原生像素，真人常态就在 0.2~0.5。
+    """
+    return face_tier(face_px) in ("small", "ok")
 
 
 @dataclass
@@ -68,6 +112,9 @@ class SessionStats:
     grades: dict = field(default_factory=lambda: {0: 0, 1: 0, 2: 0})
     # 人脸过小的帧数：这些帧的分数只能当参考，不能当结论
     small_face_frames: int = 0
+    # 落在 90~130px 的帧数（T12）：算了分但没进融合、没投票、没告警。
+    # 与 small_face_frames 分开记：那个数包含 130~159，这个只统计"被挡在告警之外"的。
+    reference_frames: int = 0
     # 脸太小以致于判不了退化档位的帧数（既不算清晰也不算被磨皮）
     grade_skipped: int = 0
     # 被"定点锐化"处理过的帧数。锐化改的是输入分布，这些帧的分与原始分不可比，
@@ -104,6 +151,7 @@ class SessionStats:
             "degraded_ratio": (round((self.grades.get(1, 0) + self.grades.get(2, 0))
                                      / max(1, sum(self.grades.values())), 3)),
             "small_face_frames": self.small_face_frames,
+            "reference_frames": self.reference_frames,
             "grade_skipped": self.grade_skipped,
             "static_frames": self.static_frames,
             # 被定点锐化过的帧。锐化改的是输入分布，这些帧的分与原始分不可比，
@@ -221,6 +269,9 @@ class Session:
         # 有状态后端（时序支路）要的两样东西：会话内单调递增的帧号，以及"上一帧被丢过"的标记。
         self._face_idx = 0
         self._gap_pending = False
+        # T12：已经为哪些复核轮次打过"参考档不投票"的日志。只用于日志去重，
+        # 不影响判定；超过 200 条就整体清空（长会话不必精确保留历史）。
+        self._ref_vote_logged: set[int] = set()
         # 画面静止秒数：客户端在缩放之前量 64x64 灰度帧间差，静止越久越大。
         # 它是"物理事实"而不是模型猜测，所以单独一条判决轴（见 fusion.update 的 static_s）。
         self._static_s = 0.0
@@ -710,6 +761,9 @@ class Session:
             else:
                 region_img, face_px = region
                 quality = estimate_degradation(region_img, face_px)
+                # 投票时要按"这一帧的人脸有多大"决定能不能参与告警（T12），
+                # 所以把人脸短边塞进 quality 一起带去：`gate.offer` 只收 quality。
+                quality["face_px"] = int(face_px)
                 self.stats.grades[quality["grade"]] = self.stats.grades.get(quality["grade"], 0) + 1
         except Exception as e:  # noqa: BLE001
             # 量不出来就当没量到：quality 保持 None，下游一律按"未知"处理，不假装清晰
@@ -791,18 +845,19 @@ class Session:
                 face_px = 0
             if face_px:
                 face_payload["quality"]["face_px"] = face_px
-                # 两档：低于 90 说"判定不可靠"，90~159 说"偏小、仅供参考"。
+                # 四档（T12 起）：too_small(<90) / reference(90~129) /
+                # small(130~159) / ok(>=160)。边界只在这一个函数里定义，
                 # 前端拿 tier 决定文案，免得两边各自写一套阈值。
-                if face_px < SMALL_FACE_PX:
+                tier = face_tier(face_px)
+                face_payload["quality"]["face_tier"] = tier
+                if tier in ("too_small", "reference", "small"):
                     face_payload["quality"]["small_face"] = True
-                    face_payload["quality"]["face_tier"] = "too_small"
                     self.stats.small_face_frames += 1
-                elif face_px < TINY_FACE_PX:
-                    face_payload["quality"]["small_face"] = True
-                    face_payload["quality"]["face_tier"] = "small"
-                    self.stats.small_face_frames += 1
-                else:
-                    face_payload["quality"]["face_tier"] = "ok"
+                if tier == "reference":
+                    # 只参考：分数照给（界面能看到"模型怎么看"），但不进融合、
+                    # 不投票、不告警。见 ALARM_MIN_FACE_PX 的注释。
+                    face_payload["quality"]["reference_only"] = True
+                    self.stats.reference_frames += 1
             # 回传帧号，方便对着客户端日志核对"这一分是哪一帧的"
             face_payload["frame_idx"] = meta.get("frame_idx")
         self._maybe_demo(face_payload, frm.seq)
@@ -911,8 +966,24 @@ class Session:
             if latest is not None and latest.get("p_fake") is not None:
                 val = self._smooth_face(latest)
                 self._last_spsl = latest.get("spsl")
-                self.gate.offer("face", int(latest.get("round_id", 0)),
-                                val, time.time(), quality)
+                # T12：90~130px 的结论只参考，不进融合、不投票、不告警。
+                # 依据见 ALARM_MIN_FACE_PX：这段分数是我方复检裁剪插值放大出来的，
+                # 真人 113~133px 时能被推到 0.86，直接投票就是拿糊脸给人扣帽子。
+                face_px_now = int(meta.get("face_px") or 0)
+                if face_px_now and not should_vote(face_px_now):
+                    rid = int(latest.get("round_id", 0))
+                    if rid not in self._ref_vote_logged:
+                        self._ref_vote_logged.add(rid)
+                        if len(self._ref_vote_logged) > 200:
+                            self._ref_vote_logged.clear()
+                        print(
+                            f"[vote] 轮次 {rid} 不参与告警：人脸 {face_px_now}px "
+                            f"< {ALARM_MIN_FACE_PX}px（参考档，p={val:.3f} 仍显示）",
+                            flush=True,
+                        )
+                else:
+                    self.gate.offer("face", int(latest.get("round_id", 0)),
+                                    val, time.time(), quality)
         self._tick_vote(quality)
         self.stats.latency_ms.append((time.perf_counter() - t0) * 1000)
         return score_message(
