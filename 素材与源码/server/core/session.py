@@ -92,6 +92,49 @@ def should_vote(face_px: int) -> bool:
     return face_tier(face_px) in ("small", "ok")
 
 
+# ---------------------------------------------------------------- 尖峰抑制（T13）
+#
+# 靶子：3号 的 p08 排查 —— 同一个人 18 帧里 3 帧（手挡脸、框错位）过 +0.7，
+# 其余 15 帧都低；2号 把这类叫"模式 B：补丁里是看起来像脸的非脸"，
+# 闸门抓不到（同一个检测器在补丁里重复同样的错误，换框 0 帧），只能靠时间维度的记忆。
+#
+# 规则（只在"刚从真人跳上去"时按一下，不是"30 秒内有过真人就一律不投"）：
+#   本轮 p ≥ spike_enter_p，且
+#   窗口内存在过真人结论（p ≤ exit_p），且
+#   相对上一轮涨幅 ≥ spike_min_jump
+#   → 判为尖峰：本轮不投票，记 spike_suppressed。
+# 这样真正的换脸切换（干净切换、没有"刚从真人跳上来"的形状）不受影响；
+# 而单帧 3.5 分的跳变会被吃掉——它本来就是框错位，不是画面变了。
+SPIKE_WINDOW_S = 30.0
+SPIKE_MIN_JUMP = 0.25
+SPIKE_ENTER_P = 0.75
+
+
+def is_spike(hist: list[tuple[float, float]], p_now: float, now: float,
+             window_s: float = SPIKE_WINDOW_S, min_jump: float = SPIKE_MIN_JUMP,
+             enter_p: float = SPIKE_ENTER_P, exit_p: float = 0.50) -> bool:
+    """这一轮是不是"框错位型尖峰"。`hist` 是 `[(t, p), ...]`（时间升序，不含本轮）。
+
+    三条同时满足才算尖峰；任何一条不满足都说明证据形态不像"手挡脸"，
+    宁可让它正常投票（漏掉一次误报，比压掉一次真检出便宜）。
+    """
+    try:
+        p = float(p_now)
+    except (TypeError, ValueError):
+        return False
+    if p < enter_p:
+        return False
+    # 窗口内有过"真人结论"
+    recent = [(t, v) for t, v in hist if now - t <= window_s]
+    if not any(v <= exit_p for _, v in recent):
+        return False
+    # 相对上一轮的涨幅（没有上一轮就不算尖峰：第一次就给高分是真信号）
+    prev = [v for _, v in recent][-1] if recent else None
+    if prev is None:
+        return False
+    return (p - float(prev)) >= min_jump
+
+
 @dataclass
 class SessionStats:
     sid: str = ""
@@ -115,6 +158,8 @@ class SessionStats:
     # 落在 90~130px 的帧数（T12）：算了分但没进融合、没投票、没告警。
     # 与 small_face_frames 分开记：那个数包含 130~159，这个只统计"被挡在告警之外"的。
     reference_frames: int = 0
+    # 被尖峰抑制挡下的复核轮数（T13）：形似"手挡脸/框错位"的单轮跳变。
+    spike_suppressed: int = 0
     # 脸太小以致于判不了退化档位的帧数（既不算清晰也不算被磨皮）
     grade_skipped: int = 0
     # 被"定点锐化"处理过的帧数。锐化改的是输入分布，这些帧的分与原始分不可比，
@@ -152,6 +197,7 @@ class SessionStats:
                                      / max(1, sum(self.grades.values())), 3)),
             "small_face_frames": self.small_face_frames,
             "reference_frames": self.reference_frames,
+            "spike_suppressed": self.spike_suppressed,
             "grade_skipped": self.grade_skipped,
             "static_frames": self.static_frames,
             # 被定点锐化过的帧。锐化改的是输入分布，这些帧的分与原始分不可比，
@@ -272,6 +318,9 @@ class Session:
         # T12：已经为哪些复核轮次打过"参考档不投票"的日志。只用于日志去重，
         # 不影响判定；超过 200 条就整体清空（长会话不必精确保留历史）。
         self._ref_vote_logged: set[int] = set()
+        # T13：最近若干轮的 (时间, p_fake)，用于判"框错位型尖峰"。
+        # 只留 40 条（interval 3s 时约 2 分钟），超过就不是"短时记忆"了。
+        self._round_hist: deque = deque(maxlen=40)
         # 画面静止秒数：客户端在缩放之前量 64x64 灰度帧间差，静止越久越大。
         # 它是"物理事实"而不是模型猜测，所以单独一条判决轴（见 fusion.update 的 static_s）。
         self._static_s = 0.0
@@ -628,6 +677,16 @@ class Session:
         return cls._cropper
 
     @classmethod
+    def _patch_has_face(cls, img) -> bool:
+        """这块补丁里有没有脸（T13 模式 A 闸门）。
+
+        用同一个 YuNet，但**只试正立**：这里判的是"存在性"，四朝向轮转会显著抬高
+        把噪声/渐变框成脸的概率，而这道闸门的意义恰恰是"宁可不认"。
+        成本约 5~6ms，每 6 帧一次。
+        """
+        return cls._face_cropper().detect(img, None, try_rotations=False) is not None
+
+    @classmethod
     def _recheck_frame(cls, img, meta: dict, payload: bytes) -> bytes:
         """给人脸复核器准备一帧：裁出正脸并放大（优先用客户端给的 face_box）。
 
@@ -882,6 +941,20 @@ class Session:
                 # 3 号 的标定集是 399px 补丁（真人 max −5.01 / 生成 min +5.05），
                 # 补丁一旦掉到 160 以下就落进外推区，分数不可信。
                 gated = patch_px < self._gen_min_patch or lap < self._gen_min_lap
+                # 模式 A 闸门（T13 第一步，2026-12-05）：补丁里**根本没有脸**时不下结论。
+                # 3号 的对照组：真人画面角落/平灰/白噪声/低幅噪声/渐变，判定头给 +3.8~+6.7
+                # （全过阈值），加"补丁内再检一次脸"后 5/5 变 not_supported。
+                # 他明确要求用"再检脸"这个动作本身，不要用宽高比/亮度代理量
+                # （那五个样本都是 1:1、亮度 0~210 都有，代理量分不开）。
+                # 只试正立：这里判的是"存在性"，四朝向会显著抬高把噪声框成脸的概率。
+                no_face = False
+                if not gated:
+                    try:
+                        no_face = self._patch_has_face(img) is False
+                    except Exception as exc:  # noqa: BLE001
+                        # 检脸本身出错时不要因此否掉证据，按"有脸"处理并记一笔
+                        self.stats.last_error = f"patch facecheck: {exc}"
+                    gated = no_face
                 # **必须走线程池**：3 号 实测这个头在 CPU EP 上满载 377~800ms（空载 260ms），
                 # 在事件循环里同步调会把整条链（含复核 6s 预算）压出队。
                 # 超时按 3 号 建议给 0.8s：8 线程下中位 377 / 最差 404ms，留一倍余量即可；
@@ -912,6 +985,7 @@ class Session:
                         "patch_px": patch_px,
                         "lap_var": round(lap, 1),
                         "gated": bool(gated),
+                        "gate": ("patch_no_face" if no_face else "size" if gated else ""),
                         # 24 §4.1 与 2号 的字段并集要求：这两个由判定头自己给出
                         "latency_ms": round(float(g.get("latency_ms") or 0.0), 1),
                         "head_version": str(getattr(generated_head, "HEAD_VERSION", "") or ""),
@@ -931,7 +1005,8 @@ class Session:
                         f"state={state} patch_px={patch_px} "
                         f"lap_var={lap:.1f} ms={float(g.get('latency_ms') or 0):.0f} "
                         f"mode={generated_head.MODE} thr={thr:.2f}"
-                        + ("（闸门：补丁过小/过糊，不下结论）" if gated else ""),
+                        + ("（闸门：补丁内检不到脸，不下结论）" if no_face
+                           else "（闸门：补丁过小/过糊，不下结论）" if gated else ""),
                         flush=True,
                     )
             except Exception as exc:          # 证据算不出来不该影响主链路
@@ -981,9 +1056,26 @@ class Session:
                             f"< {ALARM_MIN_FACE_PX}px（参考档，p={val:.3f} 仍显示）",
                             flush=True,
                         )
+                    # 参考档的分数也进历史：它是"模型当时怎么说"的事实，
+                    # 后面若从 0.3 跳到 0.8，尖峰判据需要这个起点。
+                    self._round_hist.append((time.time(), val))
+                elif is_spike(list(self._round_hist), val, time.time(),
+                              exit_p=float(self.fuser.cfg.exit_p)):
+                    # T13：形似"手挡脸/框错位"的单轮跳变 —— 30 秒内判过真人、
+                    # 这一轮突然跳上去 0.25 以上，按尖峰处理，不投票。
+                    rid = int(latest.get("round_id", 0))
+                    self.stats.spike_suppressed += 1
+                    print(
+                        f"[vote] 轮次 {rid} 尖峰抑制：p={val:.3f}，"
+                        f"30s 内有过真人结论且本轮跳升 ≥{SPIKE_MIN_JUMP:.2f}"
+                        f"（疑似框错位/手挡脸，本轮不计）",
+                        flush=True,
+                    )
+                    self._round_hist.append((time.time(), val))
                 else:
                     self.gate.offer("face", int(latest.get("round_id", 0)),
                                     val, time.time(), quality)
+                    self._round_hist.append((time.time(), val))
         self._tick_vote(quality)
         self.stats.latency_ms.append((time.perf_counter() - t0) * 1000)
         return score_message(

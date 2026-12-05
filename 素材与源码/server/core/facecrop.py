@@ -92,8 +92,14 @@ class FaceCropper:
                 self._failed = f"{type(e).__name__}: {e}"
             return self._det
 
-    def detect(self, img: np.ndarray, box: tuple[int, int, int, int] | None = None):
-        """在 box 范围内（或整图）找最大的脸，返回原图坐标 (x, y, w, h) 或 None。"""
+    def detect(self, img: np.ndarray, box: tuple[int, int, int, int] | None = None,
+               try_rotations: bool = True):
+        """在 box 范围内（或整图）找最大的脸，返回原图坐标 (x, y, w, h) 或 None。
+
+        `try_rotations=False` 时只试正立。用于"这块补丁里到底有没有脸"这类**判存在**
+        的场景（T13 的模式 A 闸门）：补丁可能只是噪声/渐变/手，四个朝向都试会显著
+        抬高把噪声框成脸的概率，而这里要的恰恰是"宁可不认"。
+        """
         det = self._ensure()
         if det is None or img is None or img.size == 0:
             return None
@@ -103,7 +109,7 @@ class FaceCropper:
         w0 = max(1, min(int(w0), img.shape[1] - x0))
         h0 = max(1, min(int(h0), img.shape[0] - y0))
         roi = img[y0:y0 + h0, x0:x0 + w0]
-        faces = self._detect_any(roi)
+        faces = self._detect_any(roi) if try_rotations else self._detect_once(roi)
         if not faces:
             return None
         best = max(faces, key=lambda f: float(f[2]) * float(f[3]))
