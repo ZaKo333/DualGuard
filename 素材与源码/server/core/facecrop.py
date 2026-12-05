@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import tempfile
 import threading
@@ -149,6 +150,15 @@ class FaceCropper:
     def crop(self, img: np.ndarray, box=None) -> np.ndarray | None:
         """裁一张方形正脸图并缩放到 out_size（上游要 224×224）。"""
         rect = self.detect(img, box)
+        if rect is None and box is not None and os.getenv("SHENYING_FACECROP_NO_FALLBACK") != "1":
+            # 模块开头那段注释写着"检不出就自己找一张最大的脸"，但这步一直没实现：
+            # 客户端给的 face_box 是**相对 ROI 的缩放后坐标**，和当时的 max_width 绑定，
+            # 换个配置或老版本客户端就对不上，框里检不出 → 直接 None → 上游 2102。
+            # 现场表现是"主链路认为脸不小（faces_too_small=0），复核却 94%~100% 空转"。
+            # 兜底成本约 6ms，比空转一整夜便宜。
+            #
+            # 那个环境变量只用于复现"修复前"的统计（A/B 对照），生产环境不要设。
+            rect = self.detect(img, None)
         if rect is None:
             return None
         x, y, w, h = rect
