@@ -178,11 +178,15 @@ class LatestOnlyWorker:
     def _deliver(self, payload: Any, result: Any, error: BaseException | None, elapsed: float) -> None:
         loop = self._loop
         if loop is None or loop.is_closed():
+            # 没有事件循环（脚本/探针/桌宠常驻线程）时直接在 worker 线程里回调。
+            # 之前这里直接 return，结果就是"轮次在跑、latest() 永远是 None"——
+            # tool 侧联调时表现为 thinking 必然超时，而 stats.runs 又是 0，极难查。
+            self._invoke(payload, result, error, elapsed)
             return
         try:
             loop.call_soon_threadsafe(self._invoke, payload, result, error, elapsed)
         except RuntimeError:  # 循环在 call_soon_threadsafe 与真正执行之间关了
-            return
+            self._invoke(payload, result, error, elapsed)
 
     def _invoke(self, payload: Any, result: Any, error: BaseException | None, elapsed: float) -> None:
         try:

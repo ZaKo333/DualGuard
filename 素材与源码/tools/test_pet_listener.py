@@ -137,6 +137,18 @@ def main() -> int:
     rk2._latest = {"round_id": 9, "p_fake": "0.9"}
     check("字符串不出结论", pl4.poll(now=502.0) is None)
 
+    print("\n== poll 必须驱动复核器开轮 ==")
+    # 真机踩过：只 feed 不 maybe_start，轮次永远跑不起来、thinking 必然超时，
+    # 而 stats.runs 又是 0，看着像"麦克风没声音"。
+    rk3 = FakeRechecker()
+    pl5 = PetListener(rk3)
+    pl5.note_utterance(FakeUtt(pcm, "驱动测试"), now=600.0)
+    before = rk3.starts
+    pl5.poll(now=600.5)
+    check("poll 调了一次 maybe_start", rk3.starts == before + 1, f"starts={rk3.starts}")
+    pl5.poll(now=601.0)
+    check("之后继续驱动", rk3.starts == before + 2, f"starts={rk3.starts}")
+
     print(f"\n结果：{PASS} 通过 / {FAIL} 失败")
     return 0 if FAIL == 0 else 1
 

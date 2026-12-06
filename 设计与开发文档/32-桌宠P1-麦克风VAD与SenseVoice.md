@@ -142,6 +142,32 @@ AI→「这句话像是合成的」/ 空文本→「没听清，再说一次？�
 **未完成的端到端**：用扬声器播语音触发 VAD 太弱（真人说话能过 0.35、喇叭回放过不了），
 所以"真人说一句 → 拿到 voice_p → 出 alert/listening"这条还没在真机上跑通，等人说话。
 
+### 八点一、联调时挖出来的三个真 bug（都不是"麦克风没声音"）
+
+第一次把 `PetListener` 接到真麦克风上，现象是：切句正常、转写正常、`thinking` 正常，
+然后**永远超时**成「这句没结论」，`audio_recheck.stats.runs` 是 0。查下来三层：
+
+| # | 症状 | 真因 | 修法 |
+|---|---|---|---|
+| 1 | `runs` 恒 0 | `feed()` 只往环形缓冲塞样本，"要不要现在跑一批"由 `maybe_start()` 决定；服务端是每个音频包调一次，`PetListener.poll()` 里根本没调 | `poll()` 开头调 `rechecker.maybe_start()`（`getattr` 兜底，异常不炸） |
+| 2 | `runs` 涨了但 `latest()` 永远是 None | `LatestOnlyWorker._deliver()` 在没有 asyncio 循环时直接 `return`——脚本/桌宠常驻线程没有 loop，结果被丢掉 | 无 loop 时改为在 worker 线程里直接 `_invoke()`；`call_soon_threadsafe` 抛 `RuntimeError` 也回落到直接调用 |
+| 3 | `runs 1 / ok 0 / invalid 1`，note 写 `HTTP 403 缺少或错误的 X-API-Key` | 后端在 **import 期**就把 key 定死；`make_audio_rechecker()` 里再补环境已经晚了 | `server/api/main.py` 新增 `_ensure_upstream_keys()`（从 `secrets.bat` 读 `*_KEY` 塞进环境），并在 `CFG = load_cfg()` **之前**调用 |
+
+修完实测（用 `out/speech_real_16k.wav` 5.12 秒真人语音喂进去）：
+
+```
+→ thinking  [info  ] 听到了，正在判…
+[audio] 轮次 1 p=0.0092 flat=0.7446 phase=0.0993 hf=0.0149 → vocoder_like
+→ listening [info  ] 这句是真人说的
+2.2s 出结论   stats runs 1 ok 1 invalid 0 p50 2137.3
+```
+
+`tools/test_pet_listener.py` 补了一条回归（**poll 必须驱动复核器开轮**），现 **33/33**；
+`run_tests` 绿 **30 / 跳过 1 / 共 31**。
+
+三个 bug 的共同点：**它们都不报错**，只是"没结果"。所以联调时第一件事应该是看
+`stats.runs / ok / invalid`，而不是怀疑麦克风。
+
 ## 九、下一步（P3 与桌面形态）
 
 **tropa 要 4.04s（64600 样本）定长窗**，一句短话喂不满。所以 P2 的链路是：

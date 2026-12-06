@@ -123,6 +123,17 @@ class PetListener:
         """周期调用（100~500ms）：取复核结果、处理回落。"""
         now = time.time() if now is None else now
 
+        # 0) 驱动复核器开轮：feed() 只往缓冲里塞样本，「要不要现在跑一批」由
+        #    maybe_start() 决定（服务端是每个音频包调一次）。少了这一步，
+        #    runs 永远是 0、thinking 必然超时——第一次联调就栽在这里。
+        if self.rechecker is not None:
+            try:
+                starter = getattr(self.rechecker, "maybe_start", None)
+                if callable(starter):
+                    starter()
+            except Exception:                                    # noqa: BLE001
+                pass
+
         # 1) 告警到点回落
         if self._alert_until and now >= self._alert_until:
             self._alert_until = 0.0

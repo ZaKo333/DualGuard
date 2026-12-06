@@ -22,13 +22,17 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
+import re
+import sys
 import time
 from collections import defaultdict
 from pathlib import Path
 
 import yaml
 from fastapi import Body, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from server.core.audio_recheck import (
     AudioRechecker,
@@ -43,8 +47,34 @@ from server.core.session import Session
 from server.core.viewfilter import ViewFilter
 from shared.protocol import PROTOCOL_VERSION, Frame, MsgType, score_message
 
-ROOT = Path(__file__).resolve().parents[2]
+if getattr(sys, "frozen", False):
+    # 打包后（PyInstaller）：configs/ 与 secrets.bat 放 exe 同级目录，可编辑；
+    # 静态网页在 sys._MEIPASS（只读）。
+    ROOT = Path(sys.executable).resolve().parent
+else:
+    # 源码运行：ROOT = 素材与源码/
+    ROOT = Path(__file__).resolve().parents[2]
 CFG_PATH = ROOT / "configs" / "server.yaml"
+
+
+def _ensure_upstream_keys() -> None:
+    """没走 svc_host 的场合（脚本/探针/桌宠单独起），把 secrets.bat 里的上游 key 读进环境。
+
+    服务端正常启动时 `svc_host.py` 已经把 `secrets.bat` 的变量注入了，这里不会生效；
+    但 `tools/probe_mic_asr.py`、`tools/mic_cue.py` 这类脚本自己 `make_*_rechecker()` 时
+    环境是空的，上游会回 `403 缺少或错误的 X-API-Key`——排查时很像"上游没起"。
+    """
+    if os.environ.get("SHENYING_RECHECK_KEY") and os.environ.get("SHENYING_AUDIO_RECHECK_KEY"):
+        return
+    secrets = ROOT / "secrets.bat"
+    if not secrets.exists():
+        return
+    try:
+        text = secrets.read_text(encoding="gbk", errors="ignore")
+    except OSError:
+        return
+    for m in re.finditer(r"set\s+\"?([A-Z0-9_]+_KEY)=([^\s\"]+)", text):
+        os.environ.setdefault(m.group(1), m.group(2))
 
 
 def load_cfg() -> dict:
@@ -132,6 +162,9 @@ def load_cfg() -> dict:
     return cfg
 
 
+# 必须在建后端之前：脚本侧（探针/桌宠）没有 svc_host 注入环境，
+# 后端在 import 期就把 key 定死了，晚一步补环境也来不及。
+_ensure_upstream_keys()
 CFG = load_cfg()
 FACE_CFG = CFG.get("face", {}) or {}
 FACE = build_face_chain(FACE_CFG)
@@ -165,6 +198,7 @@ RECHECK_BACKEND = _build_recheck_backend()
 
 def make_rechecker() -> Rechecker | None:
     """每会话一个复核器；后端不可用时不创建，省掉后台 task。"""
+    _ensure_upstream_keys()
     if not RECHECK_BACKEND.available:
         return None
     return Rechecker(
@@ -201,6 +235,7 @@ AUDIO_RECHECK_BACKEND = _build_audio_recheck_backend()
 
 def make_audio_rechecker() -> AudioRechecker | None:
     """每会话一个：环形缓冲、触发节奏都是会话私有的。"""
+    _ensure_upstream_keys()
     if not AUDIO_RECHECK_BACKEND.available:
         return None
     return AudioRechecker(
@@ -730,3 +765,23 @@ async def ws_session(ws: WebSocket, token: str = Query(default="")) -> None:
         VIEW_FILTER.forget(sid)
         await _broadcast_session("close", sid, snap)
         del RECENT[:-50]
+
+
+# ---------------------------------------------------------------------------
+# 静态前端托管（前端整合V3 web + ui）。必须挂在所有 API/WS 路由之后，否则
+# 挂到 "/" 的 StaticFiles 会吞掉 /api/* 与 /ws/*。源码模式从项目根的
+# 前端整合V3 读；打包模式从 _MEIPASS 里的 web/ ui/ 读。
+# ---------------------------------------------------------------------------
+def _webui_dirs() -> tuple[Path, Path]:
+    if getattr(sys, "frozen", False):
+        mei = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+        return mei / "web", mei / "ui"
+    proj = ROOT.parent  # 项目根（前端整合V3 与 素材与源码 同级）
+    return proj / "前端整合V3" / "web", proj / "前端整合V3" / "ui"
+
+
+_WEB_DIR, _UI_DIR = _webui_dirs()
+if _UI_DIR.is_dir():
+    app.mount("/ui", StaticFiles(directory=str(_UI_DIR), html=True), name="webui-ui")
+if _WEB_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=str(_WEB_DIR), html=True), name="webui")
