@@ -493,6 +493,79 @@ async def sessions() -> dict:
     return {"live": [s.summary() for s in LIVE.values()], "recent": RECENT[-10:]}
 
 
+# ------------------------------------------------------------------ 桌宠事件
+# 桌宠（麦克风 + VAD + ASR + 诈骗三层）跑在用户机器的桌宠进程里。它把 PetEvent
+# POST 到这里，前端只订阅 8000——桌宠重启不影响前端，前端也不用认识两个端口。
+# 音频不经过这里（留在桌宠进程内存里），这里只有结论。
+
+from server.core.pet_hub import PetHub  # noqa: E402
+
+PET = PetHub()
+PET_VIEWERS: set[WebSocket] = set()
+PET_IP_COUNT: dict[str, int] = {}
+
+
+@app.post("/api/pet/event")
+async def pet_event(body: dict = Body(...)) -> dict:
+    """桌宠推一条事件（幂等：重复推同一条只是又记一条历史）。"""
+    rec = PET.update(body)
+    if PET_VIEWERS:
+        text = json.dumps({"type": "pet", **rec}, ensure_ascii=False)
+        for ws in list(PET_VIEWERS):
+            try:
+                await ws.send_text(text)
+            except Exception:  # noqa: BLE001
+                PET_VIEWERS.discard(ws)
+    return {"ok": True, "received_at": rec["received_at"]}
+
+
+@app.get("/api/pet/state")
+async def pet_state() -> dict:
+    """最新一份（含 age_s / stale）。前端轮询也够用，2 秒一次不会有压力。"""
+    return PET.snapshot()
+
+
+@app.get("/api/pet/history")
+async def pet_history(n: int = 20) -> dict:
+    return {"items": PET.history(n)}
+
+
+@app.websocket("/ws/pet")
+async def ws_pet(ws: WebSocket, token: str = Query(default="")) -> None:
+    """桌宠事件订阅：连上先收 hello + latest，之后每条事件推一次。"""
+    client_ip = ws.client.host if ws.client else "?"
+    if not _authorized(ws):
+        await ws.close(code=4401, reason="bad token")
+        return
+    if PET_IP_COUNT.get(client_ip, 0) >= 2:
+        await ws.close(code=4429, reason="too many pet viewers from this ip")
+        return
+    await ws.accept()
+    PET_VIEWERS.add(ws)
+    PET_IP_COUNT[client_ip] = PET_IP_COUNT.get(client_ip, 0) + 1
+    try:
+        await ws.send_text(json.dumps({
+            "type": "hello", "protocol": PROTOCOL_VERSION,
+            "statuses": ["idle", "listening", "thinking", "alert", "educate", "error"],
+            "viewers": len(PET_VIEWERS),
+        }, ensure_ascii=False))
+        # 先给一份最新的：桌宠可能安静很久，"待机"本身也是有效状态
+        await ws.send_text(json.dumps({"type": "pet", **PET.snapshot()},
+                                      ensure_ascii=False))
+        while True:
+            msg = await ws.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+            # 只读订阅：收到什么都不处理
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:  # noqa: BLE001
+        print(f"[pet] ws error {client_ip}: {type(e).__name__}: {e}")
+    finally:
+        PET_VIEWERS.discard(ws)
+        PET_IP_COUNT[client_ip] = max(0, PET_IP_COUNT.get(client_ip, 1) - 1)
+
+
 # ------------------------------------------------------------------ 活体 REST
 # 浏览器够不到 /ws/session 的私有帧通道，所以把三件套以 REST 透传；
 # 上游的 X-API-Key 由服务端注入，前端永远不接触密钥。

@@ -1,0 +1,96 @@
+# -*- coding: utf-8 -*-
+"""桌宠事件的汇聚点：`PetEvent` 从这里出去给前端。
+
+## 为什么放在服务端而不是桌宠进程里
+
+桌宠（麦克风 + VAD + ASR + 三条规则）跑在用户机器的桌宠进程里；前端（5号的玻璃球）
+要么是 WebView、要么是独立的 Electron 页面，它不该直接去连桌宠进程——那样桌宠一重启
+前端就断，还得两边约定端口。
+
+所以：**桌宠 POST 事件 → 服务端记住最新的 + 一段历史 → 前端订阅**。
+好处是前端只需要认识 8000 一个地址，跟现有的 `/ws/view` 同一套鉴权与习惯。
+
+## 三条约定
+
+1. **最新一份状态永远拿得到**：新连接一进来先收 `latest`，不用等下一次事件
+   （桌宠可能安静很久——"待机"本身就是一种正常状态）。
+2. **不存原始音频、不存转写全文以外的任何东西**：历史只留最近 50 条，重启即清。
+   音频留在桌宠进程内存里，落盘只在 P1 那条调试路径上（要显式开）。
+3. **过期不撒谎**：`age_s` 超过 30 秒，`snapshot()` 里 `stale=True`。
+   前端据此可以把球画回"待机"，而不是让一条两小时前的"疑似诈骗"一直红着。
+"""
+
+from __future__ import annotations
+
+import time
+from collections import deque
+from typing import Any, Callable
+
+STALE_S = 30.0
+HISTORY = 50
+
+VALID_STATUS = ("idle", "listening", "thinking", "alert", "educate", "error")
+
+
+class PetHub:
+    """最新状态 + 环形历史 + 变更回调。线程安全靠"只在事件循环里改"这条约定。"""
+
+    def __init__(self, history: int = HISTORY, stale_s: float = STALE_S) -> None:
+        self._latest: dict | None = None
+        self._at: float = 0.0
+        self._hist: deque[dict] = deque(maxlen=history)
+        self._stale_s = stale_s
+        self._listeners: list[Callable[[dict], Any]] = []
+
+    # ---- 写入 -------------------------------------------------------
+    def update(self, event: dict) -> dict:
+        """桌宠推一条事件。返回存下来的那条（补了 received_at）。"""
+        if not isinstance(event, dict):
+            raise TypeError("event 必须是 dict")
+        status = str(event.get("status") or "").strip()
+        if status not in VALID_STATUS:
+            # 六态是契约（2号 定的"不扩充"）。写错了就退回 idle 并记 reason，
+            # 而不是抛异常把桌宠的推送线程搞崩。
+            event = dict(event)
+            event["status"] = "idle"
+            event["reason"] = f"非法 status: {status or '(空)'}"
+        rec = dict(event)
+        rec["received_at"] = time.time()
+        self._latest = rec
+        self._at = rec["received_at"]
+        self._hist.append(rec)
+        for cb in list(self._listeners):
+            try:
+                cb(rec)
+            except Exception:  # noqa: BLE001 - 某个订阅者坏了不能影响别人
+                pass
+        return rec
+
+    def on_update(self, cb: Callable[[dict], Any]) -> None:
+        self._listeners.append(cb)
+
+    # ---- 读取 -------------------------------------------------------
+    def snapshot(self, now: float | None = None) -> dict:
+        now = now if now is not None else time.time()
+        if not self._latest:
+            return {"status": "idle", "message": "还没听到声音", "message_level": "info",
+                    "evidence": {}, "age_s": None, "stale": True, "history": 0}
+        age = max(0.0, now - self._at)
+        out = dict(self._latest)
+        out["age_s"] = round(age, 1)
+        out["stale"] = age > self._stale_s
+        out["history"] = len(self._hist)
+        if out["stale"]:
+            # 过期就不要再把"疑似诈骗"顶在脸上
+            out["message"] = "暂时没在听"
+            out["message_level"] = "info"
+            out["status"] = "idle"
+        return out
+
+    def history(self, n: int = 20) -> list[dict]:
+        return list(self._hist)[-max(1, n):]
+
+    def reset(self) -> None:
+        self._latest = None
+        self._at = 0.0
+        self._hist.clear()

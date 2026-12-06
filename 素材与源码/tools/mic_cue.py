@@ -75,11 +75,14 @@ class Bridge(QObject):
 
 class MicCue(QWidget):
     def __init__(self, device: str | None, threshold: float, min_silence: float,
-                 recheck: bool = False, llm: bool = False) -> None:
+                 recheck: bool = False, llm: bool = False,
+                 publish: str | None = "http://127.0.0.1:8000") -> None:
         super().__init__()
         self.setWindowTitle("麦克风采集 · 实时")
         self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self.resize(560, 190)
+        self._publish = publish
+        self._pub = None
 
         self.bridge = Bridge()
         self.bridge.level.connect(self._on_level)
@@ -179,6 +182,18 @@ class MicCue(QWidget):
                     self._listener = PetListener(rk, llm=llm, on_event=lambda ev: self._q.put(
                         ("event", ev)))
                     self._q.put(("verdict", ("语音鉴真：已接入", "#8b96a5")))
+                    # 推给服务端，前端（5号的玻璃球）只订阅 8000 /ws/pet 就能读到。
+                    # 单独一层：HTTP 在主线程上跑会把电平条卡住（见 pet_publish 注释）。
+                    if self._publish:
+                        try:
+                            from server.core.pet_publish import PetPublisher
+
+                            self._pub = PetPublisher(self._publish).start()
+                            self._q.put(("verdict", (f"事件推送：→ {self._publish}", "#8b96a5")))
+                        except Exception as exc:  # noqa: BLE001
+                            self._q.put(("verdict", (f"事件推送不可用：{exc}", "#e6c34a")))
+                    else:
+                        self._pub = None
             except Exception as exc:  # noqa: BLE001 接不上也不该让探针起不来
                 self._q.put(("verdict", (f"语音鉴真：接入失败 {exc}", "#e0575b")))
 
@@ -233,6 +248,9 @@ class MicCue(QWidget):
         color = {"danger": "#e0575b", "warn": "#e6c34a"}.get(d.get("message_level", ""), "#8b96a5")
         self.verdict.setText(f"语音鉴真：{head}{d.get('message', '')}{tail}")
         self.verdict.setStyleSheet(f"color:{color}")
+        if self._pub is not None:
+            # 非阻塞：HTTP 走后台线程，慢也只丢旧事件，不卡电平条
+            self._pub.publish(d)
 
     def _drain(self) -> None:
         while True:
@@ -278,6 +296,8 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=0.0, help="多少秒后自动关窗（0=不自动关）")
     ap.add_argument("--recheck", action="store_true", help="接上语音鉴真链路（P2）")
     ap.add_argument("--llm", action="store_true", help="再接 LLM 兜底（P3 第三层，需配 SHENYING_LLM_*）")
+    ap.add_argument("--publish", default="http://127.0.0.1:8000",
+                    help="把事件推给服务端供前端订阅（空串=不推）")
     ap.add_argument("--i-consent", action="store_true", help="跳过麦克风授权弹窗，直接记为已授权（自动化用）")
     args = ap.parse_args()
 
@@ -298,7 +318,8 @@ def main() -> int:
             print("[mic] 未授权，退出", flush=True)
             return 2
 
-    w = MicCue(args.device, args.threshold, args.min_silence, recheck=args.recheck, llm=args.llm)
+    w = MicCue(args.device, args.threshold, args.min_silence, recheck=args.recheck,
+               llm=args.llm, publish=(args.publish or None))
     w.show()
     if args.seconds > 0:
         QTimer.singleShot(int(args.seconds * 1000), w.close)

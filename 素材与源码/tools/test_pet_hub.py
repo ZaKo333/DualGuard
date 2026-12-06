@@ -1,0 +1,201 @@
+# -*- coding: utf-8 -*-
+"""PetHub（事件中转）+ PetPublisher（桌宠侧推送）的确定性测试。
+
+两层要分开测：
+    PetHub       —— 服务端状态机：最新快照、历史、过期、非法 status、订阅回调
+    PetPublisher —— 桌宠侧：非阻塞、只留最新、服务端没起也不炸
+
+不碰网络（除了最后一个"服务端没起"的用例，它故意打一个必然拒绝的端口）。
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from server.core.pet_hub import PetHub, STALE_S          # noqa: E402
+from server.core.pet_listener import PetEvent           # noqa: E402
+from server.core.pet_publish import PetPublisher        # noqa: E402
+
+_fails: list[str] = []
+_checks = 0
+
+
+def check(cond: bool, name: str) -> bool:
+    global _checks
+    _checks += 1
+    if not cond:
+        _fails.append(name)
+        print(f"  [FAIL] {name}")
+    return bool(cond)
+
+
+def ev(status: str, msg: str, level: str = "info", **bev) -> dict:
+    return PetEvent(status=status, message=msg, message_level=level,
+                    evidence=bev, ts=time.time()).to_dict()
+
+
+# ---------------------------------------------------------------- PetHub
+def test_hub_basic() -> None:
+    print("PetHub：最新 / 历史 / 订阅")
+    h = PetHub()
+    check(h.snapshot()["status"] == "idle", "空 hub 的 status 是 idle")
+    check(h.snapshot()["message"] == "还没听到声音", "空 hub 有话术兜底")
+    check(h.snapshot()["age_s"] is None, "空 hub 没有 age_s")
+
+    h.update(ev("listening", "在听"))
+    h.update(ev("alert", "疑似诈骗", "danger", scam_level="danger"))
+    snap = h.snapshot()
+    check(snap["status"] == "alert", "快照是最新一条")
+    check(snap["message"] == "疑似诈骗", "message 跟着最新走")
+    check(len(h.history()) == 2, "历史有两条")
+    check(h.history()[-1]["status"] == "alert", "历史按时间升序、最后一条最新")
+
+    got: list[str] = []
+    h.on_update(lambda e: got.append(e["status"]))
+    h.update(ev("thinking", "在判"))
+    check(got == ["thinking"], "订阅回调收到新事件")
+
+    h.reset()
+    check(h.snapshot()["status"] == "idle" and not h.history(), "reset 清空")
+
+
+def test_hub_invalid() -> None:
+    print("PetHub：非法与边界")
+    h = PetHub()
+    h.update(ev("listening", "ok"))
+    h.update(ev("booo", "瞎写的状态"))
+    snap = h.snapshot()
+    check(snap["status"] == "idle", "非法 status 退回 idle")
+    # 非法事件**仍进历史**（历史是排查用的，写错了更该留痕），但状态被改成 idle
+    check(len(h.history()) == 2, "非法一条也进历史（留痕）")
+    check(h.history()[-1]["status"] == "idle", "历史里那条已被改成 idle")
+    check("booo" in snap.get("reason", ""), "reason 记下非法值")
+    check(h.update({"message": "只给 message"})["status"] == "idle", "缺 status 也退回 idle")
+
+    bad_cb = h.on_update(lambda e: 1 / 0)
+    h.update(ev("idle", "x"))   # 回调抛异常不能影响 update
+    check(h.snapshot()["status"] == "idle", "订阅回调抛异常不影响 update")
+    check(bad_cb is None, "on_update 无返回值")
+
+    check(len(PetHub(history=2).history()) == 0, "history 参数可设（空表）")
+
+
+def test_hub_stale() -> None:
+    print("PetHub：过期")
+    h = PetHub()
+    h.update(ev("alert", "刚才是诈骗"))
+    fresh = h.snapshot()
+    check(fresh["stale"] is False, "刚更新过不算过期")
+
+    # 直接改内部时间，模拟"30 多秒没新事件"
+    h._at -= STALE_S + 1
+    old = h.snapshot()
+    check(old["stale"] is True, "超过 STALE_S 标记过期")
+    check(old["status"] == "idle", "过期后 status 回落 idle")
+    check("暂时没在听" in old["message"], "过期后 message 是兜底话术")
+    check(len(h.history()) == 1, "过期不影响历史")
+    check(h.snapshot(now=h._at)["stale"] is False, "传 now 可显式判新鲜度")
+
+
+# ----------------------------------------------------------- PetPublisher
+def test_publisher_queue() -> None:
+    print("PetPublisher：非阻塞与只留最新")
+    p = PetPublisher("http://127.0.0.1:9", timeout=0.2)   # 不 start，只测队列行为
+    check(p.publish(ev("listening", "第一条")) is True, "第一条进队成功")
+    t0 = time.monotonic()
+    r2 = p.publish(ev("alert", "第二条"))
+    dt = time.monotonic() - t0
+    check(r2 is False, "第二条顶掉第一条（返回 False）")
+    check(p.dropped == 1, "dropped 计数 +1")
+    check(dt < 0.05, f"publish 非阻塞（{dt * 1000:.1f}ms）")
+    check(p.stats()["sent"] == 0, "没 start 就不会有人发")
+
+    ok = p.publish({"status": "idle", "message": "dict 也行"})
+    check(isinstance(ok, bool), "传 dict 也接受")
+
+    class Bad:
+        def to_dict(self):
+            raise RuntimeError("坏对象")
+
+    check(p.publish(Bad()) is False, "拿不到 dict 时返回 False 且不抛")
+
+
+def test_publisher_offline() -> None:
+    print("PetPublisher：服务端没起也不炸")
+    p = PetPublisher("http://127.0.0.1:9", timeout=0.2).start()
+    try:
+        p.publish(ev("alert", "没人收"))
+        for _ in range(50):
+            if p.failed or p.sent:
+                break
+            time.sleep(0.02)
+        check(p.failed >= 1, "连接被拒 → failed 计数")
+        check(p.sent == 0, "没有误报成功")
+        check(bool(p.last_error), "last_error 有内容")
+    finally:
+        p.close()
+        for _ in range(30):
+            if not p._t.is_alive():
+                break
+            time.sleep(0.02)
+        check(not p._t.is_alive(), "close() 能停掉后台线程")
+
+
+def test_publisher_real_post() -> None:
+    print("PetPublisher：真的 POST 到本地 stub")
+    import http.server
+    import threading
+
+    got: list[dict] = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            n = int(self.headers.get("Content-Length", 0))
+            got.append(json.loads(self.rfile.read(n) or b"{}"))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"ok":true}')
+
+        def log_message(self, *a):  # noqa: D102
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    p = PetPublisher(f"http://127.0.0.1:{port}", timeout=1.0).start()
+    try:
+        p.publish(ev("alert", "这条要真的发出去", "danger", scam_level="danger"))
+        for _ in range(80):
+            if got:
+                break
+            time.sleep(0.02)
+        check(len(got) == 1, "stub 收到一条")
+        check(got and got[0]["status"] == "alert", "status 原样送达")
+        check(got and got[0]["message"] == "这条要真的发出去", "中文 message 没乱码")
+        check(p.sent == 1 and p.failed == 0, "sent 计数正确")
+    finally:
+        p.close()
+        srv.shutdown()
+
+
+def main() -> int:
+    for fn in (test_hub_basic, test_hub_invalid, test_hub_stale,
+               test_publisher_queue, test_publisher_offline, test_publisher_real_post):
+        fn()
+    print()
+    if _fails:
+        print(f"❌ {len(_fails)}/{_checks} 失败：{_fails}")
+        return 1
+    print(f"全部 {_checks} 项通过")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
