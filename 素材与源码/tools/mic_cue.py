@@ -29,8 +29,9 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter
-from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (QApplication, QLabel, QMenu, QSystemTrayIcon,
+                               QVBoxLayout, QWidget)
 
 from server.core.asr_sensevoice import AsrNotReady, SenseVoiceAsr
 from server.core.mic_vad import MicConfig, MicVad, dbfs, list_input_devices
@@ -83,6 +84,8 @@ class MicCue(QWidget):
         self.resize(560, 190)
         self._publish = publish
         self._pub = None
+        self._paused = threading.Event()
+        self._tray: QSystemTrayIcon | None = None
 
         self.bridge = Bridge()
         self.bridge.level.connect(self._on_level)
@@ -141,6 +144,8 @@ class MicCue(QWidget):
         self._poll = QTimer(self)
         self._poll.timeout.connect(self._poll_recheck)
         self._poll.start(300)
+
+        self._setup_tray()
 
     def _poll_recheck(self) -> None:
         if self._listener is not None:
@@ -217,12 +222,27 @@ class MicCue(QWidget):
                 self._listener.note_utterance(u, text=txt)
 
         try:
-            vad.stream(
-                on_utterance=on_utt,
-                stop=self._stop.is_set,
-                on_block=lambda _n, _t, lvl: self._q.put(("level", lvl)),
-            )
-        except Exception as exc:  # noqa: BLE001 设备被占用等
+            # 暂停要真的"关设备"，不是静音（授权文案里承诺的就是这个）。
+            # 做法：暂停时让 stream() 的 stop() 返回 True → with mic.recorder 退出 →
+            # 设备释放；恢复时重新进一次 stream()，设备重新打开。
+            while not self._stop.is_set():
+                if self._paused.is_set():
+                    time.sleep(0.1)
+                    continue
+                try:
+                    vad.stream(
+                        on_utterance=on_utt,
+                        stop=lambda: self._stop.is_set() or self._paused.is_set(),
+                        on_block=lambda _n, _t, lvl: self._q.put(("level", lvl)),
+                    )
+                except Exception as exc:  # noqa: BLE001 设备被占用等
+                    self._q.put(("state", (f"采集失败：{exc}", "#e0575b")))
+                    # 出错别忙转：否则一条坏设备会把 CPU 打满
+                    for _ in range(20):
+                        if self._stop.is_set() or self._paused.is_set():
+                            break
+                        time.sleep(0.1)
+        except Exception as exc:  # noqa: BLE001
             self._q.put(("state", (f"采集失败：{exc}", "#e0575b")))
 
     # ---------- UI 槽 ----------
@@ -283,8 +303,68 @@ class MicCue(QWidget):
             return self._device
         return devs[0][1] if devs else "（未找到麦克风）"
 
+    # ---------- 托盘（最小开关） ----------
+    def _tray_icon(self, on: bool, size: int = 32) -> QIcon:
+        """不引资源文件：现画一个圆点。绿=在听，灰=已暂停。"""
+        pm = QPixmap(size, size)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setBrush(QColor("#38d39f" if on else "#6b7583"))
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(3, 3, size - 6, size - 6)
+        p.end()
+        return QIcon(pm)
+
+    def _setup_tray(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            self._q.put(("sub", "托盘不可用（这台机器没有系统托盘），用窗口关掉即可停止采集"))
+            return
+        tray = QSystemTrayIcon(self._tray_icon(True), self)
+        tray.setToolTip("声影鉴真 · 麦克风在听")
+        menu = QMenu()
+        self._act_toggle = QAction("暂停监听（关麦克风）", self)
+        self._act_toggle.triggered.connect(self.toggle_pause)
+        act_show = QAction("显示窗口", self)
+        act_show.triggered.connect(self._raise)
+        act_quit = QAction("退出", self)
+        act_quit.triggered.connect(self.close)
+        menu.addAction(self._act_toggle)
+        menu.addAction(act_show)
+        menu.addSeparator()
+        menu.addAction(act_quit)
+        tray.setContextMenu(menu)
+        tray.activated.connect(lambda reason: self._raise() if reason == QSystemTrayIcon.Trigger else None)
+        tray.show()
+        self._tray = tray
+
+    def _raise(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def toggle_pause(self) -> bool:
+        """暂停/恢复。返回 True 表示现在是"已暂停"。"""
+        paused = not self._paused.is_set()
+        if paused:
+            self._paused.set()
+            self._q.put(("state", ("已暂停（麦克风已关）", "#6b7583")))
+            self._q.put(("text", "已暂停：录音设备已释放，程序没有在听"))
+            self._q.put(("level", -120.0))
+        else:
+            self._paused.clear()
+            self._q.put(("state", ("在听…", "#38d39f")))
+            self._q.put(("text", "已恢复：重新打开麦克风"))
+        if self._tray is not None:
+            self._tray.setIcon(self._tray_icon(not paused))
+            self._tray.setToolTip("声影鉴真 · " + ("麦克风已暂停" if paused else "麦克风在听"))
+            self._act_toggle.setText("继续监听（开麦克风）" if paused else "暂停监听（关麦克风）")
+        return paused
+
     def closeEvent(self, ev) -> None:  # noqa: N802
         self._stop.set()
+        if self._tray is not None:
+            self._tray.hide()
         super().closeEvent(ev)
 
 
@@ -297,8 +377,13 @@ def main() -> int:
     ap.add_argument("--recheck", action="store_true", help="接上语音鉴真链路（P2）")
     ap.add_argument("--llm", action="store_true", help="再接 LLM 兜底（P3 第三层，需配 SHENYING_LLM_*）")
     ap.add_argument("--publish", default="http://127.0.0.1:8000",
-                    help="把事件推给服务端供前端订阅（空串=不推）")
+                    help="把事件推给服务端供前端订阅")
+    ap.add_argument("--no-publish", action="store_true", help="不推事件（调试用）")
     ap.add_argument("--i-consent", action="store_true", help="跳过麦克风授权弹窗，直接记为已授权（自动化用）")
+    ap.add_argument("--pause-after", type=float, default=0.0,
+                    help="测试钩子：N 秒后自动暂停（验证「关设备」而不是静音）")
+    ap.add_argument("--resume-after", type=float, default=0.0,
+                    help="测试钩子：N 秒后自动恢复（需配合 --pause-after）")
     args = ap.parse_args()
 
     app = QApplication(sys.argv)
@@ -319,8 +404,13 @@ def main() -> int:
             return 2
 
     w = MicCue(args.device, args.threshold, args.min_silence, recheck=args.recheck,
-               llm=args.llm, publish=(args.publish or None))
+               llm=args.llm,
+               publish=(None if args.no_publish else (args.publish or None)))
     w.show()
+    if args.pause_after > 0:
+        QTimer.singleShot(int(args.pause_after * 1000), w.toggle_pause)
+    if args.resume_after > 0:
+        QTimer.singleShot(int(args.resume_after * 1000), w.toggle_pause)
     if args.seconds > 0:
         QTimer.singleShot(int(args.seconds * 1000), w.close)
     return app.exec()
