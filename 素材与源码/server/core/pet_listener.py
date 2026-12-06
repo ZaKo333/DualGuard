@@ -84,7 +84,8 @@ class PetListener:
     def __init__(self, rechecker: Any = None, *, dedup_s: float = 3.0,
                  alert_keep_s: float = 6.0, thinking_timeout_s: float = 8.0,
                  ai_threshold: float = 0.80, on_event: Callable[[PetEvent], None] | None = None,
-                 llm: Any = None, use_semantic: bool = True) -> None:
+                 llm: Any = None, use_semantic: bool = True,
+                 prefilter: bool = False, recheck_window_s: float = 60.0) -> None:
         self.rechecker = rechecker
         self.dedup_s = float(dedup_s)
         self.alert_keep_s = float(alert_keep_s)
@@ -93,6 +94,12 @@ class PetListener:
         self.on_event = on_event
         self.llm = llm                 # ScamLlmAsync；None 或不可用 = 第三层不参与
         self.use_semantic = bool(use_semantic)
+        # 「危险词先行」：产品定义是"先看桌面上有没有危险词，出现了才打开鉴真模型"。
+        # 默认 False 保持旧行为（每句都送复核），产品路径传 True：
+        # 只有命中危险词那一刻才开一个窗口（默认 60 秒），窗口内每句都送，
+        # 因为"这句话是真人说的还是合成的"要听完一整段才有意义。
+        self.prefilter = bool(prefilter)
+        self.recheck_window_s = float(recheck_window_s)
         if self.llm is not None:
             try:
                 self.llm.start()
@@ -113,8 +120,45 @@ class PetListener:
         self._round_seen: int = 0
         self._last_event: PetEvent | None = None
         self._rounds: int = 0
+        self._recheck_until: float = 0.0   # 危险词触发后的鉴真窗口（prefilter 模式用）
+        self._judge_cache: tuple[str, dict, dict, str, list] | None = None
 
     # ------------------------------------------------------------------ 输入
+    # ---- 文本判级（规则 + 语义） -------------------------------------
+    def _judge(self, raw: str) -> tuple[dict, dict, str, list[str]]:
+        """一次判级，返回 (规则结论, 语义结论, 合成级, 依据)。
+
+        prefilter 模式下要在"喂音频之前"就知道危险词有没有命中，
+        所以把它抽成单独方法，并用 `_judge_cached` 避免同一句算两遍。
+        """
+        try:
+            from . import scam_rules as _sr
+            from . import scam_semantic as _ss
+
+            scam = _sr.analyze(raw)
+            semantic = _ss.analyze(raw) if self.use_semantic else {
+                "semantic_level": "none", "semantic_groups": [], "semantic_features": [],
+                "semantic_combo": [], "semantic_reasons": [], "semantic_hits": [],
+            }
+            rule_lvl = str(scam.get("scam_level") or "none")
+            sem_lvl = str(semantic.get("semantic_level") or "none")
+            level, why = _ss.combine(rule_lvl, sem_lvl)
+        except Exception:                                        # noqa: BLE001
+            scam = {"scam_level": "none", "scam_rule": "", "scam_name": "",
+                    "reasons": [], "hits": []}
+            semantic = {"semantic_level": "none", "semantic_features": [],
+                        "semantic_reasons": [], "semantic_combo": []}
+            level, why = "none", []
+        return scam, semantic, level, list(why)
+
+    def _judge_cached(self, raw: str) -> tuple[dict, dict, str, list[str]]:
+        c = self._judge_cache
+        if c is not None and c[0] == raw:
+            return c[1], c[2], c[3], c[4]
+        res = self._judge(raw)
+        self._judge_cache = (raw, res[0], res[1], res[2], res[3])
+        return res
+
     def note_utterance(self, utterance: Any, text: str | None = None,
                        now: float | None = None) -> PetEvent | None:
         """VAD 切出一句后调用。`text` 为 None 时用 `utterance.text`（ASR 结果）。
@@ -125,9 +169,19 @@ class PetListener:
         raw = (text if text is not None else getattr(utterance, "text", "") or "").strip()
         norm = normalize_text(raw)
 
-        # 音频无论如何都喂：复核窗口靠声音，不靠文本
+        # 先判文本（毫秒级、纯本地），再决定要不要开鉴真。
+        judg = self._judge_cached(raw) if norm else None
+
         pcm = getattr(utterance, "pcm", None)
-        if self.rechecker is not None and pcm is not None and getattr(pcm, "size", 0):
+        if self.prefilter:
+            # 产品定义：桌面上听到"危险词"才打开鉴真模型。
+            # 命中那一刻开一个窗口，窗口内每句都送——音色判断要听完一段才有意义。
+            if judg is not None and judg[2] != "none":
+                self._recheck_until = max(self._recheck_until, now + self.recheck_window_s)
+            feed = bool(norm) and now < self._recheck_until
+        else:
+            feed = True          # 旧行为：每句都喂，复核器自己攒缓冲
+        if feed and self.rechecker is not None and pcm is not None and getattr(pcm, "size", 0):
             try:
                 self.rechecker.feed(pcm.tobytes())
                 self.rechecker.maybe_start()
@@ -149,24 +203,8 @@ class PetListener:
         # P3 三层：规则（关键词）→ 语义（施压结构）→ LLM（兜底，异步）。
         # 前两层都是毫秒级、都在本地；LLM 只在"前两层没到 danger"时才问一次。
         # 合成规则只在 scam_semantic.combine() 里写一份，避免三处各一套。
-        try:
-            from . import scam_rules as _sr
-            from . import scam_semantic as _ss
-
-            self._scam = _sr.analyze(raw)
-            self._semantic = _ss.analyze(raw) if self.use_semantic else {
-                "semantic_level": "none", "semantic_groups": [], "semantic_features": [],
-                "semantic_combo": [], "semantic_reasons": [], "semantic_hits": [],
-            }
-            rule_lvl = str(self._scam.get("scam_level") or "none")
-            sem_lvl = str(self._semantic.get("semantic_level") or "none")
-            self._level, self._level_why = _ss.combine(rule_lvl, sem_lvl)
-        except Exception:                                        # noqa: BLE001
-            self._scam = {"scam_level": "none", "scam_rule": "", "scam_name": "",
-                          "reasons": [], "hits": []}
-            self._semantic = {"semantic_level": "none", "semantic_features": [],
-                              "semantic_reasons": [], "semantic_combo": []}
-            self._level, self._level_why = "none", []
+        scam, semantic, level, why = judg if judg is not None else self._judge(raw)
+        self._scam, self._semantic, self._level, self._level_why = scam, semantic, level, why
 
         lvl = self._level
         rule_id = str(self._scam.get("scam_rule") or "")

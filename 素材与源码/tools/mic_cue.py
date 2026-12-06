@@ -77,13 +77,16 @@ class Bridge(QObject):
 class MicCue(QWidget):
     def __init__(self, device: str | None, threshold: float, min_silence: float,
                  recheck: bool = False, llm: bool = False,
-                 publish: str | None = "http://127.0.0.1:8000") -> None:
+                 publish: str | None = "http://127.0.0.1:8000",
+                 always_recheck: bool = False) -> None:
         super().__init__()
         self.setWindowTitle("麦克风采集 · 实时")
         self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self.resize(560, 190)
         self._publish = publish
         self._pub = None
+        # 产品定义：先看危险词，命中才打开鉴真模型（省算力，也不白送音频）
+        self._always_recheck = bool(always_recheck)
         self._paused = threading.Event()
         self._tray: QSystemTrayIcon | None = None
 
@@ -184,8 +187,8 @@ class MicCue(QWidget):
                             llm = None
                         else:
                             self._q.put(("verdict", ("LLM 兜底：已接入", "#8b96a5")))
-                    self._listener = PetListener(rk, llm=llm, on_event=lambda ev: self._q.put(
-                        ("event", ev)))
+                    self._listener = PetListener(rk, llm=llm, prefilter=not self._always_recheck,
+                                                 on_event=lambda ev: self._q.put(("event", ev)))
                     self._q.put(("verdict", ("语音鉴真：已接入", "#8b96a5")))
                     # 推给服务端，前端（5号的玻璃球）只订阅 8000 /ws/pet 就能读到。
                     # 单独一层：HTTP 在主线程上跑会把电平条卡住（见 pet_publish 注释）。
@@ -379,6 +382,8 @@ def main() -> int:
     ap.add_argument("--publish", default="http://127.0.0.1:8000",
                     help="把事件推给服务端供前端订阅")
     ap.add_argument("--no-publish", action="store_true", help="不推事件（调试用）")
+    ap.add_argument("--always-recheck", action="store_true",
+                    help="每句都送鉴真（默认只在命中危险词后开窗口）")
     ap.add_argument("--i-consent", action="store_true", help="跳过麦克风授权弹窗，直接记为已授权（自动化用）")
     ap.add_argument("--pause-after", type=float, default=0.0,
                     help="测试钩子：N 秒后自动暂停（验证「关设备」而不是静音）")
@@ -405,7 +410,8 @@ def main() -> int:
 
     w = MicCue(args.device, args.threshold, args.min_silence, recheck=args.recheck,
                llm=args.llm,
-               publish=(None if args.no_publish else (args.publish or None)))
+               publish=(None if args.no_publish else (args.publish or None)),
+               always_recheck=args.always_recheck)
     w.show()
     if args.pause_after > 0:
         QTimer.singleShot(int(args.pause_after * 1000), w.toggle_pause)
