@@ -113,7 +113,36 @@ GitHub 那条通、hf-mirror 的三个路径都 404。所以两个文件走了�
 顺带修了 `MicVad.stream()` 的回调签名：`on_block(序号, 已运行秒数, 本块 RMS dBFS)`。
 原来只给前两个参数，可视化探针要画电平条却拿不到电平，只能在外面再读一次块（会破坏 VAD 状态机）。
 
-## 八、下一步（P2 的前置结论）
+## 八、P2：把"说完一句话"接进鉴真链路
+
+新建 `素材与源码/server/core/pet_listener.py`，把三段接起来并产出 2号 形态契约里的那份 JSON：
+
+```
+MicVad 切句 → SenseVoice 转写 → AudioRechecker.feed(pcm) → poll() 取结论
+            → PetEvent{status, message, message_level, evidence, ts}
+```
+
+三个关键约束（都写进了模块 docstring）：
+
+1. **不自己造窗口逻辑**：tropa 是 4.04s 定长窗，`AudioRechecker` 已经在攒缓冲、不到 3.4s 不触发，
+   `PetListener` 只负责喂，不重复实现。
+2. **重复文本 3 秒内只产一次事件**（去标点后比对），但**音频照喂**——复核窗口靠声音不靠文本。
+3. **回落时间由后端定**：`alert` 保持 6s 后回 `listening`；`thinking` 超 8s 没结论回 `listening` 并带
+   `reason=timeout`。前端不自己数秒。
+
+人话映射（≤24 字，超了截断加 …）：`thinking`→「听到了，正在判…」/ 真人→「这句是真人说的」/
+AI→「这句话像是合成的」/ 空文本→「没听清，再说一次？」/ 超时→「这句没结论」。
+
+验证：`tools/test_pet_listener.py` **31/31**（六态合法性、字段齐全、message 长度、去重窗口、
+空文本、低分/高分判定、告警保持与回落、thinking 超时、无复核器不崩、NaN/字符串分数被忽略）。
+
+两个探针都加了开关：`tools/probe_mic_asr.py --recheck`（控制台）与
+`tools/mic_cue.py --recheck`（可视化窗多一行「语音鉴真：…」）。
+
+**未完成的端到端**：用扬声器播语音触发 VAD 太弱（真人说话能过 0.35、喇叭回放过不了），
+所以"真人说一句 → 拿到 voice_p → 出 alert/listening"这条还没在真机上跑通，等人说话。
+
+## 九、下一步（P3 与桌面形态）
 
 **tropa 要 4.04s（64600 样本）定长窗**，一句短话喂不满。所以 P2 的链路是：
 `VAD 切句 → 攒够 4s 或句尾补静音 → 送 audio_recheck → 3 秒内重复文本丢弃`。

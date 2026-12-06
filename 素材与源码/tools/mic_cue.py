@@ -74,7 +74,8 @@ class Bridge(QObject):
 
 
 class MicCue(QWidget):
-    def __init__(self, device: str | None, threshold: float, min_silence: float) -> None:
+    def __init__(self, device: str | None, threshold: float, min_silence: float,
+                 recheck: bool = False) -> None:
         super().__init__()
         self.setWindowTitle("麦克风采集 · 实时")
         self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
@@ -99,6 +100,11 @@ class MicCue(QWidget):
         self.readout.setFont(QFont("Microsoft YaHei", 12))
         self.readout.setStyleSheet("color:#e6edf3")
 
+        self.verdict = QLabel("语音鉴真：未接入（加 --recheck 试试）")
+        self.verdict.setWordWrap(True)
+        self.verdict.setFont(QFont("Microsoft YaHei", 12))
+        self.verdict.setStyleSheet("color:#8b96a5")
+
         self.hint = QLabel("说完一句会显示识别文本；绿色=检测到语音，橙色=识别中")
         self.hint.setStyleSheet("color:#6b7583; font-size:11px")
 
@@ -109,12 +115,15 @@ class MicCue(QWidget):
         lay.addWidget(self.sub)
         lay.addWidget(self.bar)
         lay.addWidget(self.readout)
+        lay.addWidget(self.verdict)
         lay.addWidget(self.hint)
         self.setStyleSheet("background:#11151a; border-radius:10px")
 
         self._device = device
         self._threshold = threshold
         self._min_silence = min_silence
+        self._recheck = recheck
+        self._listener = None
         self._stop = threading.Event()
         self._q: queue.Queue = queue.Queue()
         self._worker = threading.Thread(target=self._run, daemon=True)
@@ -123,6 +132,18 @@ class MicCue(QWidget):
         self._tick = QTimer(self)
         self._tick.timeout.connect(self._drain)
         self._tick.start(60)
+
+        # 每 300ms 问一次复核器有没有新结论（结果由 on_event 回调统一入队）
+        self._poll = QTimer(self)
+        self._poll.timeout.connect(self._poll_recheck)
+        self._poll.start(300)
+
+    def _poll_recheck(self) -> None:
+        if self._listener is not None:
+            try:
+                self._listener.poll()
+            except Exception:  # noqa: BLE001 探针不该因为复核器抖动而崩
+                pass
 
     # ---------- 采集线程 ----------
     def _run(self) -> None:
@@ -133,6 +154,22 @@ class MicCue(QWidget):
         except AsrNotReady as exc:
             self._q.put(("sub", f"! 识别模型未就绪：{exc}"))
             asr = None
+
+        # P2：可选接上语音鉴真链路（说完一句 → 喂复核器 → 出结论）
+        if self._recheck:
+            try:
+                from server.core.pet_listener import PetListener
+                from server.api.main import make_audio_rechecker
+
+                rk = make_audio_rechecker()
+                if rk is None:
+                    self._q.put(("verdict", ("语音鉴真：复核器不可用（看服务端日志）", "#e6c34a")))
+                else:
+                    self._listener = PetListener(rk, on_event=lambda ev: self._q.put(
+                        ("event", ev)))
+                    self._q.put(("verdict", ("语音鉴真：已接入", "#8b96a5")))
+            except Exception as exc:  # noqa: BLE001 接不上也不该让探针起不来
+                self._q.put(("verdict", (f"语音鉴真：接入失败 {exc}", "#e0575b")))
 
         cfg = MicConfig(device=self._device, threshold=self._threshold, min_silence_s=self._min_silence)
         vad = MicVad(cfg)
@@ -150,6 +187,8 @@ class MicCue(QWidget):
             cost = (time.monotonic() - t0) * 1000
             self._q.put(("text", f"«{txt}»   {u.speech_s:.2f}s / {u.rms_dbfs:.1f}dBFS / 识别 {cost:.0f}ms"))
             self._q.put(("state", ("在听…", "#38d39f")))
+            if self._listener is not None:
+                self._listener.note_utterance(u, text=txt)
 
         try:
             vad.stream(
@@ -174,6 +213,16 @@ class MicCue(QWidget):
     def _on_text(self, text: str) -> None:
         self.readout.setText(text)
 
+    def _on_event(self, ev) -> None:
+        """PetListener 的事件 → 一行结论（状态点也顺手变一下）。"""
+        d = ev.to_dict() if hasattr(ev, "to_dict") else ev
+        p = d.get("evidence", {}).get("voice_p")
+        head = {"alert": "⚠ ", "error": "? ", "thinking": "… "}.get(d.get("status", ""), "")
+        tail = f"   p={p:.2f}" if isinstance(p, (int, float)) else ""
+        color = {"danger": "#e0575b", "warn": "#e6c34a"}.get(d.get("message_level", ""), "#8b96a5")
+        self.verdict.setText(f"语音鉴真：{head}{d.get('message', '')}{tail}")
+        self.verdict.setStyleSheet(f"color:{color}")
+
     def _drain(self) -> None:
         while True:
             try:
@@ -188,6 +237,12 @@ class MicCue(QWidget):
                 self._on_text(payload)
             elif kind == "sub":
                 self.sub.setText(payload)
+            elif kind == "event":
+                self._on_event(payload)
+            elif kind == "verdict":
+                text, color = payload
+                self.verdict.setText(text)
+                self.verdict.setStyleSheet(f"color:{color}")
 
     @property
     def _dev_name(self) -> str:
@@ -210,10 +265,11 @@ def main() -> int:
     ap.add_argument("--threshold", type=float, default=0.35)
     ap.add_argument("--min-silence", type=float, default=0.8)
     ap.add_argument("--seconds", type=float, default=0.0, help="多少秒后自动关窗（0=不自动关）")
+    ap.add_argument("--recheck", action="store_true", help="接上语音鉴真链路（P2）")
     args = ap.parse_args()
 
     app = QApplication(sys.argv)
-    w = MicCue(args.device, args.threshold, args.min_silence)
+    w = MicCue(args.device, args.threshold, args.min_silence, recheck=args.recheck)
     w.show()
     if args.seconds > 0:
         QTimer.singleShot(int(args.seconds * 1000), w.close)

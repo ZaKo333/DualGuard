@@ -1,0 +1,203 @@
+"""桌宠 P2：把「说完一句话」接到音频鉴真链路上。
+
+链路：`MicVad` 切出一句 → SenseVoice 转写 → 喂给 `AudioRechecker` → 拿到分数 →
+按六态契约产出一份 JSON（`status / message / message_level / evidence / ts`）。
+
+三条边界，都是踩过或算过的：
+
+1. **tropa 是 4.04s 定长窗**（64600 样本）。短句喂不满时模型只会补零，分不可信，
+   所以 `AudioRechecker` 自己攒缓冲、`maybe_start()` 不满 3.4s 不触发——这里不另造逻辑，
+   只负责把句子喂进去。
+2. **重复文本要丢**：同一句被 VAD 切碎成两段、或用户复述时，3 秒内同名文本不再产事件
+   （音频照喂，因为复核窗口靠的是声音不是文本）。
+3. **回落时间由后端定**（2号 的形态契约）：alert 保持 6s，之后自动回 listening；
+   `thinking` 超 8s 没结论就回 listening 并给"没结论"。前端不自己数秒。
+
+不在这里做的事：诈骗规则（P3）、麦克风采集本身（在 `mic_vad`）、ASR 模型（在 `asr_sensevoice`）。
+"""
+
+from __future__ import annotations
+
+import re
+import statistics
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+# 六态。**不扩充**——这是与前端约好的契约。
+STATUSES = ("idle", "listening", "thinking", "alert", "educate", "error")
+
+# 人话上限（契约：≤24 字，前端按两行排版）
+MESSAGE_MAX = 24
+
+_PUNCT = re.compile(r"[\s，。！？、,.!?；;：:…—\-~～\"'“”‘’（）()\[\]【】「」『』〈〉《》]+")
+
+
+def normalize_text(text: str) -> str:
+    """去标点空白后再比对，避免"你好。"与"你好"被当成两句不同的话。"""
+    return _PUNCT.sub("", (text or "").strip())
+
+
+@dataclass
+class PetEvent:
+    """给前端的那份 JSON。字段名与 2号 的形态契约一致。"""
+
+    status: str
+    message: str
+    message_level: str                    # info | warn | danger
+    evidence: dict[str, Any] = field(default_factory=dict)
+    ts: float = field(default_factory=time.time)
+
+    def to_dict(self) -> dict[str, Any]:
+        msg = self.message if len(self.message) <= MESSAGE_MAX else self.message[: MESSAGE_MAX - 1] + "…"
+        return {
+            "status": self.status,
+            "message": msg,
+            "message_level": self.message_level,
+            "evidence": dict(self.evidence),
+            "ts": round(self.ts, 3),
+        }
+
+
+class PetListener:
+    """一句话进、一份事件出。线程安全性：只在采集线程里调用 `note_utterance`。"""
+
+    def __init__(self, rechecker: Any = None, *, dedup_s: float = 3.0,
+                 alert_keep_s: float = 6.0, thinking_timeout_s: float = 8.0,
+                 ai_threshold: float = 0.80, on_event: Callable[[PetEvent], None] | None = None) -> None:
+        self.rechecker = rechecker
+        self.dedup_s = float(dedup_s)
+        self.alert_keep_s = float(alert_keep_s)
+        self.thinking_timeout_s = float(thinking_timeout_s)
+        self.ai_threshold = float(ai_threshold)
+        self.on_event = on_event
+
+        self._last_text: str = ""
+        self._last_text_ts: float = 0.0
+        self._raw: list[str] = []          # 最近识别到的几句原话（报告/调试用）
+        self._thinking_since: float = 0.0
+        self._alert_until: float = 0.0
+        self._round_seen: int = 0
+        self._last_event: PetEvent | None = None
+        self._rounds: int = 0
+
+    # ------------------------------------------------------------------ 输入
+    def note_utterance(self, utterance: Any, text: str | None = None,
+                       now: float | None = None) -> PetEvent | None:
+        """VAD 切出一句后调用。`text` 为 None 时用 `utterance.text`（ASR 结果）。
+
+        返回事件；重复文本返回 None（不产事件，但音频照喂）。
+        """
+        now = time.time() if now is None else now
+        raw = (text if text is not None else getattr(utterance, "text", "") or "").strip()
+        norm = normalize_text(raw)
+
+        # 音频无论如何都喂：复核窗口靠声音，不靠文本
+        pcm = getattr(utterance, "pcm", None)
+        if self.rechecker is not None and pcm is not None and getattr(pcm, "size", 0):
+            try:
+                self.rechecker.feed(pcm.tobytes())
+                self.rechecker.maybe_start()
+            except Exception:  # noqa: BLE001 复核器坏了不能连累采集
+                pass
+
+        if not norm:
+            return self._emit(PetEvent("error", "没听清，再说一次？", "warn", {"text": ""}, now))
+
+        if norm == self._last_text and (now - self._last_text_ts) <= self.dedup_s:
+            self._last_text_ts = now
+            return None
+
+        self._last_text, self._last_text_ts = norm, now
+        self._raw = (self._raw + [raw])[-8:]
+        self._rounds += 1
+        self._thinking_since = now
+
+        return self._emit(PetEvent(
+            "thinking", "听到了，正在判…", "info",
+            {"text": raw, "rounds": self._rounds, "buffered_s": self._buffered_s()}, now,
+        ))
+
+    # ------------------------------------------------------------------ 轮询
+    def poll(self, now: float | None = None) -> PetEvent | None:
+        """周期调用（100~500ms）：取复核结果、处理回落。"""
+        now = time.time() if now is None else now
+
+        # 1) 告警到点回落
+        if self._alert_until and now >= self._alert_until:
+            self._alert_until = 0.0
+            return self._emit(PetEvent("listening", "在听", "info",
+                                       {"text": self._raw[-1] if self._raw else ""}, now))
+
+        # 2) thinking 超时
+        if self._thinking_since and now - self._thinking_since > self.thinking_timeout_s:
+            self._thinking_since = 0.0
+            return self._emit(PetEvent("listening", "这句没结论", "info",
+                                       {"text": self._raw[-1] if self._raw else "", "reason": "timeout"}, now))
+
+        # 3) 有新一轮结果就出结论
+        if self.rechecker is not None:
+            latest = self._latest()
+            if latest is not None:
+                rid = int(latest.get("round_id") or 0)
+                p = self._p_from(latest)
+                if rid != self._round_seen and p is not None:
+                    self._round_seen = rid
+                    self._thinking_since = 0.0
+                    return self._verdict(p, latest, now)
+
+        return None
+
+    # ------------------------------------------------------------------ 内部
+    def _verdict(self, p: float, latest: dict, now: float) -> PetEvent:
+        ev = {
+            "voice_p": round(float(p), 3),
+            "text": self._raw[-1] if self._raw else "",
+            "rounds": self._rounds,
+            "buffered_s": self._buffered_s(),
+        }
+        if p >= self.ai_threshold:
+            self._alert_until = now + self.alert_keep_s
+            return self._emit(PetEvent("alert", "这句话像是合成的", "danger", ev, now))
+        return self._emit(PetEvent("listening", "这句是真人说的", "info", ev, now))
+
+    def _latest(self) -> dict | None:
+        try:
+            latest = self.rechecker.latest() if hasattr(self.rechecker, "latest") else None
+        except Exception:  # noqa: BLE001
+            return None
+        return latest if isinstance(latest, dict) else None
+
+    @staticmethod
+    def _p_from(latest: dict) -> float | None:
+        for key in ("p_fake", "p"):
+            v = latest.get(key)
+            if isinstance(v, (int, float)) and v == v:      # 排除 NaN
+                return float(v)
+        return None
+
+    def _buffered_s(self) -> float:
+        try:
+            return float(getattr(self.rechecker, "buffered_s", 0.0) or 0.0)
+        except Exception:  # noqa: BLE001
+            return 0.0
+
+    def _emit(self, event: PetEvent) -> PetEvent:
+        self._last_event = event
+        if self.on_event is not None:
+            try:
+                self.on_event(event)
+            except Exception:  # noqa: BLE001 前端回调炸了也不该拖死采集
+                pass
+        return event
+
+    # ------------------------------------------------------------------ 诊断
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "rounds": self._rounds,
+            "last_text": self._raw[-1] if self._raw else "",
+            "thinking": bool(self._thinking_since),
+            "alert_until": round(self._alert_until, 3),
+            "ai_threshold": self.ai_threshold,
+            "buffered_s": self._buffered_s(),
+        }

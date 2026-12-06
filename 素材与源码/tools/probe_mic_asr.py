@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
 import time
 import wave
 from pathlib import Path
@@ -41,6 +42,7 @@ def main() -> int:
     ap.add_argument("--threshold", type=float, default=0.5, help="Silero 语音概率门限")
     ap.add_argument("--min-silence", type=float, default=0.8, help="句尾静音多久算说完")
     ap.add_argument("--min-speech", type=float, default=0.25, help="最短语音时长")
+    ap.add_argument("--recheck", action="store_true", help="接上语音鉴真链路（P2）")
     ap.add_argument("--no-asr", action="store_true", help="只测 VAD，不加载 ASR")
     ap.add_argument("--save-dir", default="", help="把每句话存成 wav（方便事后抽查）")
     args = ap.parse_args()
@@ -82,6 +84,34 @@ def main() -> int:
     asr_ms: list[float] = []
     take = 0
 
+    listener = None
+    if args.recheck:
+        try:
+            from server.api.main import make_audio_rechecker
+            from server.core.pet_listener import PetListener
+
+            rk = make_audio_rechecker()
+            if rk is None:
+                print("[WARN] 音频复核器不可用，跳过鉴真；只做 VAD+ASR")
+            else:
+                listener = PetListener(rk, on_event=lambda ev: print(
+                    f"    → {ev.status:9s} [{ev.message_level:6s}] {ev.message}"
+                    + (f"  p={ev.evidence['voice_p']:.2f}" if 'voice_p' in ev.evidence else ""),
+                    flush=True))
+                print("[p2] 语音鉴真链路已接入（说完一句后等 4~6 秒出结论）")
+
+                def _poll_loop(stop_at: float) -> None:
+                    while time.monotonic() < stop_at:
+                        try:
+                            listener.poll()
+                        except Exception:                        # noqa: BLE001
+                            pass
+                        time.sleep(0.3)
+
+                threading.Thread(target=_poll_loop, args=(t_end + 1.0,), daemon=True).start()
+        except Exception as exc:                                 # noqa: BLE001
+            print(f"[WARN] 接入鉴真失败（{type(exc).__name__}: {exc}），只做 VAD+ASR")
+
     def on_utt(utt) -> None:
         nonlocal take
         take += 1
@@ -97,6 +127,8 @@ def main() -> int:
             save_wav(Path(args.save_dir) / f"take{take:03d}.wav", utt.pcm)
         print(f"[{utt.t_end:6.2f}s] 话 {utt.speech_s:4.2f}s {utt.rms_dbfs:6.1f}dBFS "
               f"ASR {ms:5.0f}ms  «{text}»")
+        if listener is not None:
+            listener.note_utterance(utt, text=text)
 
     try:
         vad.stream(on_utt, stop=lambda: time.monotonic() >= t_end,
