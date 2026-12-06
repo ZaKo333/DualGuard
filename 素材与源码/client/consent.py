@@ -19,6 +19,10 @@ from pathlib import Path
 
 CONSENT_VERSION = "1"
 
+#: 麦克风常开（桌宠 P1）单独一套版本号：它与"上传音视频"是两件事，
+#: 一件改了不该逼另一件重新同意。存在同一份 consent.json 的不同键下。
+MIC_CONSENT_VERSION = "1"
+
 
 def app_dir() -> Path:
     base = os.getenv("LOCALAPPDATA") or str(Path.home())
@@ -65,7 +69,10 @@ def save_accepted(extra: dict | None = None) -> Path:
 
 
 def revoke() -> bool:
-    """撤回同意：删掉记录文件。返回是否真的删了东西。"""
+    """撤回同意：删掉记录文件。返回是否真的删了东西。
+
+    注意这是**全部撤回**（上传 + 麦克风）。只想撤麦克风用 `revoke_mic()`。
+    """
     p = consent_path()
     if p.exists():
         try:
@@ -74,3 +81,50 @@ def revoke() -> bool:
         except OSError:
             return False
     return False
+
+
+# ---------------------------------------------------------------- 麦克风常开
+def is_mic_accepted(version: str = MIC_CONSENT_VERSION) -> bool:
+    """麦克风常开是否已授权（与上传授权完全独立）。"""
+    d = load().get("mic")
+    if not isinstance(d, dict):
+        return False
+    return bool(d.get("accepted")) and str(d.get("version")) == str(version)
+
+
+def mic_accepted_at() -> str:
+    d = load().get("mic")
+    return str(d.get("accepted_at") or "") if isinstance(d, dict) else ""
+
+
+def save_mic_accepted(extra: dict | None = None) -> Path:
+    """只写 `mic` 这一节，不动上传那节的 accepted/version。"""
+    d = load()
+    rec = {
+        "version": MIC_CONSENT_VERSION,
+        "accepted": True,
+        "accepted_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    if extra:
+        rec.update(extra)
+    d["mic"] = rec
+    p = consent_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+    return p
+
+
+def revoke_mic() -> bool:
+    """只撤回麦克风授权，保留上传授权。返回是否真的改了文件。"""
+    d = load()
+    if "mic" not in d:
+        return False
+    d.pop("mic", None)
+    p = consent_path()
+    if not d:
+        return revoke()
+    try:
+        p.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+        return True
+    except OSError:
+        return False

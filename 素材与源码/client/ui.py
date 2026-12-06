@@ -385,6 +385,133 @@ class ConsentDialog(QDialog):
         self.chk.setEnabled(False)
 
 
+def _mic_consent_text() -> str:
+    """麦克风常开的授权文案（桌宠 P1/P2/P3）。
+
+    2号 2026-12-06 的四个要素：只在本机转写 / 音频不出这台电脑（加粗）/
+    托盘一键关且立刻停采 / 改版重问。另外补一条他没提但必须写的：
+    **音频会送到本机的鉴真服务端**——同一台机器，但确实是另一个进程。
+    """
+    return f"""
+<h3 style="color:{ACCENT}; margin:0 0 8px 0">开始监听前，先说清楚它要动麦克风</h3>
+
+<p><b>它要一直开着麦克风</b>，用来做两件事：</p>
+<ul>
+  <li>把你说的话转成文字（语音识别）。识别模型<b>就在这台电脑上</b>，是本地的 onnx 文件。</li>
+  <li>如果听出疑似诈骗的话术，弹一句话提醒你。</li>
+</ul>
+
+<p style="color:{BAD}; font-size:15px"><b>音频不离开这台电脑。</b></p>
+<p>切出来的一句话只在本机内存里停留几秒：转成文字、算一个分数，然后丢掉。
+<b>不上传、不存文件、不用于训练。</b></p>
+
+<p><b>有一个例外，必须写清楚</b></p>
+<p>每句话还会被送到<b>本机的</b>鉴真服务端（<code>127.0.0.1:20091</code>）判断"这段声音像不像合成的"。
+同一台机器、不走网络；它只在内存里比对，不保存。</p>
+
+<p><b>什么时候才真的在采</b></p>
+<p>程序一直在读设备，但只有检测到人声才会切出一段（语音活动检测）。持续安静时不会产生任何音频片段，
+只保留 20 毫秒一块的电平值用于显示。</p>
+
+<p><b>怎么关</b></p>
+<ul>
+  <li>托盘菜单「暂停监听」——<b>立刻停止采集</b>（是关设备，不是静音）。</li>
+  <li>退出程序也会释放麦克风。</li>
+  <li>本程序默认<b>不开机自启</b>。</li>
+</ul>
+
+<p><b>以后改了怎么办</b></p>
+<p>如果采集范围或用途变了（例如开始保存音频），会改版本号并<b>重新问你一次</b>，
+不会拿这次同意去覆盖以后的改动。</p>
+
+<p style="color:{MUTED}">本机记录路径：<code>{consent.consent_path()}</code>（只存"你同意过"这件事，不存音频）</p>
+"""
+
+
+class MicConsentDialog(QDialog):
+    """麦克风常开的告知（与上传授权完全独立的一套文案与版本号）。"""
+
+    def __init__(self, parent=None, read_only: bool = False) -> None:  # noqa: ANN001
+        super().__init__(parent)
+        self.read_only = read_only
+        self.revoked = False
+        self.setWindowTitle("麦克风授权" if not read_only else "麦克风说明")
+        self.setMinimumSize(640, 580)
+        self.setStyleSheet(
+            f"QDialog {{ background:#12151a; }} QLabel, QCheckBox, QTextBrowser {{ color:#e6e8eb; }}"
+        )
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(10)
+
+        view = QTextBrowser()
+        view.setOpenExternalLinks(False)
+        view.setHtml(_mic_consent_text())
+        view.setStyleSheet(
+            "QTextBrowser { background:#0d1014; border:1px solid #23282e; border-radius:8px;"
+            " padding:10px; color:#dfe4ea; }"
+        )
+        lay.addWidget(view, 1)
+
+        self.chk = QCheckBox("我已知情：允许它常开麦克风做本机识别，音频不上传")
+        self.chk.toggled.connect(self._on_toggle)
+        if not read_only:
+            lay.addWidget(self.chk)
+
+        box = QDialogButtonBox()
+        if read_only:
+            btn_revoke = QPushButton("撤回麦克风授权")
+            btn_revoke.setStyleSheet(f"background:{BAD}; color:white; border:none; padding:6px 12px;")
+            btn_revoke.clicked.connect(self._do_revoke)
+            box.addButton(btn_revoke, QDialogButtonBox.ActionRole)
+            btn_close = box.addButton("关闭", QDialogButtonBox.RejectRole)
+            btn_close.clicked.connect(self.reject)
+            if consent.is_mic_accepted():
+                self.chk.setChecked(True)
+                self.chk.setText(f"已授权（{consent.mic_accepted_at()}）")
+                self.chk.setEnabled(False)
+        else:
+            self.btn_ok = box.addButton("请先勾选上方确认", QDialogButtonBox.AcceptRole)
+            self.btn_ok.setEnabled(False)
+            self._ok_enabled_style = (
+                f"background:{ACCENT}; color:#06121a; font-weight:600; border:none; padding:6px 14px;"
+            )
+            self._ok_disabled_style = (
+                "background:#23282e; color:#6b7280; font-weight:600; border:none; padding:6px 14px;"
+            )
+            self.btn_ok.setStyleSheet(self._ok_disabled_style)
+            btn_no = box.addButton("不同意，退出", QDialogButtonBox.RejectRole)
+            btn_no.clicked.connect(self.reject)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def _on_toggle(self, checked: bool) -> None:  # noqa: ANN001
+        if self.read_only:
+            return
+        self.btn_ok.setEnabled(checked)
+        self.btn_ok.setText("同意并继续" if checked else "请先勾选上方确认")
+        self.btn_ok.setStyleSheet(self._ok_enabled_style if checked else self._ok_disabled_style)
+
+    def _do_revoke(self) -> None:
+        consent.revoke_mic()
+        self.revoked = True
+        self.chk.setChecked(False)
+        self.chk.setText("已撤回：下次开监听会重新询问")
+        self.chk.setEnabled(False)
+
+
+def ensure_mic_consent(parent=None) -> bool:  # noqa: ANN001
+    """没授权就弹窗；返回是否可以继续开麦。`--i-consent` 走 `consent.save_mic_accepted`。"""
+    if consent.is_mic_accepted():
+        return True
+    dlg = MicConsentDialog(parent)
+    if dlg.exec() != QDialog.Accepted:
+        return False
+    consent.save_mic_accepted({"via": "ui"})
+    return True
+
+
 # ---------------------------------------------------------------- 主窗口
 
 

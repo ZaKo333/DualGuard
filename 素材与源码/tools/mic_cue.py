@@ -278,9 +278,26 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=0.0, help="多少秒后自动关窗（0=不自动关）")
     ap.add_argument("--recheck", action="store_true", help="接上语音鉴真链路（P2）")
     ap.add_argument("--llm", action="store_true", help="再接 LLM 兜底（P3 第三层，需配 SHENYING_LLM_*）")
+    ap.add_argument("--i-consent", action="store_true", help="跳过麦克风授权弹窗，直接记为已授权（自动化用）")
     args = ap.parse_args()
 
     app = QApplication(sys.argv)
+
+    # 麦克风常开是要**先问过**的：文案与版本号在 client/consent.py + client/ui.py。
+    # 拒绝就整个退出（不是静音——用户不同意，程序就不该读设备）。
+    from client import consent as _consent
+
+    if args.i_consent and not _consent.is_mic_accepted():
+        _consent.save_mic_accepted({"via": "cli"})
+        print("[mic] 已按 --i-consent 记录麦克风授权", flush=True)
+    if not _consent.is_mic_accepted():
+        from client.ui import MicConsentDialog
+
+        dlg = MicConsentDialog(None)
+        if dlg.exec() != dlg.Accepted:
+            print("[mic] 未授权，退出", flush=True)
+            return 2
+
     w = MicCue(args.device, args.threshold, args.min_silence, recheck=args.recheck, llm=args.llm)
     w.show()
     if args.seconds > 0:

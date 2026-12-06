@@ -20,13 +20,21 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from client import consent  # noqa: E402
-from client.ui import ConsentDialog, _consent_text  # noqa: E402
+from client.ui import ConsentDialog, _consent_text, _mic_consent_text  # noqa: E402
+_consent_mic = consent  # 同一个模块，别名只为让"麦克风那节"读起来独立
 
 results: list[tuple[bool, str]] = []
 
 
 def check(ok: bool, name: str, detail: str = "") -> None:
     results.append((bool(ok), f"{name}{(' — ' + detail) if detail else ''}"))
+
+
+def _isolate() -> str:
+    """每个用例换一个全新的 LOCALAPPDATA，互不污染。"""
+    tmp = tempfile.mkdtemp(prefix="sy_mic_")
+    os.environ["LOCALAPPDATA"] = tmp
+    return tmp
 
 
 def main() -> int:
@@ -80,6 +88,52 @@ def main() -> int:
     check("明文" in _consent_text("ws://1.2.3.4/ws"), "ws 文案提示明文传输")
     check("TLS" in _consent_text("wss://a/ws"), "wss 文案提示 TLS")
     check(consent.accepted_at() == "", "撤回/损坏后不再报告同意时间")
+
+    # 9) 麦克风授权是独立的另一套：键不同、版本不同、撤回只撤自己
+    mic_ok = _isolate()
+    check(not _consent_mic.is_mic_accepted(), "干净环境未授权麦克风")
+    _consent_mic.save_mic_accepted({"via": "test"})
+    check(_consent_mic.is_mic_accepted(), "记录后麦克风授权生效")
+    check(not _consent_mic.is_accepted(), "麦克风授权不等于上传授权")
+    check(not _consent_mic.is_mic_accepted("2"), "麦克风版本变更后失效")
+    _consent_mic.save_mic_accepted({"via": "test"})
+    _consent_mic.revoke_mic()
+    check(not _consent_mic.is_mic_accepted(), "撤回麦克风后失效")
+    check(not _consent_mic.revoke_mic(), "重复撤回麦克风返回 False")
+
+    # 10) 上传授权与麦克风授权互不影响
+    _isolate()
+    _consent_mic.save_accepted({"server": "ws://127.0.0.1:8000/ws/session"})
+    _consent_mic.save_mic_accepted()
+    check(_consent_mic.is_accepted() and _consent_mic.is_mic_accepted(), "两套授权可并存")
+    _consent_mic.revoke_mic()
+    check(_consent_mic.is_accepted() and not _consent_mic.is_mic_accepted(),
+          "撤麦克风不动上传授权")
+    _consent_mic.save_mic_accepted()
+    _consent_mic.revoke()
+    check(not _consent_mic.is_accepted() and not _consent_mic.is_mic_accepted(),
+          "revoke() 是全部撤回（两套一起失效）")
+
+    # 11) 文件损坏/被改坏时，麦克风按未授权处理
+    _isolate()
+    path = _consent_mic.consent_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{ not json", encoding="utf-8")
+    check(not _consent_mic.is_mic_accepted(), "文件损坏视为未授权麦克风")
+    path.write_text('{"mic": {"accepted": true}}', encoding="utf-8")
+    check(not _consent_mic.is_mic_accepted(), "缺版本号视为未授权麦克风")
+
+    # 12) 文案四要素（2号 2026-12-06 定的：本机转写 / 不出机器 / 一键关 / 改版重问）
+    txt = _mic_consent_text()
+    for kw, name in [
+        ("不离开这台电脑", "文案写明音频不出机器"),
+        ("本机", "文案写明本机转写"),
+        ("暂停监听", "文案写明一键停采"),
+        ("重新问你", "文案写明改版重问"),
+        ("不上传", "文案写明不上传"),
+        ("127.0.0.1", "文案写明本机服务端这一例外"),
+    ]:
+        check(kw in txt, name)
 
     width = max(len(n) for _, n in results)
     for ok, name in results:
