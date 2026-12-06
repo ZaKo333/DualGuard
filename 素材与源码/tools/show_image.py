@@ -16,7 +16,7 @@ from pathlib import Path
 
 import cv2
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,7 +32,8 @@ def to_qpix(img) -> QPixmap:
 
 
 class Fullscreen(QLabel):
-    def __init__(self, pix: QPixmap, seconds: float, title: str, windowed: int = 0):
+    def __init__(self, pix: QPixmap, seconds: float, title: str, windowed: int = 0,
+                 motion: bool = False):
         super().__init__()
         self.setWindowTitle(title)
         self.setAlignment(Qt.AlignCenter)
@@ -47,7 +48,29 @@ class Fullscreen(QLabel):
             self.setCursor(Qt.BlankCursor)      # 别让鼠标停在画面上被拍进去
         self._pix = pix
         self._apply()
+        if motion:
+            # WGC 只在窗口重绘时出帧。纯静帧靶子只能收到 1 帧，
+            # 复核器凑不满一批 → 永远没有分数。这里让内容每 120ms 抖 1px，
+            # 肉眼无感，但足以让合成器重绘。
+            self._motion = QTimer(self)
+            self._motion.timeout.connect(self._jitter)
+            self._motion.start(120)
+            self._seed = 0
         QTimer.singleShot(int(max(1.0, seconds) * 1000), self.close)
+
+    def _jitter(self) -> None:
+        """整块内容平移 1px 并回弹——只为了让窗口重绘，不改变画面内容。"""
+        self._seed = (self._seed + 1) % 2
+        if self._pix.isNull():
+            return
+        pm = self._pix.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        canvas = QPixmap(self.size())
+        canvas.fill(Qt.black)
+        painter = QPainter(canvas)
+        painter.drawPixmap((self.width() - pm.width()) // 2 + self._seed,
+                           (self.height() - pm.height()) // 2, pm)
+        painter.end()
+        self.setPixmap(canvas)
 
     def _apply(self) -> None:
         if self._pix.isNull():
@@ -72,6 +95,9 @@ def main() -> int:
     ap.add_argument("--windowed", type=int, default=0,
                     help="窗口边长（像素）。>0 时开普通窗口而不是全屏，"
                          "给 tools\\demo_check.py 当靶子用（检查单要求窗口 ≤1000 宽）")
+    ap.add_argument("--motion", action="store_true",
+                    help="每 120ms 抖动 1px 逼 WGC 出帧。纯静帧靶子只能被采到 1 帧，"
+                         "复核器凑不满一批就永远没有分数；截图对账/演示需要开这个")
     args = ap.parse_args()
     img = imread(Path(args.image))
     if img is None:
@@ -80,7 +106,8 @@ def main() -> int:
     # QLabel/QWidget 必须配 QApplication；只用 QGuiApplication 会抛
     # "QWidget: Cannot create a QWidget without QApplication"。
     app = QApplication(sys.argv)
-    w = Fullscreen(to_qpix(img), args.seconds, args.title, args.windowed)
+    w = Fullscreen(to_qpix(img), args.seconds, args.title, args.windowed,
+                   motion=args.motion)
     w.show()
     mode = f"窗口 {args.windowed}px" if args.windowed > 0 else "全屏"
     print(f"已{mode}显示 {args.image}（{img.shape[1]}x{img.shape[0]}），"
