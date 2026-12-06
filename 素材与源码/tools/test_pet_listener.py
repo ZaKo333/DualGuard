@@ -159,14 +159,17 @@ def main() -> int:
     e6 = pl6.note_utterance(FakeUtt(pcm, scam_line), now=700.0)
     check("诈骗话术 → alert", e6 is not None and e6.status == "alert", f"实际 {e6.status if e6 else None}")
     check("message_level=danger", e6 is not None and e6.message_level == "danger")
-    check("message 带'疑似诈骗'", e6 is not None and "疑似诈骗" in e6.message)
-    check("evidence 有 scam_level=3", e6 is not None and e6.evidence.get("scam_level") == 3)
+    check("message 用 2号 文案「这句话像是…」", e6 is not None and e6.message.startswith("这句话像是"),
+          f"实际 {e6.message if e6 else None}")
+    check("evidence 有 scam_level=danger", e6 is not None and e6.evidence.get("scam_level") == "danger",
+          f"实际 {e6.evidence.get('scam_level') if e6 else None}")
     check("evidence 有 scam_rule", e6 is not None and bool(e6.evidence.get("scam_rule")))
     check("message ≤24 字", e6 is not None and len(e6.message) <= 24)
 
     e7 = pl6.note_utterance(FakeUtt(pcm, "今天下午三点开会，讨论一下项目进度"), now=701.0)
     check("日常对话仍走 thinking", e7 is not None and e7.status == "thinking")
-    check("日常对话 scam_level=0", e7 is not None and e7.evidence.get("scam_level") == 0)
+    check("日常对话 scam_level=none", e7 is not None and e7.evidence.get("scam_level") == "none",
+          f"实际 {e7.evidence.get('scam_level') if e7 else None}")
 
     print("\n== thinking 两句文案轮换（2号 12-06 拍板）==")
     rk5 = FakeRechecker()

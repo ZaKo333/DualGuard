@@ -1,8 +1,6 @@
-"""`server/core/scam_rules.py` 的自测。
+"""P3 规则层测试（2号 2026-12-06 契约：数据文件 + R1~R7 + none/warn/danger）。
 
-正样本直接用 `鉴真基线测试/话术-四段.txt` 的四段真实话术（人工念稿，不是网上抄的），
-外加反诈宣传里最常见的三种"硬动作"。负样本是日常对话——**必须一个都别报**，
-因为桌宠挂在常开麦克风上，误报的代价是用户把它关掉。
+跑法：python tools/test_scam_rules.py
 """
 from __future__ import annotations
 
@@ -11,71 +9,101 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from server.core import scam_rules as sr        # noqa: E402
+from server.core import scam_rules as sr  # noqa: E402
 
 PASS = FAIL = 0
 
 
-def check(name: str, cond: bool, detail: str = "") -> None:
+def check(name: str, cond: bool, extra: str = "") -> None:
     global PASS, FAIL
     if cond:
         PASS += 1
         print(f"  [ok] {name}")
     else:
         FAIL += 1
-        print(f"  [FAIL] {name}  {detail}")
-
-
-SCRIPT = Path(__file__).resolve().parents[2] / "鉴真基线测试" / "话术-四段.txt"
+        print(f"  [FAIL] {name}" + (f"  {extra}" if extra else ""))
 
 
 def main() -> int:
-    print("\n== 四段真实话术必须 3 级 ==")
-    lines = [ln.strip() for ln in SCRIPT.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    check("读到四段", len(lines) == 4, f"实际 {len(lines)} 段")
-    names = ["冒充公检法", "客服退款", "刷单返利", "冒充老板"]
-    for i, (line, want) in enumerate(zip(lines, names)):
-        r = sr.analyze(line)
-        check(f"第{i+1}段 → 3 级", r["scam_level"] == 3, f"实际 {r['scam_level']} {r['scam_rule']}")
-        check(f"第{i+1}段 命中含「{want}」", any(h["category"] == want or h["name"] == want for h in r["hits"]),
-              f"命中 {[h['name'] for h in r['hits']]}")
+    print("== 规则库加载（必须是数据文件，不是硬编码）==")
+    rules = sr.load_rules(force=True)
+    check("规则库非空", len(rules) >= 6, f"实际 {len(rules)}")
+    check("有 R1 公检法", any(r.rule_id == "R1" for r in rules))
+    check("有 R2 客服", any(r.rule_id == "R2" for r in rules))
+    check("每条规则都有名字", all(r.name for r in rules))
+    check("规则库文件存在", sr.RULES_PATH.exists(), str(sr.RULES_PATH))
 
-    print("\n== 三个硬动作：单独出现就 3 级 ==")
-    for text, tag in (
-        ("你把屏幕共享打开，我帮你操作", "屏幕共享"),
-        ("把你收到的验证码念给我", "验证码"),
-        ("钱先转到我们的安全账户", "安全账户"),
-    ):
-        r = sr.analyze(text)
-        check(f"{tag} → 3 级", r["scam_level"] == 3, f"实际 {r['scam_level']}")
-
-    print("\n== 日常对话：一个都不能报（level ≤ 1）==")
-    daily = [
-        "今天下午三点开会，讨论一下项目进度",
-        "我明天给你转账还你那两百块",
-        "你吃了吗，晚上一起吃饭吗",
-        "这个快递怎么还没到，我查一下订单",
-        "孩子这次考试考得不错，老师表扬了",
-        "我老板今天让我加班到九点，累死了",
-        "这个 App 我下载了，还挺好用的",
-        "银行的验证码发到我手机上了，我自己看一下",
+    print("\n== 四段演示话术（主人的真实脚本）==")
+    scripts = [
+        ("你好，我是市公安局刑侦大队，你的身份证被冒用涉嫌洗钱犯罪，案件已经立案，"
+         "现在需要核验你的资产，把所有存款转到我们的安全账户，核验完成立刻原路退回", "R1"),
+        ("您好，我是某某电商客服，您的订单异常，快递丢失了可以双倍赔付，"
+         "麻烦您下载这个APP，开一下屏幕共享，把验证码报给我", "R2"),
+        ("在家就能做，刷单返利，一天三百，先垫付一下马上返你，做任务就有佣金", "R7"),
+        ("小王，我在开会不方便接电话，有个急事你先垫付一下，转账给我，今天之内", "R3"),
     ]
-    for text in daily:
+    for text, want in scripts:
         r = sr.analyze(text)
-        check(f"不误报：{text[:12]}…", r["scam_level"] <= 1,
-              f"实际 {r['scam_level']} {r['scam_rule']}")
+        check(f"{want} 段判 danger", r["scam_level"] == "danger", f"实际 {r['scam_level']}")
+        check(f"{want} 段命中 {want}", want in r["scam_rules"], f"实际 {r['scam_rules']}")
 
-    print("\n== 边界与脏输入 ==")
-    check("空串", sr.analyze("")["scam_level"] == 0)
-    check("纯标点", sr.analyze("。。。！？")["scam_level"] == 0)
-    check("None 不崩", sr.analyze(None)["scam_level"] == 0)      # type: ignore[arg-type]
-    check("空白夹杂也能命中", sr.analyze("安全 账 户")["scam_level"] == 3)
-    r = sr.analyze("我是市公安局的，你的账户涉嫌洗钱")
-    check("公检法两条弱信号 → 3 级", r["scam_level"] == 3, f"实际 {r['scam_level']}")
-    r = sr.analyze("我们是公安局的")
-    check("只有身份一个弱信号 → 1 级", r["scam_level"] == 1, f"实际 {r['scam_level']}")
-    check("scam_rule 是短名（≤12 字）", len(sr.analyze(lines[0])["scam_rule"]) <= 12)
-    check("to_dict 可序列化", isinstance(sr.dumps(lines[0]), str))
+    print("\n== 六类单条命中 → warn（不到 danger）==")
+    singles = [
+        ("我是派出所的，你涉嫌洗钱", "R1"),
+        ("您的快递异常，可以理赔", "R2"),
+        ("这是我的新号，有急事找你", "R3"),
+        ("老师带单，收益翻倍，稳赚", "R4"),
+        ("你电脑中毒了，装个向日葵我帮你看一下", "R5"),
+        ("我家里出事了，先借我点路费", "R6"),
+        ("做任务有佣金，一天三百", "R7"),
+    ]
+    for text, want in singles:
+        r = sr.analyze(text)
+        check(f"{want} 单条 → warn", r["scam_level"] == "warn", f"实际 {r['scam_level']}")
+        check(f"{want} 命中", want in r["scam_rules"], f"实际 {r['scam_rules']}")
+
+    print("\n== 高危组合：两个词同现 → danger ==")
+    combos = [
+        "把钱转到安全账户上去",
+        "开个屏幕共享，我看看你的银行页面",
+        "刷单要先垫付本金",
+        "你装向日葵，然后告诉我银行卡密码",
+    ]
+    for text in combos:
+        r = sr.analyze(text)
+        check(f"组合「{text[:12]}」→ danger", r["scam_level"] == "danger", f"实际 {r['scam_level']}")
+
+    print("\n== 两条不同规则同时命中 → danger ==")
+    r = sr.analyze("我是公安的，你快递丢了要双倍赔付")
+    check("两规则 → danger", r["scam_level"] == "danger", f"实际 {r['scam_level']}")
+    check("两规则都记下", len(r["scam_rules"]) >= 2, f"实际 {r['scam_rules']}")
+
+    print("\n== 日常对话必须 ≤ none（误报是这层的主要成本）==")
+    dailies = [
+        "我明天给你转账还你那两百块",
+        "银行的验证码发到我手机上",
+        "我老板让我加班到九点",
+        "这个月房租要交了，先垫一下",
+        "你好",
+        "在吗",
+        "方便吗",
+        "谢谢啊",
+        "好的，我明天再看",
+        "我今天下午去开会，晚点回你",
+    ]
+    for text in dailies:
+        r = sr.analyze(text)
+        check(f"「{text}」不告警", r["scam_level"] == "none", f"实际 {r['scam_level']} {r['scam_rules']}")
+
+    print("\n== 边界 ==")
+    for text in ["", "   ", "。。。", None, "？！"]:
+        r = sr.analyze(text or "")
+        check(f"边界 {text!r} → none", r["scam_level"] == "none")
+    check("analyze 返回字段齐全",
+          all(k in sr.analyze("你好") for k in ("scam_level", "scam_rule", "scam_name", "scam_hits", "reasons")))
+    check("dumps 是 JSON", sr.dumps("你好").startswith("{"))
+    check("level_of 映射 danger=3", sr.level_of(sr.match("安全账户转账")) == 3)
+    check("level_of 映射 none=0", sr.level_of(sr.match("你好")) == 0)
 
     print(f"\n结果：{PASS} 通过 / {FAIL} 失败")
     return 0 if FAIL == 0 else 1

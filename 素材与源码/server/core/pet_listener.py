@@ -115,33 +115,40 @@ class PetListener:
 
         # P3 规则层：话术先判一次。它比语音鉴真快（毫秒级、不用等 4 秒窗口），
         # 所以"疑似诈骗"能在人刚说完就弹出来；语音结论到了再补充/覆盖。
+        # 规则库是 `configs/scam_rules.yaml`（2号 契约：改词表不动代码）。
         try:
             from . import scam_rules as _sr
 
             self._scam = _sr.analyze(raw)
         except Exception:                                        # noqa: BLE001
-            self._scam = {"scam_level": 0, "scam_rule": "", "reasons": [], "hits": []}
+            self._scam = {"scam_level": "none", "scam_rule": "", "scam_name": "",
+                          "reasons": [], "hits": []}
 
-        level = int(self._scam.get("scam_level") or 0)
-        rule = str(self._scam.get("scam_rule") or "")
-        if level >= 3 and rule:
-            self._alert_until = now + self.alert_keep_s
+        lvl = str(self._scam.get("scam_level") or "none")
+        rule_id = str(self._scam.get("scam_rule") or "")
+        rule_name = str(self._scam.get("scam_name") or "")
+        scam_ev = {
+            "text": raw,
+            "asr_text": raw,
+            "scam_level": lvl,
+            "scam_rule": rule_id,
+            "scam_hits": self._scam.get("scam_hits", []),
+            "scam_reasons": self._scam.get("reasons", []),
+            "rounds": self._rounds,
+        }
+        # 2号 文案表：命中诈骗话术 → alert + warn「这句话像是冒充客服」；
+        # 判级 danger 时升成 danger（同一句既像诈骗又满足高危组合）。
+        if lvl in ("warn", "danger") and rule_name:
+            level_word = "danger" if lvl == "danger" else "warn"
+            if lvl == "danger":
+                self._alert_until = max(self._alert_until, now + self.alert_keep_s)
             return self._emit(PetEvent(
-                "alert", f"疑似诈骗：{rule}"[:24], "danger",
-                {"text": raw, "scam_level": level, "scam_rule": rule,
-                 "scam_reasons": self._scam.get("reasons", []), "rounds": self._rounds}, now,
-            ))
-        if level == 2 and rule:
-            return self._emit(PetEvent(
-                "listening", f"这话术有点可疑：{rule}"[:24], "warn",
-                {"text": raw, "scam_level": level, "scam_rule": rule,
-                 "scam_reasons": self._scam.get("reasons", []), "rounds": self._rounds}, now,
+                "alert", f"这句话像是{rule_name}"[:24], level_word, scam_ev, now,
             ))
 
         return self._emit(PetEvent(
-            "thinking", "听到了，正在判…", "info",
-            {"text": raw, "rounds": self._rounds, "buffered_s": self._buffered_s(),
-             "scam_level": level, "scam_rule": rule}, now,
+            "thinking", "听到了，正在判断…", "info",
+            {**scam_ev, "buffered_s": self._buffered_s()}, now,
         ))
 
     # ------------------------------------------------------------------ 轮询
@@ -202,18 +209,22 @@ class PetListener:
             "buffered_s": self._buffered_s(),
         }
         # 诈骗告警优先：真人念诈骗话术是最典型的电诈场景（背稿/被胁迫也算），
-        # 所以语音判"真人"不能把"疑似诈骗"顶掉——只把 voice_p 并进证据、续命 6 秒。
-        level = int((self._scam or {}).get("scam_level") or 0)
-        rule = str((self._scam or {}).get("scam_rule") or "")
-        if level >= 3 and rule and self._alert_until > now:
+        # 所以语音判"真人"不能把诈骗告警顶掉——只把 voice_p 并进证据、续命 6 秒。
+        lvl = str((self._scam or {}).get("scam_level") or "none")
+        rule_id = str((self._scam or {}).get("scam_rule") or "")
+        rule_name = str((self._scam or {}).get("scam_name") or "")
+        if lvl in ("warn", "danger") and rule_id and self._alert_until > now:
             self._alert_until = now + self.alert_keep_s
-            ev.update({"scam_level": level, "scam_rule": rule})
-            return self._emit(PetEvent("alert", f"疑似诈骗：{rule}"[:24], "danger", ev, now))
+            ev.update({"scam_level": lvl, "scam_rule": rule_id})
+            return self._emit(PetEvent(
+                "alert", f"这句话像是{rule_name}"[:24],
+                "danger" if lvl == "danger" else "warn", ev, now,
+            ))
         if p >= self.ai_threshold:
             self._alert_until = now + self.alert_keep_s
-            ev.update({"scam_level": level, "scam_rule": rule})
-            return self._emit(PetEvent("alert", "这句话像是合成的", "danger", ev, now))
-        ev.update({"scam_level": level, "scam_rule": rule})
+            ev.update({"scam_level": lvl, "scam_rule": rule_id})
+            return self._emit(PetEvent("alert", "这段声音像是合成的", "danger", ev, now))
+        ev.update({"scam_level": lvl, "scam_rule": rule_id})
         return self._emit(PetEvent("listening", "这句是真人说的", "info", ev, now))
 
     def _latest(self) -> dict | None:
