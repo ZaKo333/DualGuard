@@ -611,6 +611,15 @@ class Rechecker:
             self.stats.invalid += 1
             print(f"[recheck] 轮次 {rid} 无效 {elapsed:.2f}s"
                   f"（上游 {outcome.latency_ms:.0f}ms）{outcome.note or ''}", flush=True)
+            # 「2102 未检测到人脸」是最难归因的一类：可能补丁里真没脸、脸横着，
+            # 也可能有脸但框错位。光看日志分不出来，所以把原始补丁落盘，由
+            # recheck_dump 自己再检一次脸并给出 A/B/C 归因。
+            try:
+                from .recheck_dump import maybe_dump
+
+                maybe_dump(job, outcome, elapsed)
+            except Exception:  # noqa: BLE001 - 落盘失败绝不能影响主链路
+                pass
         else:
             self.stats.ok += 1
             self.stats.latencies.append(outcome.latency_ms)
