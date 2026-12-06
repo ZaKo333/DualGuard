@@ -178,6 +178,20 @@ def main() -> int:
     check("仍是 thinking", t2 is not None and t2.status == "thinking")
     check("stage=recheck", t2 is not None and t2.evidence.get("stage") == "recheck")
 
+    print("\n== 诈骗告警优先于'真人'结论（真机踩到）==")
+    # 现场：念诈骗话术 → alert「疑似诈骗」，2 秒后语音结论「这句是真人说的」把告警顶掉，
+    # 告警只闪了一下。真人背稿也是电诈，告警不能被覆盖。
+    rk6 = FakeRechecker()
+    pl8 = PetListener(rk6, ai_threshold=0.8)
+    pl8.note_utterance(FakeUtt(pcm, "我是市公安局的，你的账户涉嫌洗钱，转到安全账户"), now=900.0)
+    check("先出诈骗告警", pl8._last_event is not None and pl8._last_event.status == "alert")
+    rk6.push(1, 0.05)                            # 语音结论：真人
+    pl8._round_seen = 0
+    v = pl8.poll(now=902.0)
+    check("真人结论不覆盖告警", v is not None and v.status == "alert", f"实际 {v.status if v else None}")
+    check("告警里仍带 scam_rule", v is not None and bool(v.evidence.get("scam_rule")))
+    check("同时带 voice_p", v is not None and v.evidence.get("voice_p") == 0.05)
+
     print(f"\n结果：{PASS} 通过 / {FAIL} 失败")
     return 0 if FAIL == 0 else 1
 

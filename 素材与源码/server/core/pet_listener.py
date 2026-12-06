@@ -197,12 +197,23 @@ class PetListener:
         ev = {
             "voice_p": round(float(p), 3),
             "text": self._raw[-1] if self._raw else "",
+            "asr_text": self._raw[-1] if self._raw else "",
             "rounds": self._rounds,
             "buffered_s": self._buffered_s(),
         }
+        # 诈骗告警优先：真人念诈骗话术是最典型的电诈场景（背稿/被胁迫也算），
+        # 所以语音判"真人"不能把"疑似诈骗"顶掉——只把 voice_p 并进证据、续命 6 秒。
+        level = int((self._scam or {}).get("scam_level") or 0)
+        rule = str((self._scam or {}).get("scam_rule") or "")
+        if level >= 3 and rule and self._alert_until > now:
+            self._alert_until = now + self.alert_keep_s
+            ev.update({"scam_level": level, "scam_rule": rule})
+            return self._emit(PetEvent("alert", f"疑似诈骗：{rule}"[:24], "danger", ev, now))
         if p >= self.ai_threshold:
             self._alert_until = now + self.alert_keep_s
+            ev.update({"scam_level": level, "scam_rule": rule})
             return self._emit(PetEvent("alert", "这句话像是合成的", "danger", ev, now))
+        ev.update({"scam_level": level, "scam_rule": rule})
         return self._emit(PetEvent("listening", "这句是真人说的", "info", ev, now))
 
     def _latest(self) -> dict | None:
