@@ -100,7 +100,7 @@ def main() -> int:
 
     try:
         vad.stream(on_utt, stop=lambda: time.monotonic() >= t_end,
-                   on_block=lambda n, t: (n % 50 == 0) and print(f"  … 已录 {t:.0f}s", flush=True))
+                   on_block=lambda n, t, lvl: (n % 50 == 0) and print(f"  … 已录 {t:.0f}s  电平 {lvl:.1f}dBFS", flush=True))
     except KeyboardInterrupt:
         print("\n[中断]")
     except Exception as exc:                                # noqa: BLE001

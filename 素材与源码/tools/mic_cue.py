@@ -1,0 +1,224 @@
+"""麦克风采集的实时可视化探针（P1 验收用）。
+
+和 tools/probe_mic_asr.py 的区别：那个只往控制台打行；这个开一个置顶小窗，
+把「正在采集 / 电平 / 有声 / 识别中 / 最近一句」直接画出来 —— 目的是让说话的人
+知道"系统此刻确实在听"，也便于演示时录像。
+
+用法：
+    python tools/mic_cue.py                 # 一直跑到关窗
+    python tools/mic_cue.py --seconds 40    # 40 秒后自动关
+    python tools/mic_cue.py --device "麦克风阵列"
+
+实现要点：
+- 采集 + VAD 在子线程，Qt 只负责画；跨线程用 Signal（Qt 对象不能跨线程直接碰）。
+- 电平条按 RMS 映射到 -60..-10 dBFS，避免峰值抖动（本机噪声峰值就有 -27）。
+- 识别中把状态改成「识别中…」，识别完回「在听」并显示文本。
+"""
+
+from __future__ import annotations
+
+import argparse
+import queue
+import sys
+import threading
+import time
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
+
+from server.core.asr_sensevoice import AsrNotReady, SenseVoiceAsr
+from server.core.mic_vad import MicConfig, MicVad, dbfs, list_input_devices
+
+
+class LevelBar(QWidget):
+    """横向电平条：底下灰槽，上面绿/黄/红。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._ratio = 0.0
+        self.setMinimumHeight(14)
+
+    def set_ratio(self, r: float) -> None:
+        self._ratio = max(0.0, min(1.0, r))
+        self.update()
+
+    def paintEvent(self, _ev) -> None:  # noqa: N802 (Qt 命名)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#1b1f24"))
+        p.drawRoundedRect(0, 0, w, h, 4, 4)
+        if self._ratio > 0:
+            color = QColor("#38d39f")
+            if self._ratio > 0.85:
+                color = QColor("#e0575b")
+            elif self._ratio > 0.65:
+                color = QColor("#e6c34a")
+            p.setBrush(color)
+            p.drawRoundedRect(0, 0, int(w * self._ratio), h, 4, 4)
+
+
+class Bridge(QObject):
+    """子线程 → 主线程的数据通道。"""
+
+    level = Signal(float)
+    state = Signal(str, str)      # (状态文本, 颜色)
+    text = Signal(str)
+
+
+class MicCue(QWidget):
+    def __init__(self, device: str | None, threshold: float, min_silence: float) -> None:
+        super().__init__()
+        self.setWindowTitle("麦克风采集 · 实时")
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        self.resize(560, 190)
+
+        self.bridge = Bridge()
+        self.bridge.level.connect(self._on_level)
+        self.bridge.state.connect(self._on_state)
+        self.bridge.text.connect(self._on_text)
+
+        self.title = QLabel("● 正在采集麦克风")
+        self.title.setFont(QFont("Microsoft YaHei", 15, QFont.Bold))
+        self.title.setStyleSheet("color:#38d39f")
+
+        self.sub = QLabel("")
+        self.sub.setStyleSheet("color:#9aa4b2; font-size:12px")
+
+        self.bar = LevelBar()
+
+        self.readout = QLabel("在听…（请说话）")
+        self.readout.setWordWrap(True)
+        self.readout.setFont(QFont("Microsoft YaHei", 12))
+        self.readout.setStyleSheet("color:#e6edf3")
+
+        self.hint = QLabel("说完一句会显示识别文本；绿色=检测到语音，橙色=识别中")
+        self.hint.setStyleSheet("color:#6b7583; font-size:11px")
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 12)
+        lay.setSpacing(8)
+        lay.addWidget(self.title)
+        lay.addWidget(self.sub)
+        lay.addWidget(self.bar)
+        lay.addWidget(self.readout)
+        lay.addWidget(self.hint)
+        self.setStyleSheet("background:#11151a; border-radius:10px")
+
+        self._device = device
+        self._threshold = threshold
+        self._min_silence = min_silence
+        self._stop = threading.Event()
+        self._q: queue.Queue = queue.Queue()
+        self._worker = threading.Thread(target=self._run, daemon=True)
+        self._worker.start()
+
+        self._tick = QTimer(self)
+        self._tick.timeout.connect(self._drain)
+        self._tick.start(60)
+
+    # ---------- 采集线程 ----------
+    def _run(self) -> None:
+        try:
+            asr = SenseVoiceAsr()
+            ms = asr.warmup()
+            self._q.put(("sub", f"识别模型已就绪（加载 {ms}ms）"))
+        except AsrNotReady as exc:
+            self._q.put(("sub", f"! 识别模型未就绪：{exc}"))
+            asr = None
+
+        cfg = MicConfig(device=self._device, threshold=self._threshold, min_silence_s=self._min_silence)
+        vad = MicVad(cfg)
+
+        def on_utt(u) -> None:
+            self._q.put(("state", ("识别中…", "#e6c34a")))
+            t0 = time.monotonic()
+            if asr is not None:
+                try:
+                    txt, _ms = asr.transcribe(u.pcm)
+                except Exception as exc:  # noqa: BLE001 识别失败不该打断采集
+                    txt = f"（识别失败：{exc}）"
+            else:
+                txt = "（没有识别模型）"
+            cost = (time.monotonic() - t0) * 1000
+            self._q.put(("text", f"«{txt}»   {u.speech_s:.2f}s / {u.rms_dbfs:.1f}dBFS / 识别 {cost:.0f}ms"))
+            self._q.put(("state", ("在听…", "#38d39f")))
+
+        try:
+            vad.stream(
+                on_utterance=on_utt,
+                stop=self._stop.is_set,
+                on_block=lambda _n, _t, lvl: self._q.put(("level", lvl)),
+            )
+        except Exception as exc:  # noqa: BLE001 设备被占用等
+            self._q.put(("state", (f"采集失败：{exc}", "#e0575b")))
+
+    # ---------- UI 槽 ----------
+    def _on_level(self, d: float) -> None:
+        self._ratio = max(0.0, min(1.0, (d + 60.0) / 50.0))
+        self.bar.set_ratio(self._ratio)
+        talking = d > -40.0
+        self.sub.setText(f"{self._dev_name}   电平 {d:.1f}dBFS{'  · 有声音' if talking else ''}")
+
+    def _on_state(self, text: str, color: str) -> None:
+        self.title.setText(f"● {text}")
+        self.title.setStyleSheet(f"color:{color}")
+
+    def _on_text(self, text: str) -> None:
+        self.readout.setText(text)
+
+    def _drain(self) -> None:
+        while True:
+            try:
+                kind, payload = self._q.get_nowait()
+            except queue.Empty:
+                return
+            if kind == "level":
+                self._on_level(payload)
+            elif kind == "state":
+                self._on_state(*payload)
+            elif kind == "text":
+                self._on_text(payload)
+            elif kind == "sub":
+                self.sub.setText(payload)
+
+    @property
+    def _dev_name(self) -> str:
+        devs = list_input_devices()          # [(id, 名字)]
+        if self._device:
+            for did, name in devs:
+                if self._device in (did, name):
+                    return name
+            return self._device
+        return devs[0][1] if devs else "（未找到麦克风）"
+
+    def closeEvent(self, ev) -> None:  # noqa: N802
+        self._stop.set()
+        super().closeEvent(ev)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="麦克风采集实时可视化探针")
+    ap.add_argument("--device", default=None)
+    ap.add_argument("--threshold", type=float, default=0.35)
+    ap.add_argument("--min-silence", type=float, default=0.8)
+    ap.add_argument("--seconds", type=float, default=0.0, help="多少秒后自动关窗（0=不自动关）")
+    args = ap.parse_args()
+
+    app = QApplication(sys.argv)
+    w = MicCue(args.device, args.threshold, args.min_silence)
+    w.show()
+    if args.seconds > 0:
+        QTimer.singleShot(int(args.seconds * 1000), w.close)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

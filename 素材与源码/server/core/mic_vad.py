@@ -194,8 +194,12 @@ class MicVad:
     # ---------------------------------------------------------------- 主循环
     def stream(self, on_utterance: Callable[[Utterance], None],
                stop: Callable[[], bool] | None = None,
-               on_block: Callable[[int, float], None] | None = None) -> None:
-        """阻塞式常开监听。`stop()` 返回 True 或 Ctrl+C 时退出。"""
+               on_block: Callable[[int, float, float], None] | None = None) -> None:
+        """阻塞式常开监听。`stop()` 返回 True 或 Ctrl+C 时退出。
+
+        `on_block(序号, 已运行秒数, 本块 RMS dBFS)` —— 回调里给电平，是因为
+        可视化探针需要画电平条，而 stream() 不把原始块交出去（避免外部误用）。
+        """
         mic = _pick_mic(self.cfg.device)
         print(f"[mic] 使用录音设备：{mic.name}", flush=True)
         chunk = int(self.cfg.sample_rate * self.cfg.block_ms / 1000)
@@ -208,7 +212,7 @@ class MicVad:
                     on_utterance(utt)
                 n += 1
                 if on_block:
-                    on_block(n, time.monotonic() - self._t0)
+                    on_block(n, time.monotonic() - self._t0, dbfs(data))
 
 
 def demo_pcm(seconds: float = 1.0, freq: float = 220.0) -> np.ndarray:
