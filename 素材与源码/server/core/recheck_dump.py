@@ -21,7 +21,10 @@ YuNet 在补丁上检一次脸，四朝向都试，把结果写成 A/B/C）。�
 
     SHENYING_DUMP_2102=1        打开（默认关；生产安静，排查时开）
     SHENYING_DUMP_2102_DIR=...  落盘根目录（默认 `<项目>/_对话与产物/recheck_dump`）
-    SHENYING_DUMP_2102_MAX=40   本次进程最多存多少个样本（防刷盘；默认 40）
+    SHENYING_DUMP_2102_MAX=120  本次进程最多存多少个样本（防刷盘；默认 120）
+
+配额是 2号 2026-12-06 拍板时从 40 提到 120 的：一晚上真跑起来 40 张看不出分布。
+只存补丁图 + meta，不存整帧、不存音频——赛后当晚就要分析完，别留成垃圾。
 
 ## 落盘结构
 
@@ -76,7 +79,7 @@ class _Budget:
         self.saved = 0
 
     def take(self) -> bool:
-        cap = int(os.getenv("SHENYING_DUMP_2102_MAX", "40") or 40)
+        cap = int(os.getenv("SHENYING_DUMP_2102_MAX", "120") or 120)
         if self.saved >= cap:
             return False
         self.saved += 1
