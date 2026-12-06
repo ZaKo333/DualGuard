@@ -195,6 +195,77 @@ def main() -> int:
     check("告警里仍带 scam_rule", v is not None and bool(v.evidence.get("scam_rule")))
     check("同时带 voice_p", v is not None and v.evidence.get("voice_p") == 0.05)
 
+    # ---------------------------------------------------------------- P3 二三层
+    print("\n== 语义层接入：规则 warn + 施压结构 → danger ==")
+    rk7 = FakeRechecker()
+    pl9 = PetListener(rk7, ai_threshold=0.8, use_semantic=True)
+    # R2 命中（订单异常/下载这个APP）+ 语义命中 S3(我是客服)+S4(下载) → 合成 danger
+    e9 = pl9.note_utterance(FakeUtt(pcm, "你好我是客服，你的订单异常，下载这个APP填一下"), now=1000.0)
+    check("合成后 danger", e9 is not None and e9.evidence.get("scam_level") == "danger",
+          str(e9.evidence.get("scam_level") if e9 else None))
+    check("message_level=danger", e9 is not None and e9.message_level == "danger")
+    check("证据里有 semantic_level", e9 is not None and e9.evidence.get("semantic_level") == "danger")
+    check("证据里有 level_why", e9 is not None and bool(e9.evidence.get("level_why")),
+          str(e9.evidence.get("level_why") if e9 else None))
+
+    print("\n== 关掉语义层，同一句只到 warn ==")
+    pl10 = PetListener(FakeRechecker(), ai_threshold=0.8, use_semantic=False)
+    e10 = pl10.note_utterance(FakeUtt(pcm, "你好我是客服，你的订单异常，下载这个APP填一下"), now=1010.0)
+    check("仍 alert 但只 warn", e10 is not None and e10.status == "alert" and e10.message_level == "warn",
+          f"{e10.status if e10 else None}/{e10.message_level if e10 else None}")
+
+    print("\n== LLM 兜底：规则/语义都没判出来，LLM 说 danger → 只到 warn ==")
+
+    class FakeLlm:
+        """一次性的第三层：submit 记账，poll 返回预设结论后清空。"""
+
+        def __init__(self, result):
+            self.result = result
+            self.submitted = []
+            self.available = True
+            self.judge = None
+
+        def start(self):
+            return None
+
+        def submit(self, text):
+            self.submitted.append(text)
+            return True
+
+        def poll(self):
+            r, self.result = self.result, None
+            return ("上一句", r) if r else None
+
+        def snapshot(self):
+            return {"available": True}
+
+    llm = FakeLlm({"level": "danger", "reason": "要求开摄像头", "latency_ms": 300.0, "error": ""})
+    pl11 = PetListener(FakeRechecker(), ai_threshold=0.8, llm=llm)
+    e11 = pl11.note_utterance(FakeUtt(pcm, "今天天气不错，我们下楼走走"), now=1100.0)
+    check("前两层没结论 → thinking", e11 is not None and e11.status == "thinking")
+    check("确实问了 LLM", llm.submitted and "天气" in llm.submitted[0], str(llm.submitted))
+    e11b = pl11.poll(now=1101.0)
+    check("LLM 结论单独只到 warn", e11b is not None and e11b.message_level == "warn",
+          f"{e11b.message_level if e11b else None}")
+    check("LLM 单独命中：只说可疑，不点名哪类诈骗", e11b is not None and "可疑" in e11b.message, e11b.message if e11b else "")
+
+    print("\n== LLM + 规则 warn → danger ==")
+    llm2 = FakeLlm({"level": "danger", "reason": "要求转账", "latency_ms": 280.0, "error": ""})
+    pl12 = PetListener(FakeRechecker(), ai_threshold=0.8, llm=llm2, use_semantic=False)
+    pl12.note_utterance(FakeUtt(pcm, "你的快递异常，我们可以理赔"), now=1200.0)   # 规则 R2 只到 warn
+    e12 = pl12.poll(now=1201.0)
+    check("合成 danger", e12 is not None and e12.message_level == "danger",
+          f"{e12.message_level if e12 else None}")
+    check("证据带 llm_level", e12 is not None and e12.evidence.get("llm_level") == "danger")
+
+    print("\n== LLM 不可用时不问 ==")
+    llm3 = FakeLlm(None)
+    llm3.available = False
+    pl13 = PetListener(FakeRechecker(), ai_threshold=0.8, llm=llm3)
+    pl13.note_utterance(FakeUtt(pcm, "今天天气不错，我们下楼走走"), now=1300.0)
+    check("没调用 submit", llm3.submitted == [], str(llm3.submitted))
+    check("也没有多余事件", pl13.poll(now=1301.0) is None)
+
     print(f"\n结果：{PASS} 通过 / {FAIL} 失败")
     return 0 if FAIL == 0 else 1
 

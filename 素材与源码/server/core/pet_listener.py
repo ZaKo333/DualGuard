@@ -38,6 +38,20 @@ MESSAGE_MAX = 24
 _PUNCT = re.compile(r"[\s，。！？、,.!?；;：:…—\-~～\"'“”‘’（）()\[\]【】「」『』〈〉《》]+")
 
 
+def _combine_cached(current_level: str, llm_level: str) -> tuple[str, list[str]]:
+    """poll() 里补 LLM 结论：它只能**升**、且单独最多到 warn。
+
+    与 `scam_semantic.combine()` 同一条原则（单一弱层不定罪），但入口不同——
+    这里拿的是"当前已经合成的结论"，而不是规则/语义各自的原始档位。
+    """
+    if llm_level not in ("warn", "danger"):
+        return "none", []
+    if current_level in ("warn", "danger"):
+        lvl = "danger" if llm_level == "danger" else "warn"
+        return lvl, [f"current:{current_level}", f"llm:{llm_level}"]
+    return "warn", ["llm:danger(单独不定罪)" if llm_level == "danger" else "llm:warn"]
+
+
 def normalize_text(text: str) -> str:
     """去标点空白后再比对，避免"你好。"与"你好"被当成两句不同的话。"""
     return _PUNCT.sub("", (text or "").strip())
@@ -69,17 +83,31 @@ class PetListener:
 
     def __init__(self, rechecker: Any = None, *, dedup_s: float = 3.0,
                  alert_keep_s: float = 6.0, thinking_timeout_s: float = 8.0,
-                 ai_threshold: float = 0.80, on_event: Callable[[PetEvent], None] | None = None) -> None:
+                 ai_threshold: float = 0.80, on_event: Callable[[PetEvent], None] | None = None,
+                 llm: Any = None, use_semantic: bool = True) -> None:
         self.rechecker = rechecker
         self.dedup_s = float(dedup_s)
         self.alert_keep_s = float(alert_keep_s)
         self.thinking_timeout_s = float(thinking_timeout_s)
         self.ai_threshold = float(ai_threshold)
         self.on_event = on_event
+        self.llm = llm                 # ScamLlmAsync；None 或不可用 = 第三层不参与
+        self.use_semantic = bool(use_semantic)
+        if self.llm is not None:
+            try:
+                self.llm.start()
+            except Exception:          # noqa: BLE001
+                self.llm = None
 
         self._last_text: str = ""
         self._last_text_ts: float = 0.0
         self._raw: list[str] = []          # 最近识别到的几句原话（报告/调试用）
+        self._scam: dict[str, Any] = {}    # 第一层（规则）的原始结论
+        self._semantic: dict[str, Any] = {}  # 第二层（语义）的原始结论
+        self._level: str = "none"          # 三层合成后的对外结论
+        self._level_why: list[str] = []
+        self._llm_level: str = "none"
+        self._llm_reason: str = ""
         self._thinking_since: float = 0.0
         self._alert_until: float = 0.0
         self._round_seen: int = 0
@@ -118,18 +146,29 @@ class PetListener:
         self._rounds += 1
         self._thinking_since = now
 
-        # P3 规则层：话术先判一次。它比语音鉴真快（毫秒级、不用等 4 秒窗口），
-        # 所以"疑似诈骗"能在人刚说完就弹出来；语音结论到了再补充/覆盖。
-        # 规则库是 `configs/scam_rules.yaml`（2号 契约：改词表不动代码）。
+        # P3 三层：规则（关键词）→ 语义（施压结构）→ LLM（兜底，异步）。
+        # 前两层都是毫秒级、都在本地；LLM 只在"前两层没到 danger"时才问一次。
+        # 合成规则只在 scam_semantic.combine() 里写一份，避免三处各一套。
         try:
             from . import scam_rules as _sr
+            from . import scam_semantic as _ss
 
             self._scam = _sr.analyze(raw)
+            self._semantic = _ss.analyze(raw) if self.use_semantic else {
+                "semantic_level": "none", "semantic_groups": [], "semantic_features": [],
+                "semantic_combo": [], "semantic_reasons": [], "semantic_hits": [],
+            }
+            rule_lvl = str(self._scam.get("scam_level") or "none")
+            sem_lvl = str(self._semantic.get("semantic_level") or "none")
+            self._level, self._level_why = _ss.combine(rule_lvl, sem_lvl)
         except Exception:                                        # noqa: BLE001
             self._scam = {"scam_level": "none", "scam_rule": "", "scam_name": "",
                           "reasons": [], "hits": []}
+            self._semantic = {"semantic_level": "none", "semantic_features": [],
+                              "semantic_reasons": [], "semantic_combo": []}
+            self._level, self._level_why = "none", []
 
-        lvl = str(self._scam.get("scam_level") or "none")
+        lvl = self._level
         rule_id = str(self._scam.get("scam_rule") or "")
         rule_name = str(self._scam.get("scam_name") or "")
         scam_ev = {
@@ -139,8 +178,20 @@ class PetListener:
             "scam_rule": rule_id,
             "scam_hits": self._scam.get("scam_hits", []),
             "scam_reasons": self._scam.get("reasons", []),
+            "semantic_level": self._semantic.get("semantic_level", "none"),
+            "semantic_features": self._semantic.get("semantic_features", []),
+            "semantic_combo": self._semantic.get("semantic_combo", []),
+            "level_why": list(self._level_why),
             "rounds": self._rounds,
         }
+        # 前两层没到 danger 才问 LLM（第三层只兜底，不抢活）
+        if lvl != "danger" and self.llm is not None and getattr(self.llm, "available", False):
+            try:
+                if self.llm.submit(raw):
+                    scam_ev["llm_pending"] = True
+            except Exception:                                    # noqa: BLE001
+                pass
+
         # 2号 文案表：命中诈骗话术 → alert + warn「这句话像是冒充客服」；
         # 判级 danger 时升成 danger（同一句既像诈骗又满足高危组合）。
         if lvl in ("warn", "danger") and rule_name:
@@ -149,6 +200,11 @@ class PetListener:
                 self._alert_until = max(self._alert_until, now + self.alert_keep_s)
             return self._emit(PetEvent(
                 "alert", f"这句话像是{rule_name}"[:24], level_word, scam_ev, now,
+            ))
+        # 只有语义层说 danger（无规则锚点）→ 到 warn，文案不点名哪类诈骗
+        if lvl == "warn" and not rule_name and self._semantic.get("semantic_combo"):
+            return self._emit(PetEvent(
+                "alert", "这段话术像是在施压", "warn", scam_ev, now,
             ))
 
         return self._emit(PetEvent(
@@ -201,6 +257,33 @@ class PetListener:
                     self._round_seen = rid
                     self._thinking_since = 0.0
                     return self._verdict(p, latest, now)
+
+        # 4) 第三层（LLM）回来了：只有它把结论**升**到 warn/danger 才出声
+        if self.llm is not None:
+            got = None
+            try:
+                got = self.llm.poll()
+            except Exception:                                    # noqa: BLE001
+                got = None
+            if got is not None:
+                text, result = got
+                lvl_llm = str((result or {}).get("level") or "none")
+                if lvl_llm in ("warn", "danger"):
+                    self._llm_level = lvl_llm
+                    self._llm_reason = str((result or {}).get("reason") or "")
+                    base = self._level if self._level in ("warn", "danger") else "none"
+                    merged, why = _combine_cached(base, lvl_llm)
+                    if merged in ("warn", "danger") and merged != self._level:
+                        self._level, self._level_why = merged, why
+                        if merged == "danger":
+                            self._alert_until = max(self._alert_until, now + self.alert_keep_s)
+                        return self._emit(PetEvent(
+                            "alert",
+                            "这段话术像是诈骗" if merged == "danger" else "这段话术有点可疑",
+                            "danger" if merged == "danger" else "warn",
+                            {"text": text, "asr_text": text, "scam_level": merged,
+                             "llm_level": lvl_llm, "llm_reason": self._llm_reason,
+                             "level_why": list(why), "rounds": self._rounds}, now))
 
         return None
 
@@ -271,4 +354,9 @@ class PetListener:
             "alert_until": round(self._alert_until, 3),
             "ai_threshold": self.ai_threshold,
             "buffered_s": self._buffered_s(),
+            "scam_level": self._level,
+            "semantic_level": (self._semantic or {}).get("semantic_level", "none"),
+            "llm_level": self._llm_level,
+            "llm": (self.llm.snapshot() if self.llm is not None and hasattr(self.llm, "snapshot")
+                    else (self.llm.judge.snapshot() if self.llm is not None and getattr(self.llm, "judge", None) else None)),
         }

@@ -75,7 +75,7 @@ class Bridge(QObject):
 
 class MicCue(QWidget):
     def __init__(self, device: str | None, threshold: float, min_silence: float,
-                 recheck: bool = False) -> None:
+                 recheck: bool = False, llm: bool = False) -> None:
         super().__init__()
         self.setWindowTitle("麦克风采集 · 实时")
         self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
@@ -123,6 +123,7 @@ class MicCue(QWidget):
         self._threshold = threshold
         self._min_silence = min_silence
         self._recheck = recheck
+        self._llm = llm
         self._listener = None
         self._stop = threading.Event()
         self._q: queue.Queue = queue.Queue()
@@ -165,7 +166,17 @@ class MicCue(QWidget):
                 if rk is None:
                     self._q.put(("verdict", ("语音鉴真：复核器不可用（看服务端日志）", "#e6c34a")))
                 else:
-                    self._listener = PetListener(rk, on_event=lambda ev: self._q.put(
+                    llm = None
+                    if self._llm:
+                        from server.core.scam_llm import ScamLlmAsync
+
+                        llm = ScamLlmAsync()
+                        if not llm.available:
+                            self._q.put(("verdict", (f"LLM 兜底：不可用（{llm.judge.disabled_reason}）", "#e6c34a")))
+                            llm = None
+                        else:
+                            self._q.put(("verdict", ("LLM 兜底：已接入", "#8b96a5")))
+                    self._listener = PetListener(rk, llm=llm, on_event=lambda ev: self._q.put(
                         ("event", ev)))
                     self._q.put(("verdict", ("语音鉴真：已接入", "#8b96a5")))
             except Exception as exc:  # noqa: BLE001 接不上也不该让探针起不来
@@ -266,10 +277,11 @@ def main() -> int:
     ap.add_argument("--min-silence", type=float, default=0.8)
     ap.add_argument("--seconds", type=float, default=0.0, help="多少秒后自动关窗（0=不自动关）")
     ap.add_argument("--recheck", action="store_true", help="接上语音鉴真链路（P2）")
+    ap.add_argument("--llm", action="store_true", help="再接 LLM 兜底（P3 第三层，需配 SHENYING_LLM_*）")
     args = ap.parse_args()
 
     app = QApplication(sys.argv)
-    w = MicCue(args.device, args.threshold, args.min_silence, recheck=args.recheck)
+    w = MicCue(args.device, args.threshold, args.min_silence, recheck=args.recheck, llm=args.llm)
     w.show()
     if args.seconds > 0:
         QTimer.singleShot(int(args.seconds * 1000), w.close)
