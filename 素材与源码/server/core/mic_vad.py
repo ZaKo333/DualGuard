@@ -43,7 +43,7 @@ class MicConfig:
     sample_rate: int = SR
     block_ms: int = BLOCK_MS
     device: str | int | None = None        # None = 系统默认麦克风
-    threshold: float = 0.5                 # Silero 语音概率门限
+    threshold: float = 0.35                # Silero 语音概率门限（0.5 在本机麦克风上测不到，见文档）
     min_silence_s: float = 0.8             # 句尾静音多久算说完
     min_speech_s: float = 0.25             # 短于这个的 burst 丢掉（咳嗽/敲键盘）
     max_speech_s: float = 30.0             # 单句上限，防"一直说"把缓冲撑爆
