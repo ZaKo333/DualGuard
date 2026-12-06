@@ -1,0 +1,116 @@
+{
+ "n": 719,
+ "has_face": 718,
+ "no_face": 1,
+ "has_face_stats": {
+  "p50": -7.20985,
+  "max": 3.8295
+ },
+ "no_face_stats": {
+  "p50": 3.704,
+  "max": 3.704
+ },
+ "top_no_face": [
+  {
+   "video": "L0-real--08_halfbody-p08",
+   "person": "08",
+   "frame": 66,
+   "patch_px": 208,
+   "score": 3.704,
+   "has_face": 0,
+   "inner_px": 0
+  }
+ ],
+ "top_has_face": [
+  {
+   "video": "L0-real--08_halfbody-p08",
+   "person": "08",
+   "frame": 54,
+   "patch_px": 266,
+   "score": 3.8295,
+   "has_face": 1,
+   "inner_px": 780
+  },
+  {
+   "video": "L0-real--08_halfbody-p08",
+   "person": "08",
+   "frame": 60,
+   "patch_px": 252,
+   "score": 1.6858,
+   "has_face": 1,
+   "inner_px": 828
+  },
+  {
+   "video": "L0-real--08_halfbody-p08",
+   "person": "08",
+   "frame": 6,
+   "patch_px": 226,
+   "score": 0.5836,
+   "has_face": 1,
+   "inner_px": 724
+  },
+  {
+   "video": "L0-real--08_halfbody-p08",
+   "person": "08",
+   "frame": 0,
+   "patch_px": 210,
+   "score": 0.2416,
+   "has_face": 1,
+   "inner_px": 532
+  },
+  {
+   "video": "L0-real--08_halfbody-p08",
+   "person": "08",
+   "frame": 342,
+   "patch_px": 217,
+   "score": -0.5454,
+   "has_face": 1,
+   "inner_px": 568
+  },
+  {
+   "video": "L0-real--08_halfbody-p08",
+   "person": "08",
+   "frame": 378,
+   "patch_px": 211,
+   "score": -0.9112,
+   "has_face": 1,
+   "inner_px": 560
+  },
+  {
+   "video": "L0-real--08_halfbody-p08",
+   "person": "08",
+   "frame": 18,
+   "patch_px": 223,
+   "score": -0.9458,
+   "has_face": 1,
+   "inner_px": 672
+  },
+  {
+   "video": "L0-real--08_halfbody-p08",
+   "person": "08",
+   "frame": 12,
+   "patch_px": 232,
+   "score": -1.0371,
+   "has_face": 1,
+   "inner_px": 736
+  },
+  {
+   "video": "L0-real--08_halfbody-p08",
+   "person": "08",
+   "frame": 282,
+   "patch_px": 210,
+   "score": -1.4304,
+   "has_face": 1,
+   "inner_px": 464
+  },
+  {
+   "video": "L0-real--08_halfbody-p08",
+   "person": "08",
+   "frame": 384,
+   "patch_px": 202,
+   "score": -1.8701,
+   "has_face": 1,
+   "inner_px": 544
+  }
+ ]
+}
