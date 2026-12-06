@@ -957,15 +957,20 @@ class Session:
                     gated = no_face
                 # **必须走线程池**：3 号 实测这个头在 CPU EP 上满载 377~800ms（空载 260ms），
                 # 在事件循环里同步调会把整条链（含复核 6s 预算）压出队。
-                # 超时按 3 号 建议给 0.8s：8 线程下中位 377 / 最差 404ms，留一倍余量即可；
-                # 超时当"这批没证据"，和 genlike 缺失一个待遇——它是并行证据轴，不该拖住主链路。
+                # 超时原定 0.8s（3 号 空载测量：中位 377 / 最差 404ms，留一倍余量）。
+                # 2026-12-06 演示对账时发现 0.8s 会误杀：同一台机器上复核器正跑 cascade、
+                # 客户端在 10fps 抓帧，判定头实测 493~597ms（r131 正常），而 g233 那批
+                # 连续三次 >800ms 被记成"这批没证据"——界面就是"未出结论"。
+                # 判定头是并行证据轴，多等 0.4s 不拖主链路（队列里只留最新一批），
+                # 所以放宽到 1.2s：既容得下机器被占满，也不至于让"卡死的头"长期占线程。
+                _gen_timeout = float(os.getenv("SHENYING_GENERATED_TIMEOUT", "1.2"))
                 try:
                     g = await asyncio.wait_for(
-                        asyncio.to_thread(generated_head.analyze, img), timeout=0.8
+                        asyncio.to_thread(generated_head.analyze, img), timeout=_gen_timeout
                     ) or {}
                 except asyncio.TimeoutError:
                     g = {}
-                    print(f"[generated] seq={frm.seq} **超时** >0.8s，这批没证据", flush=True)
+                    print(f"[generated] seq={frm.seq} **超时** >{_gen_timeout:g}s，这批没证据", flush=True)
                 if g.get("score") is not None:
                     state = g.get("state")
                     # 分段阈值：按补丁短边取档。档按 lo 升序**全部走一遍、最后一个命中的生效**
