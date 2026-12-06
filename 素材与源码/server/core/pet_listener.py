@@ -113,9 +113,35 @@ class PetListener:
         self._rounds += 1
         self._thinking_since = now
 
+        # P3 规则层：话术先判一次。它比语音鉴真快（毫秒级、不用等 4 秒窗口），
+        # 所以"疑似诈骗"能在人刚说完就弹出来；语音结论到了再补充/覆盖。
+        try:
+            from . import scam_rules as _sr
+
+            self._scam = _sr.analyze(raw)
+        except Exception:                                        # noqa: BLE001
+            self._scam = {"scam_level": 0, "scam_rule": "", "reasons": [], "hits": []}
+
+        level = int(self._scam.get("scam_level") or 0)
+        rule = str(self._scam.get("scam_rule") or "")
+        if level >= 3 and rule:
+            self._alert_until = now + self.alert_keep_s
+            return self._emit(PetEvent(
+                "alert", f"疑似诈骗：{rule}"[:24], "danger",
+                {"text": raw, "scam_level": level, "scam_rule": rule,
+                 "scam_reasons": self._scam.get("reasons", []), "rounds": self._rounds}, now,
+            ))
+        if level == 2 and rule:
+            return self._emit(PetEvent(
+                "listening", f"这话术有点可疑：{rule}"[:24], "warn",
+                {"text": raw, "scam_level": level, "scam_rule": rule,
+                 "scam_reasons": self._scam.get("reasons", []), "rounds": self._rounds}, now,
+            ))
+
         return self._emit(PetEvent(
             "thinking", "听到了，正在判…", "info",
-            {"text": raw, "rounds": self._rounds, "buffered_s": self._buffered_s()}, now,
+            {"text": raw, "rounds": self._rounds, "buffered_s": self._buffered_s(),
+             "scam_level": level, "scam_rule": rule}, now,
         ))
 
     # ------------------------------------------------------------------ 轮询
@@ -129,8 +155,15 @@ class PetListener:
         if self.rechecker is not None:
             try:
                 starter = getattr(self.rechecker, "maybe_start", None)
-                if callable(starter):
-                    starter()
+                if callable(starter) and starter():
+                    # 2号 拍板（12-06 15:56）：thinking 要有两句文案轮换，用户才知道
+                    # "它在动"。这一句对应"4.04s 窗口已送上游"。
+                    if self._thinking_since:
+                        return self._emit(PetEvent(
+                            "thinking", "正在比对这段声音…", "info",
+                            {"text": self._raw[-1] if self._raw else "",
+                             "asr_text": self._raw[-1] if self._raw else "",
+                             "buffered_s": self._buffered_s(), "stage": "recheck"}, now))
             except Exception:                                    # noqa: BLE001
                 pass
 

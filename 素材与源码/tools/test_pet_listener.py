@@ -40,6 +40,7 @@ class FakeRechecker:
         self.fed = []
         self.starts = 0
         self.buffered_s = 0.0
+        self.start_ok = False        # True 表示这一轮真的送出上游了
         self._latest = None
 
     def feed(self, pcm16: bytes) -> None:
@@ -48,7 +49,7 @@ class FakeRechecker:
 
     def maybe_start(self) -> bool:
         self.starts += 1
-        return True
+        return self.start_ok
 
     def latest(self):
         return self._latest
@@ -148,6 +149,34 @@ def main() -> int:
     check("poll 调了一次 maybe_start", rk3.starts == before + 1, f"starts={rk3.starts}")
     pl5.poll(now=601.0)
     check("之后继续驱动", rk3.starts == before + 2, f"starts={rk3.starts}")
+
+    print("\n== P3 规则层接进事件流 ==")
+    rk4 = FakeRechecker()
+    pl6 = PetListener(rk4)
+    scam_line = ("您好！我是市公安局刑侦大队，你的身份证被冒用涉嫌洗钱犯罪，案件已经立案。"
+                 "案情涉密，千万不要跟家人朋友提起。现在需要核验你的资产，"
+                 "把所有存款转到我们的安全账户。")
+    e6 = pl6.note_utterance(FakeUtt(pcm, scam_line), now=700.0)
+    check("诈骗话术 → alert", e6 is not None and e6.status == "alert", f"实际 {e6.status if e6 else None}")
+    check("message_level=danger", e6 is not None and e6.message_level == "danger")
+    check("message 带'疑似诈骗'", e6 is not None and "疑似诈骗" in e6.message)
+    check("evidence 有 scam_level=3", e6 is not None and e6.evidence.get("scam_level") == 3)
+    check("evidence 有 scam_rule", e6 is not None and bool(e6.evidence.get("scam_rule")))
+    check("message ≤24 字", e6 is not None and len(e6.message) <= 24)
+
+    e7 = pl6.note_utterance(FakeUtt(pcm, "今天下午三点开会，讨论一下项目进度"), now=701.0)
+    check("日常对话仍走 thinking", e7 is not None and e7.status == "thinking")
+    check("日常对话 scam_level=0", e7 is not None and e7.evidence.get("scam_level") == 0)
+
+    print("\n== thinking 两句文案轮换（2号 12-06 拍板）==")
+    rk5 = FakeRechecker()
+    pl7 = PetListener(rk5)
+    pl7.note_utterance(FakeUtt(pcm, "第二句文案测试"), now=800.0)
+    rk5.start_ok = True                          # 模拟"这一轮真送上游了"
+    t2 = pl7.poll(now=800.5)
+    check("轮次启动 → 第二句文案", t2 is not None and "比对" in t2.message, f"实际 {t2.message if t2 else None}")
+    check("仍是 thinking", t2 is not None and t2.status == "thinking")
+    check("stage=recheck", t2 is not None and t2.evidence.get("stage") == "recheck")
 
     print(f"\n结果：{PASS} 通过 / {FAIL} 失败")
     return 0 if FAIL == 0 else 1
