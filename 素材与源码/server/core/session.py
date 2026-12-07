@@ -169,6 +169,20 @@ class SessionStats:
     static_frames: int = 0
     max_static_s: float = 0.0
     latency_ms: deque = field(default_factory=lambda: deque(maxlen=200))
+    # 送检补丁的短边像素（最近 120 帧）。2号 2026-12-07：客户端 max_width=384 会把
+    # 大脸压到 384 补丁上限，"压了多少"必须能看见，否则 384 是个黑盒。
+    patch_px_hist: deque = field(default_factory=lambda: deque(maxlen=120))
+
+    def patch_px_stats(self) -> dict:
+        """送检补丁短边的 last/median/min（最近 120 帧，空时全 None）。"""
+        if not self.patch_px_hist:
+            return {"last": None, "median": None, "min": None}
+        vals = sorted(self.patch_px_hist)
+        return {
+            "last": int(self.patch_px_hist[-1]),
+            "median": int(vals[len(vals) // 2]),
+            "min": int(vals[0]),
+        }
 
     def snapshot(self) -> dict:
         dur = max(1e-6, time.time() - self.started)
@@ -204,6 +218,11 @@ class SessionStats:
             # 评测/汇报必须能按这个数把会话分栏（隔壁 2026-12-01 提醒）。
             "sharpened_frames": self.sharpened_frames,
             "max_static_s": round(self.max_static_s, 2),
+            # 送检补丁短边的 last/median/min（最近 120 帧）。客户端 max_width=384 会把
+            # 大脸压到这个上限，2号 2026-12-07 要求"压了多少要看得见"。
+            "patch_px_last": self.patch_px_stats()["last"],
+            "patch_px_median": self.patch_px_stats()["median"],
+            "patch_px_min": self.patch_px_stats()["min"],
         }
 
 
@@ -944,6 +963,9 @@ class Session:
             try:
                 ev = spsl.evidence(img)
                 patch_px = int(min(img.shape[:2]))
+                # 2号 2026-12-07：`max_width:384` 不抬（degradation 的 _SIZE_BANDS 按 384 标），
+                # 但要让"补丁被压了多少"看得见 —— 只记最近 120 帧，进 snapshot。
+                self.stats.patch_px_hist.append(patch_px)
                 lap = float(ev.get("lap_var") or 0.0)
                 # 闸门：补丁太小或太糊时**不做结论**。这两个阈值不是拍脑袋——
                 # 3 号 的标定集是 399px 补丁（真人 max −5.01 / 生成 min +5.05），
