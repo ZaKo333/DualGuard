@@ -30,6 +30,9 @@ STALE_S = 30.0
 HISTORY = 50
 
 VALID_STATUS = ("idle", "listening", "thinking", "alert", "educate", "error")
+# 气泡边框颜色直接跟这个走（2号 10:20 的提醒）：只有三档，多一个都不行。
+VALID_LEVEL = ("info", "warn", "danger")
+_LEVEL_BY_STATUS = {"alert": "warn", "error": "warn"}
 
 
 class PetHub:
@@ -55,6 +58,15 @@ class PetHub:
             event["status"] = "idle"
             event["reason"] = f"非法 status: {status or '(空)'}"
         rec = dict(event)
+        # message_level 也照 status 那样兜一层：非法值不让它流到前端。
+        # 前端的边框颜色直接吃这个字段，一个 "critical" 就能画出"红球配琥珀边"。
+        lvl = str(rec.get("message_level") or "").strip().lower()
+        if lvl not in VALID_LEVEL:
+            fixed = _LEVEL_BY_STATUS.get(str(rec.get("status") or ""), "info")
+            rec["message_level"] = fixed
+            rec["level_fixed"] = f"非法 message_level: {lvl or '(空)'} → {fixed}"
+        else:
+            rec["message_level"] = lvl          # 归一大小写/空白（"DANGER" → "danger"）
         rec["received_at"] = time.time()
         self._latest = rec
         self._at = rec["received_at"]
