@@ -16,11 +16,51 @@
 # 明确不作为判据（2号 原话）：单独出现「你好 / 在吗 / 方便吗 / 谢谢」不算；
 # 「在吗」只在 R3 里配合借钱词才算。
 
-version: 2026-12-06.1
+version: 2026-12-07.1
+
+# 强信号要素表（2号 2026-12-07 23:05 拍板 Q1）
+#
+# 规则标了 `strong: true` 之后，**不能只凭一条规则就升 danger**——「我没涉嫌任何事」
+# 这种正常辩解也含关键词。要求 strong_requires 里的要素**至少命中 2 个**才算强信号：
+#   「我是市公安局的，你的身份证被冒用涉嫌洗钱」= identity_claim + case_claim → danger
+#   「我没涉嫌任何事」                          = 只有 case_claim 一个  → 仍 warn
+elements:
+  identity_claim:            # 自报单位/身份
+    - 公安
+    - 派出所
+    - 检察院
+    - 法院
+    - 经侦
+    - 刑侦
+    - 民警
+    - 警察
+    - 检察官
+    - 法官
+  case_claim:                # 声称你涉案
+    - 涉嫌
+    - 涉案
+    - 洗钱
+    - 通缉
+    - 传唤
+    - 立案
+    - 案件
+    - 案件编号
+    - 资金审查
+    - 冻结
+  money_action:              # 要求动钱
+    - 转账
+    - 汇款
+    - 安全账户
+    - 验证码
+    - 存入
+    - 转出
+    - 转
 
 rules:
   - id: R1
     name: 冒充公检法
+    strong: true
+    strong_requires: [identity_claim, case_claim, money_action]
     keywords:
       - 公安
       - 派出所

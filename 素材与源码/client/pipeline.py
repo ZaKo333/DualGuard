@@ -53,6 +53,10 @@ class Snapshot:
     # 整脸生成证据命中时的判定头分数（服务端 generated_alert）；None 表示没命中。
     # 方案 A（2026-12-03 用户拍板）：命中即把融合抬到「可疑」，界面要能说清"为什么突然可疑"。
     fused_generated_alert: float | None = None
+    # 整脸生成轴有没有加载成功（fused.generated_available）。False 时界面显示第三态
+    # 「生成轴未连接」，而不是让用户以为"没命中=大概率是真人"。
+    generated_available: bool | None = None
+    generated_reason: str = ""
     # 对端画面退化档位：0 清晰 / 1 轻微平滑 / 2 明显磨皮或降噪；-1 表示还没收到
     degrade_grade: int = -1
     degrade_name: str = ""
@@ -375,6 +379,11 @@ class Pipeline:
                 self.snap.fused_generated_alert = float(gs) if isinstance(gs, (int, float)) else 0.0
             else:
                 self.snap.fused_generated_alert = None
+        # 整脸生成轴的可用性（服务端 fused.generated_available）：与"有没有命中"是两件事。
+        # 缺这个字段 = 旧服务端，保持 None（界面不显示第三态，别误报"未连接"）。
+        if "generated_available" in fused:
+            self.snap.generated_available = bool(fused.get("generated_available"))
+            self.snap.generated_reason = str(fused.get("generated_reason") or "")
         if fused.get("state") == "gated":
             self.snap.alerts += 1
         rc = obj.get("recheck")

@@ -49,7 +49,9 @@ def main() -> int:
 
     print("\n== 六类单条命中 → warn（不到 danger）==")
     singles = [
-        ("我是派出所的，你涉嫌洗钱", "R1"),
+        # R1 已改成强信号（2号 2026-12-07 23:05 Q1）：单条规则要升 danger 得"要素≥2"。
+        # 这里刻意用**只有一个要素**的句子（只有 case_claim，没有自称身份、也没要求动钱）。
+        ("你涉嫌洗钱，请配合调查", "R1"),
         ("您的快递异常，可以理赔", "R2"),
         ("这是我的新号，有急事找你", "R3"),
         ("老师带单，收益翻倍，稳赚", "R4"),
@@ -61,6 +63,17 @@ def main() -> int:
         r = sr.analyze(text)
         check(f"{want} 单条 → warn", r["scam_level"] == "warn", f"实际 {r['scam_level']}")
         check(f"{want} 命中", want in r["scam_rules"], f"实际 {r['scam_rules']}")
+
+    print("\n== 强信号组合门（R1 要素≥2 才升 danger）==")
+    # 2号 2026-12-07 23:05 Q1 的正反两个样本，必须同时成立才算修对。
+    r = sr.analyze("我是市公安局的，你的身份证被冒用涉嫌洗钱")
+    check("自称身份+声称涉案 → danger", r["scam_level"] == "danger", f"实际 {r['scam_level']}")
+    check("strong_rule 记到 R1", r.get("strong_rule") == "R1", str(r.get("strong_rule")))
+    r = sr.analyze("我没涉嫌任何事")
+    check("只有词、没要素组合 → 不到 danger", r["scam_level"] in {"none", "warn"},
+          f"实际 {r['scam_level']}")
+    r = sr.analyze("我是派出所的，你涉嫌洗钱")
+    check("身份+涉案（两个要素）→ danger", r["scam_level"] == "danger", f"实际 {r['scam_level']}")
 
     print("\n== 高危组合：两个词同现 → danger ==")
     combos = [

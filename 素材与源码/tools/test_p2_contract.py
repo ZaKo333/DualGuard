@@ -144,6 +144,112 @@ def main() -> int:
           str(rule_hit and (rule_hit.status, rule_hit.message)))
 
     print()
+    print("== 2026-12-07 23:05 修订：去重窗口只覆盖最近 2 句 ==")
+    # 2号 Q3-①：不做同人判定，改用"最近 2 句 + 间隔 <dedup_s"。这样两个人先后说同一句
+    # （中间隔了别的句子、或超过 3 秒）不会被吞。
+    # 注意 deque 的 maxlen=2 存的是**前两句**：A,B,A 时窗口里是 [A,B] → 算重复；
+    # A,B,C,A 时窗口里是 [B,C] → A 已被挤出 → 放行。第一版我把这两条写反了。
+    pl7 = PetListener(FakeRechecker(), dedup_s=3.0)
+    pl7.note_utterance(Utt("我是市公安局的"), now=800.0)
+    pl7.note_utterance(Utt("你涉嫌洗钱"), now=800.5)
+    back = pl7.note_utterance(Utt("我是市公安局的"), now=801.0)
+    check("A,B,A → 仍算重复（A 还在前 2 句里）", back is None, str(back and back.message))
+
+    pl8 = PetListener(FakeRechecker(), dedup_s=3.0)
+    pl8.note_utterance(Utt("我是市公安局的"), now=900.0)
+    pl8.note_utterance(Utt("嗯"), now=900.2)
+    pl8.note_utterance(Utt("好的"), now=900.4)
+    later = pl8.note_utterance(Utt("我是市公安局的"), now=900.6)
+    check("A,B,C,A → 放行（A 被挤出前 2 句）", later is not None, str(later and later.message))
+    # 时间窗仍然独立生效：隔了 2 句但超过 dedup_s 也要放行
+    pl8b = PetListener(FakeRechecker(), dedup_s=3.0)
+    pl8b.note_utterance(Utt("我是市公安局的"), now=950.0)
+    pl8b.note_utterance(Utt("嗯"), now=955.0)
+    late2 = pl8b.note_utterance(Utt("我是市公安局的"), now=956.0)
+    check("同一句但隔了 6 秒 → 放行（时间窗优先）", late2 is not None,
+          str(late2 and late2.message))
+
+    print("\n== 2026-12-07 23:05 修订：5xx 与 timeout 分开计数 ==")
+
+    class NoteRechecker(FakeRechecker):
+        """给 latest() 塞一条"无分数 + note"，用来测失败分类。"""
+
+        def __init__(self, note: str) -> None:
+            super().__init__()
+            self.note = note
+            self.rid = 0
+
+        def push(self) -> None:
+            self.rid += 1
+            self._latest = {"round_id": self.rid, "p_fake": None, "note": self.note}
+
+    # 5xx 连续 3 次 → error（reason=recheck_5xx）
+    rk5 = NoteRechecker("复核服务 HTTP 502: bad gateway")
+    pl9 = PetListener(rk5, thinking_timeout_s=99.0, error_after_5xx=3, error_after_timeout=5)
+    pl9.note_utterance(Utt("测试一句"), now=1000.0)
+    ev1 = ev2 = ev3 = None
+    for i in range(3):
+        rk5.push()
+        got = pl9.poll(now=1000.5 + i * 0.1)
+        if i == 0:
+            ev1 = got
+        elif i == 1:
+            ev2 = got
+        else:
+            ev3 = got
+    check("第 1 次 5xx 不出 error", ev1 is None or ev1.status != "error",
+          str(ev1 and ev1.status))
+    check("第 2 次 5xx 不出 error", ev2 is None or ev2.status != "error",
+          str(ev2 and ev2.status))
+    check("第 3 次 5xx → error", ev3 is not None and ev3.status == "error",
+          str(ev3 and ev3.status))
+    check("原因写 recheck_5xx", ev3 is not None and ev3.evidence.get("reason") == "recheck_5xx",
+          str(ev3 and ev3.evidence.get("reason")))
+
+    # timeout 连续 5 次才报（前 4 次不该报）
+    rkt = NoteRechecker("复核异常：TimeoutError('timed out')")
+    pl10 = PetListener(rkt, thinking_timeout_s=99.0, error_after_5xx=3, error_after_timeout=5)
+    pl10.note_utterance(Utt("测试一句"), now=1100.0)
+    seq = []          # 每轮状态（None 表示这一轮没出事件）
+    for i in range(5):
+        rkt.push()
+        got = pl10.poll(now=1100.5 + i * 0.1)
+        seq.append(got.status if got is not None else None)
+    check("timeout 前 4 次都不报 error", all(s != "error" for s in seq[:4]), str(seq))
+    check("timeout 第 5 次 → error(recheck_timeout)", seq[4] == "error", str(seq))
+    # 上面只证明了"第 5 次报"，还要证明它带的是 timeout 那条线
+    rkt2 = NoteRechecker("复核异常：TimeoutError()")
+    pl10b = PetListener(rkt2, thinking_timeout_s=99.0, error_after_5xx=3, error_after_timeout=5)
+    pl10b.note_utterance(Utt("测试一句"), now=1150.0)
+    last = None
+    for i in range(5):
+        rkt2.push()
+        got = pl10b.poll(now=1150.5 + i * 0.1)
+        if got is not None and got.status == "error":
+            last = got
+            break
+    check("error 的 reason 是 recheck_timeout",
+          last is not None and last.evidence.get("reason") == "recheck_timeout",
+          str(last and last.evidence.get("reason")))
+
+    # 两路不混算：5xx×2 然后 timeout×2 不该触发任何一条线
+    rkm = NoteRechecker("复核服务 HTTP 500: oops")
+    pl11 = PetListener(rkm, thinking_timeout_s=99.0, error_after_5xx=3, error_after_timeout=5)
+    pl11.note_utterance(Utt("测试一句"), now=1200.0)
+    mixed = []
+    for i, note in enumerate(["复核服务 HTTP 500: oops", "复核服务 HTTP 503: x",
+                              "复核异常：TimeoutError()", "复核异常：TimeoutError()"]):
+        rkm.note = note
+        rkm.push()
+        got = pl11.poll(now=1200.5 + i * 0.1)
+        mixed.append(got.status if got is not None else None)
+    check("5xx×2 + timeout×2 → 一条都没到阈值（不混算）",
+          all(s != "error" for s in mixed), str(mixed))
+    snap = pl11.snapshot()
+    check("两条计数各自记录", snap["streak_5xx"] == 0 and snap["streak_timeout"] == 2,
+          f"5xx={snap['streak_5xx']} timeout={snap['streak_timeout']}")
+
+    print()
     print(f"结果：{PASS} 通过 / {FAIL} 失败")
     return 0 if FAIL == 0 else 1
 

@@ -363,6 +363,8 @@ class Session:
             self.gen_head_ok, _why = generated_head.autoload(_mode)
         except Exception as exc:                     # 加载失败不该拖垮会话
             self.gen_head_ok, _why = False, f"{type(exc).__name__}: {exc}"
+        # 留给界面显示第三态（「生成轴未连接：<原因>」）
+        self._gen_reason = str(_why or "")
         if self.gen_head_ok and _thr:
             try:
                 generated_head.configure(thr=float(_thr))
@@ -471,6 +473,12 @@ class Session:
         # 融合分是 EMA（带记忆），人脸卡显示的是"当前批"——两个数不同时界面必须能解释，
         # 否则用户看到"人脸 0.28 / 融合 0.58"只会以为算错了（2026-12-02 用户实测）。
         out["face_hist_n"] = len(self._face_hist)
+        # 整脸生成轴到底加载成功没有（2号 2026-12-07 23:05 方案 2：把"静默不工作"变成
+        # 界面可见的第三态）。手工起打包版服务端时这条路会缺 `_ensure_upstream_keys()`，
+        # 判定头加载失败 → 这里 False → 界面显示「生成轴未连接」，而不是假装一切正常。
+        out["generated_available"] = bool(self.gen_head_ok)
+        if not self.gen_head_ok:
+            out["generated_reason"] = str(self._gen_reason or "")[:100]
         return out
 
     def _generated_alert_now(self) -> dict | None:

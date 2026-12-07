@@ -1433,7 +1433,12 @@ class MainWindow(QMainWindow):
             )
 
         # 生成人脸（3 号 判定头）：本机同链路重标后阈值 0.02 附近
-        if gd.get("score") is not None:
+        # 先判"轴有没有连上"——没连上时说"未出结论"等于暗示"大概率是真人"，
+        # 这是 2号 2026-12-07 明确要避免的"静默失败"（方案 2：让它可见）。
+        if s.generated_available is False:
+            why = f"：{s.generated_reason}" if s.generated_reason else ""
+            put("generated", f"生成轴未连接{why}", WARN)
+        elif gd.get("score") is not None:
             sc = float(gd["score"])
             thr = float(gd.get("thr") or 0.0)
             hit = gd.get("state") == "suspected"

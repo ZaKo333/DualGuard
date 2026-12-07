@@ -27,6 +27,7 @@ import difflib
 import re
 import statistics
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -87,7 +88,8 @@ class PetListener:
                  ai_threshold: float = 0.80, on_event: Callable[[PetEvent], None] | None = None,
                  llm: Any = None, use_semantic: bool = True,
                  prefilter: bool = False, recheck_window_s: float = 60.0,
-                 error_after_failures: int = 3, dedup_ratio: float = 0.85) -> None:
+                 error_after_failures: int = 3, dedup_ratio: float = 0.85,
+                 error_after_5xx: int = 3, error_after_timeout: int = 5) -> None:
         self.rechecker = rechecker
         self.dedup_s = float(dedup_s)
         # 「同文本」的判定阈值：0.85 ≈ 允许一两个字不同（ASR 断句/语气词），
@@ -97,6 +99,13 @@ class PetListener:
         self.thinking_timeout_s = float(thinking_timeout_s)
         self.ai_threshold = float(ai_threshold)
         # 2号 21:45 定案 P2-②：连续这么多次拿不到结论才报 error（thinking 期间保持 thinking）
+        # 2号 2026-12-07 23:05 修订（Q3-②）：**分开计数，不混算**——
+        #   5xx（上游真挂了）连续 3 次 → error
+        #   timeout（多是网络抖动）连续 5 次 → error
+        # 任一路成功即全部清零。`error_after_failures` 保留给"没有任何 latest 的超时"
+        # 那条老路径，默认等于 timeout 阈值。
+        self.error_after_5xx = max(1, int(error_after_5xx))
+        self.error_after_timeout = max(1, int(error_after_timeout))
         self.error_after_failures = max(1, int(error_after_failures))
         self.on_event = on_event
         self.llm = llm                 # ScamLlmAsync；None 或不可用 = 第三层不参与
@@ -117,7 +126,12 @@ class PetListener:
         self._last_text_ts: float = 0.0
         self._last_level: str = "none"      # 上一句的判级（去重要"升级优先"）
         self._dedup_dropped: int = 0        # 被去重丢掉的句数（报告用）
-        self._no_result_streak: int = 0     # 连续没拿到结论的次数（P2-② 计数）
+        # 2号 Q3-①：不做同人判定（没有说话人分离），改成"只看最近 2 句、且间隔 < dedup_s"。
+        # 两个人先后说同一句，中间必然超过 3 秒，这条窗口就够把他们分开。
+        self._recent: deque[tuple[str, float]] = deque(maxlen=2)
+        self._streak_5xx: int = 0           # 连续 5xx 次数
+        self._streak_timeout: int = 0       # 连续超时次数
+        self._no_result_streak: int = 0     # 兼容字段：两路之和（报告/快照用）
         self._raw: list[str] = []          # 最近识别到的几句原话（报告/调试用）
         self._scam: dict[str, Any] = {}    # 第一层（规则）的原始结论
         self._semantic: dict[str, Any] = {}  # 第二层（语义）的原始结论
@@ -241,18 +255,25 @@ class PetListener:
         # 会被当成重复吃掉，反而漏掉升级。
         _order = {"none": 0, "warn": 1, "danger": 2}
         new_lvl = judg[2] if judg else "none"
-        near_dup = bool(norm and self._last_text) and (
-            norm == self._last_text
-            or difflib.SequenceMatcher(None, norm, self._last_text).ratio() >= self.dedup_ratio
-        )
-        if (near_dup and (now - self._last_text_ts) <= self.dedup_s
-                and _order.get(new_lvl, 0) <= _order.get(self._last_level, 0)):
-            self._last_text_ts = now
+        # 2号 2026-12-07 23:05 修订（Q3-①）：去重窗口收窄到「最近 2 句内、且间隔 < dedup_s」。
+        # 不做同人判定（没有说话人分离，硬做只能靠音色相似度，是给自己造坑）——
+        # 两个人先后说同一句中间必然超过 3 秒，这条窗口就足以把他们分开。
+        near_dup = False
+        for old_norm, old_ts in reversed(self._recent):
+            if (now - old_ts) > self.dedup_s:
+                continue
+            if old_norm == norm or difflib.SequenceMatcher(
+                    None, norm, old_norm).ratio() >= self.dedup_ratio:
+                near_dup = True
+                break
+        if near_dup and _order.get(new_lvl, 0) <= _order.get(self._last_level, 0):
             self._dedup_dropped += 1
+            self._recent.append((norm, now))
             return None
 
         self._last_text, self._last_text_ts = norm, now
         self._last_level = new_lvl
+        self._recent.append((norm, now))
         self._raw = (self._raw + [raw])[-8:]
         self._rounds += 1
         self._thinking_since = now
@@ -361,17 +382,46 @@ class PetListener:
                  "asr_text": self._raw[-1] if self._raw else "",
                  "no_result_streak": self._no_result_streak, "stage": "recheck"}, now))
 
-        # 3) 有新一轮结果就出结论
+        # 3) 有新一轮结果就出结论；**没有分数时按失败类型分别计数**（2号 Q3-②）。
         if self.rechecker is not None:
             latest = self._latest()
             if latest is not None:
                 rid = int(latest.get("round_id") or 0)
                 p = self._p_from(latest)
-                if rid != self._round_seen and p is not None:
+                if rid != self._round_seen:
+                    if p is not None:
+                        self._round_seen = rid
+                        self._thinking_since = 0.0
+                        self._no_result_streak = 0      # 拿到结论就清零，别把历史失败累到下一次
+                        self._streak_5xx = 0
+                        self._streak_timeout = 0
+                        return self._verdict(p, latest, now)
+                    # 无分数：判它是 5xx 还是超时，分别累加（两路不混算）
                     self._round_seen = rid
-                    self._thinking_since = 0.0
-                    self._no_result_streak = 0      # 拿到结论就清零，别把历史失败累到下一次
-                    return self._verdict(p, latest, now)
+                    kind = self._fail_kind(latest)
+                    if kind == "5xx":
+                        self._streak_5xx += 1
+                        self._streak_timeout = 0
+                        hit = self._streak_5xx >= self.error_after_5xx
+                        streak, need = self._streak_5xx, self.error_after_5xx
+                    else:
+                        self._streak_timeout += 1
+                        self._streak_5xx = 0
+                        hit = self._streak_timeout >= self.error_after_timeout
+                        streak, need = self._streak_timeout, self.error_after_timeout
+                    self._no_result_streak = self._streak_5xx + self._streak_timeout
+                    if hit:
+                        self._streak_5xx = 0
+                        self._streak_timeout = 0
+                        self._no_result_streak = 0
+                        self._thinking_since = 0.0
+                        reason = "recheck_5xx" if kind == "5xx" else "recheck_timeout"
+                        print(f"[pet] 连续 {streak} 次{kind} → 报 error（{reason}）", flush=True)
+                        return self._emit(PetEvent(
+                            "error", "鉴真引擎没连上，先按真人处理", "warn",
+                            {"text": self._raw[-1] if self._raw else "",
+                             "reason": reason, "failures": streak, "kind": kind,
+                             "threshold": need}, now))
 
         # 4) 第三层（LLM）回来了：只有它把结论**升**到 warn/danger 才出声
         if self.llm is not None:
@@ -430,6 +480,20 @@ class PetListener:
         ev.update({"scam_level": lvl, "scam_rule": rule_id})
         return self._emit(PetEvent("listening", "这句是真人说的", "info", ev, now))
 
+    @staticmethod
+    def _fail_kind(latest: dict) -> str:
+        """把"没拿到分数"分成 5xx 与超时两类（2号 Q3-② 要求分开计数）。
+
+        判断依据只有 `note`（`recheck.py` 在里面写了原因）：
+          - `复核服务 HTTP 5xx: …`            → 5xx
+          - `复核异常：TimeoutError/TimedOut…` → timeout
+          - 其它（含 `复核服务 HTTP 4xx`）     → timeout（客户端侧问题居多，不作为"上游挂了"）
+        """
+        note = str(latest.get("note") or "")
+        if "HTTP 5" in note or "HTTP 50" in note:
+            return "5xx"
+        return "timeout"
+
     def _latest(self) -> dict | None:
         try:
             latest = self.rechecker.latest() if hasattr(self.rechecker, "latest") else None
@@ -473,6 +537,10 @@ class PetListener:
             "last_level": self._last_level,
             "dedup_dropped": self._dedup_dropped,
             "no_result_streak": self._no_result_streak,
+            "streak_5xx": self._streak_5xx,
+            "streak_timeout": self._streak_timeout,
+            "error_after_5xx": self.error_after_5xx,
+            "error_after_timeout": self.error_after_timeout,
             "error_after_failures": self.error_after_failures,
             "semantic_level": (self._semantic or {}).get("semantic_level", "none"),
             "llm_level": self._llm_level,

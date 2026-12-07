@@ -46,6 +46,13 @@ class Rule:
     keywords: tuple[str, ...] = ()
     combos: tuple[tuple[str, str], ...] = ()
     note: str = ""
+    # 2号 2026-12-07 23:05 拍板（Q1）：强信号 + 组合门。
+    # `strong=True` 时，光命中关键词还不够，必须 `strong_requires` 里的要素
+    # **至少命中 2 个**才算强信号（单条规则即可升 danger）。
+    # 动机：「我是市公安局的，你的身份证被冒用涉嫌洗钱」该报红，而「我没涉嫌任何事」
+    # 这种正常辩解不能报红——两者都含"涉嫌/洗钱"这类词，区别在"有没有同时自称身份 + 要动钱"。
+    strong: bool = False
+    strong_requires: tuple[str, ...] = ()
 
 
 @dataclass
@@ -54,6 +61,8 @@ class RuleHit:
     name: str
     matched: list[str] = field(default_factory=list)
     combo_ok: bool = False
+    strong_ok: bool = False        # 强信号（要素 ≥2）成立
+    elements: list[str] = field(default_factory=list)   # 命中的要素名，诊断用
 
     def to_dict(self) -> dict:
         return {
@@ -61,10 +70,12 @@ class RuleHit:
             "name": self.name,
             "matched": list(self.matched),
             "combo_ok": self.combo_ok,
+            "strong_ok": self.strong_ok,
+            "elements": list(self.elements),
         }
 
 
-_cache: dict[str, object] = {"mtime": None, "rules": []}
+_cache: dict[str, object] = {"mtime": None, "rules": [], "elements": {}}
 
 
 def load_rules(path: Path | str | None = None, *, force: bool = False) -> list[Rule]:
@@ -73,7 +84,7 @@ def load_rules(path: Path | str | None = None, *, force: bool = False) -> list[R
     try:
         mtime = p.stat().st_mtime
     except OSError:
-        _cache.update({"mtime": None, "rules": []})
+        _cache.update({"mtime": None, "rules": [], "elements": {}})
         return []
     if not force and _cache["mtime"] == mtime:
         return _cache["rules"]  # type: ignore[return-value]
@@ -84,6 +95,14 @@ def load_rules(path: Path | str | None = None, *, force: bool = False) -> list[R
     except Exception as exc:  # noqa: BLE001
         print(f"[scam] 规则库读取失败（{exc}），本轮按无规则处理", flush=True)
         return []
+    # 要素表：{要素名: (词, 词, …)}。缺这一段时 strong 规则退化成"直接算强信号"，
+    # 那样会把「我没涉嫌任何事」判红——所以宁可让它不生效，也不静默放宽。
+    elements: dict[str, tuple[str, ...]] = {}
+    for name, words in (data.get("elements") or {}).items():
+        try:
+            elements[str(name)] = tuple(str(w) for w in (words or []) if str(w))
+        except TypeError:
+            print(f"[scam] 要素 {name} 格式不对，已跳过", flush=True)
     rules: list[Rule] = []
     for item in data.get("rules") or []:
         try:
@@ -94,12 +113,20 @@ def load_rules(path: Path | str | None = None, *, force: bool = False) -> list[R
                     keywords=tuple(str(k) for k in (item.get("keywords") or [])),
                     combos=tuple((str(a), str(b)) for a, b in (item.get("combos") or [])),
                     note=str(item.get("note") or ""),
+                    strong=bool(item.get("strong")),
+                    strong_requires=tuple(str(x) for x in (item.get("strong_requires") or [])),
                 )
             )
         except (KeyError, TypeError, ValueError) as exc:
             print(f"[scam] 跳过一条坏规则：{exc}", flush=True)
-    _cache.update({"mtime": mtime, "rules": rules})
+    _cache.update({"mtime": mtime, "rules": rules, "elements": elements})
     return rules
+
+
+def load_elements(path: Path | str | None = None) -> dict[str, tuple[str, ...]]:
+    """要素表（强信号组合门用）。跟着 load_rules 的缓存一起刷新。"""
+    load_rules(path)
+    return dict(_cache.get("elements") or {})   # type: ignore[arg-type]
 
 
 def _norm(text: str) -> str:
@@ -108,7 +135,7 @@ def _norm(text: str) -> str:
 
 
 def match(text: str, rules: list[Rule] | None = None) -> list[RuleHit]:
-    """返回命中的规则（高危组合成立的排前面）。"""
+    """返回命中的规则（高危组合/强信号成立的排前面）。"""
     norm = _norm(text)
     if not norm:
         return []
@@ -119,21 +146,33 @@ def match(text: str, rules: list[Rule] | None = None) -> list[RuleHit]:
         rest = rest.replace(g, "")
     if len(rest) <= 2:
         return []
+    elems = load_elements()
+    present = {name for name, words in elems.items() if any(w in norm for w in words)}
     hits: list[RuleHit] = []
     for rule in rules if rules is not None else load_rules():
         matched = [kw for kw in rule.keywords if kw and kw in norm]
         if not matched:
             continue
         combo_ok = any(a in norm and b in norm for a, b in rule.combos)
-        hits.append(RuleHit(rule.rule_id, rule.name, matched, combo_ok))
-    hits.sort(key=lambda h: (h.combo_ok, len(h.matched)), reverse=True)
+        # 强信号：要求 strong_requires 里**至少 2 个要素**同时出现。
+        # 要素表缺失（或规则没配 strong_requires）时 strong_ok 恒 False —— 宁可退回
+        # "单条只到 warn"，也不要因为没有要素表就把所有含词的正常辩解判红。
+        strong_ok = bool(
+            rule.strong
+            and len(rule.strong_requires) >= 2
+            and len(present & set(rule.strong_requires)) >= 2
+        )
+        hits.append(RuleHit(rule.rule_id, rule.name, matched, combo_ok,
+                            strong_ok, sorted(present & set(rule.strong_requires))))
+    hits.sort(key=lambda h: (h.combo_ok, h.strong_ok, len(h.matched)), reverse=True)
     return hits
 
 
 def level_name(hits: list[RuleHit]) -> str:
     if not hits:
         return "none"
-    if any(h.combo_ok for h in hits) or len({h.rule_id for h in hits}) >= 2:
+    if (any(h.combo_ok for h in hits) or any(h.strong_ok for h in hits)
+            or len({h.rule_id for h in hits}) >= 2):
         return "danger"
     return "warn"
 
@@ -158,6 +197,7 @@ def analyze(text: str) -> dict:
     reasons = [
         f"{h.rule_id} {h.name}（命中 {len(h.matched)} 处：{'/'.join(h.matched[:4])}"
         + ("，高危组合成立）" if h.combo_ok else "）")
+        + (f"[强信号要素：{'/'.join(h.elements)}]" if h.strong_ok else "")
         for h in hits[:3]
     ]
     return {
@@ -166,6 +206,7 @@ def analyze(text: str) -> dict:
         "scam_name": hits[0].name if hits else "",
         "scam_hits": hits[0].matched if hits else [],
         "scam_rules": [h.rule_id for h in hits],
+        "strong_rule": next((h.rule_id for h in hits if h.strong_ok), ""),
         "reasons": reasons,
         "hits": [h.to_dict() for h in hits],
     }

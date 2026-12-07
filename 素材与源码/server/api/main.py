@@ -445,6 +445,10 @@ def _probe_http(base: str, key: str) -> tuple[bool, str]:
 
 @app.get("/healthz")
 async def healthz() -> dict:
+    # 2号 2026-12-07 23:05 拍板（Q「服务状态」）：手工起 `dist\ShenYingServer` 那条路不会跑
+    # `_ensure_upstream_keys()`，整脸生成轴会**静默**不工作（`/ws/view` 推的帧里连
+    # `generated` 键都没有）。改启动顺序风险更大，所以按他倾向的方案 2：**把静默变可见**。
+    gen_ok, gen_why = _generated_state()
     return {
         "ok": True,
         "version": PROTOCOL_VERSION,
@@ -453,7 +457,27 @@ async def healthz() -> dict:
         "face_backend": FACE.analyzer.name,
         "recheck_backend": RECHECK_BACKEND.name,
         "audio_recheck_backend": AUDIO_RECHECK_BACKEND.name,
+        "generated_available": gen_ok,
+        "generated_reason": gen_why,
     }
+
+
+def _generated_state() -> tuple[bool, str]:
+    """整脸生成判定头当前可不可用（只读，不触发额外加载）。"""
+    try:
+        from server.core.face import generated_head as gh
+    except Exception as exc:                      # noqa: BLE001
+        return False, f"导入失败：{type(exc).__name__}"
+    if not getattr(gh, "IMPLEMENTED", False):
+        return False, "判定头未实现（空壳）"
+    mode = str(getattr(gh, "MODE", "off"))
+    if mode == "off":
+        return False, "判定头开关关闭（MODE=off）"
+    try:
+        ok, why = gh.autoload(mode)               # 幂等：已加载时只是回读状态
+    except Exception as exc:                      # noqa: BLE001
+        return False, f"加载失败：{type(exc).__name__}: {exc}"
+    return bool(ok), str(why)[:120]
 
 
 @app.get("/api/model-info")
