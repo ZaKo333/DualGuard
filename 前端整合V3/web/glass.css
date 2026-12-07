@@ -1,0 +1,145 @@
+/* =========================================================
+   Liquid Glass 层（最后加载，覆盖 skin.css）
+   思路：把底色换成柔和的环境光色块，让玻璃有东西可模糊；
+   面板 / 按钮 / 输入框统一成「半透明白 + 重模糊 + 镜面边」
+   ========================================================= */
+
+:root{
+  --lg-blur: 26px;
+  --lg-sat: 150%;
+  --lg-edge: rgba(255,255,255,.76);
+  --lg-shadow: 0 26px 54px -30px rgba(16,26,42,.50);
+  --lg-inset: inset 0 1px 0 rgba(255,255,255,.92), inset 0 -1px 0 rgba(255,255,255,.38);
+}
+
+/* ---------------- 环境底色（玻璃要有东西可模糊） ---------------- */
+.skin.skin{
+  background:
+    radial-gradient(900px 700px at -6% -8%, rgba(255,176,120,.90) 0%, rgba(255,176,120,0) 66%),
+    radial-gradient(820px 680px at 106% -10%, rgba(120,168,255,.88) 0%, rgba(120,168,255,0) 64%),
+    radial-gradient(900px 720px at 104% 104%, rgba(96,214,190,.86) 0%, rgba(96,214,190,0) 64%),
+    radial-gradient(860px 700px at -8% 106%, rgba(198,150,255,.82) 0%, rgba(198,150,255,0) 62%),
+    radial-gradient(720px 560px at 34% 52%, rgba(255,222,150,.55) 0%, rgba(255,222,150,0) 64%),
+    radial-gradient(680px 560px at 66% 46%, rgba(150,190,255,.50) 0%, rgba(150,190,255,0) 62%),
+    linear-gradient(150deg, #F3E7D6 0%, #E4EBFA 46%, #F0E6D8 100%) !important;
+  background-attachment: fixed !important;
+  background-size: cover !important;
+}
+
+/* 噪点：轻一层，避免玻璃看起来"塑料" */
+.skin.skin::before{
+  opacity:.03 !important;
+}
+
+/* ---------------- 通用玻璃面 ---------------- */
+.skin.skin .card,
+.skin.skin .panel,
+.skin.skin .auth-card,
+.skin.skin .evidence-card,
+.skin.skin .banner,
+.skin.skin .lx-panel,
+.skin.skin .notice{
+  background:linear-gradient(148deg, rgba(255,255,255,.55) 0%, rgba(255,255,255,0) 38%), linear-gradient(152deg, rgba(255,255,255,.36) 0%, rgba(255,255,255,.14) 58%, rgba(255,255,255,.20) 100%) !important;
+  border:1px solid var(--lg-edge) !important;
+  -webkit-backdrop-filter:blur(var(--lg-blur)) saturate(var(--lg-sat)) !important;
+  backdrop-filter:blur(var(--lg-blur)) saturate(var(--lg-sat)) !important;
+  box-shadow:var(--lg-shadow), var(--lg-inset) !important;
+}
+
+/* 卡片镜面反光：直接叠进背景，避免插入伪元素影响布局 */
+
+/* ---------------- 顶栏 ---------------- */
+.skin.skin .topbar{
+  background:linear-gradient(180deg, rgba(255,255,255,.52), rgba(255,255,255,.30)) !important;
+  border-bottom:1px solid rgba(255,255,255,.55) !important;
+  -webkit-backdrop-filter:blur(22px) saturate(180%) !important;
+  backdrop-filter:blur(22px) saturate(180%) !important;
+  box-shadow:0 10px 30px -24px rgba(16,26,42,.55) !important;
+}
+
+/* ---------------- 侧栏：深色玻璃 ---------------- */
+.skin.skin .sidebar{
+  background:linear-gradient(180deg, rgba(26,29,35,.76) 0%, rgba(14,16,20,.86) 100%) !important;
+  border-right:1px solid rgba(255,255,255,.08) !important;
+  -webkit-backdrop-filter:blur(24px) saturate(160%) !important;
+  backdrop-filter:blur(24px) saturate(160%) !important;
+}
+
+/* ---------------- 按钮 ---------------- */
+.skin.skin .btn,
+.skin.skin .icon-btn,
+.skin.skin .seg,
+.skin.skin .seg-btn,
+.skin.skin .chip{
+  border:1px solid rgba(255,255,255,.70) !important;
+  background:linear-gradient(160deg, rgba(255,255,255,.62), rgba(255,255,255,.34)) !important;
+  -webkit-backdrop-filter:blur(14px) saturate(170%) !important;
+  backdrop-filter:blur(14px) saturate(170%) !important;
+  box-shadow:0 10px 22px -16px rgba(16,26,42,.55), inset 0 1px 0 rgba(255,255,255,.9) !important;
+  color:var(--ink) !important;
+}
+.skin.skin .btn:hover,
+.skin.skin .icon-btn:hover,
+.skin.skin .seg-btn:hover{
+  background:linear-gradient(160deg, rgba(255,255,255,.78), rgba(255,255,255,.46)) !important;
+}
+.skin.skin .btn:active,
+.skin.skin .icon-btn:active{
+  transform:translateY(.5px) scale(.995);
+}
+
+/* 主按钮：深色玻璃（保留对比度） */
+.skin.skin .btn.primary,
+.skin.skin .btn-primary,
+.skin.skin .seg-btn.is-active{
+  background:linear-gradient(160deg, rgba(26,29,35,.92), rgba(14,16,20,.86)) !important;
+  border-color:rgba(255,255,255,.22) !important;
+  color:#F7F5F0 !important;
+  box-shadow:0 14px 30px -18px rgba(10,14,22,.75), inset 0 1px 0 rgba(255,255,255,.18) !important;
+}
+
+/* ---------------- 输入框 ---------------- */
+.skin.skin .input-shell,
+.skin.skin .auth-input,
+.skin.skin input[type="text"],
+.skin.skin input[type="password"],
+.skin.skin input[type="search"]{
+  background:linear-gradient(160deg, rgba(255,255,255,.60), rgba(255,255,255,.32)) !important;
+  border:1px solid rgba(255,255,255,.72) !important;
+  -webkit-backdrop-filter:blur(12px) saturate(160%) !important;
+  backdrop-filter:blur(12px) saturate(160%) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.8) !important;
+}
+
+/* ---------------- 会话卡 / 统计瓦片 ---------------- */
+.skin.skin .sess,
+.skin.skin .stat{
+  background:linear-gradient(160deg, rgba(255,255,255,.46), rgba(255,255,255,.20)) !important;
+  border:1px solid rgba(255,255,255,.60) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.7) !important;
+}
+.skin.skin .sess.is-active{
+  background:linear-gradient(90deg, rgba(15,95,88,.16), rgba(15,95,88,.04)) !important;
+  border-color:rgba(15,95,88,.45) !important;
+}
+
+/* 视频取景框：黑玻璃 */
+.skin.skin .stream-frame{
+  background:radial-gradient(130% 130% at 50% 0%, #23262B 0%, #16181C 58%, #101214 100%) !important;
+  border:1px solid rgba(255,255,255,.14) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.10), 0 22px 44px -30px rgba(0,0,0,.8) !important;
+}
+
+/* ---------------- 登录页 ---------------- */
+.skin.skin-login .auth-card{
+  background:linear-gradient(152deg, rgba(255,255,255,.46), rgba(255,255,255,.22)) !important;
+}
+.skin.skin-login .evidence-card{
+  background:linear-gradient(168deg, rgba(24,28,34,.92), rgba(14,16,20,.94)) !important;
+  border-color:rgba(255,255,255,.16) !important;
+}
+
+/* 页面里有一层固定的 .bg-fx 盖住了 body 渐变，这里让它透出来 */
+.skin.skin .bg-fx{
+  background:transparent !important;
+}

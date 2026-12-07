@@ -1,0 +1,797 @@
+/* =========================================================
+   声影鉴真 · 桌宠玻璃球材质层（Carbon Paper 玻璃）
+   规则：通透球体 + 厚度 + 边光 + 内部光源
+   ========================================================= */
+
+/* ---------- 六态色 ---------- */
+.pet-window{
+  --state-idle:#0F5F58;
+  --state-listening:#2A7286;
+  --state-thinking:#4C6B78;
+  --state-alert:#B23A2C;
+  --state-educate:#2E6B45;
+  --state-error:#7C7668;
+}
+.pet-window[data-state="idle"]{--state-color:var(--state-idle);}
+.pet-window[data-state="listening"]{--state-color:var(--state-listening);}
+.pet-window[data-state="thinking"]{--state-color:var(--state-thinking);}
+.pet-window[data-state="alert"]{--state-color:var(--state-alert);}
+.pet-window[data-state="educate"]{--state-color:var(--state-educate);}
+.pet-window[data-state="error"]{--state-color:var(--state-error);}
+
+/* ---------- 外圈光晕（多段渐变，避免 box-shadow 环带） ---------- */
+.pet-window::before{
+  content:"";
+  position:absolute;
+  left:-26px; top:-26px;
+  width:232px; height:232px;
+  border-radius:50%;
+  pointer-events:none;
+  background:radial-gradient(circle,
+    color-mix(in srgb, var(--state-color) 24%, transparent) 0%,
+    color-mix(in srgb, var(--state-color) 20%, transparent) 14%,
+    color-mix(in srgb, var(--state-color) 16%, transparent) 24%,
+    color-mix(in srgb, var(--state-color) 12%, transparent) 33%,
+    color-mix(in srgb, var(--state-color) 9%, transparent) 41%,
+    color-mix(in srgb, var(--state-color) 6%, transparent) 49%,
+    color-mix(in srgb, var(--state-color) 3%, transparent) 57%,
+    color-mix(in srgb, var(--state-color) 1.5%, transparent) 65%,
+    transparent 74%);
+  transition:background var(--dur) var(--ease);
+}
+
+/* ---------- 球体 ---------- */
+.pet-window .glass-ball{
+  background:
+    radial-gradient(circle at 30% 15%, rgba(255,255,255,.88) 0%, rgba(255,255,255,.24) 10%, rgba(255,255,255,0) 22%),
+    radial-gradient(circle at 68% 82%, rgba(120,142,168,.24) 0%, rgba(120,142,168,0) 52%),
+    radial-gradient(ellipse at 50% 104%, rgba(255,255,255,.42) 0%, rgba(255,255,255,0) 32%),
+    radial-gradient(circle at 50% 50%,
+      color-mix(in srgb, var(--state-color) 38%, #FFFFFF) 0%,
+      color-mix(in srgb, var(--state-color) 19%, #FFFFFF) 13%,
+      color-mix(in srgb, var(--state-color) 7%, transparent) 30%,
+      transparent 44%),
+    radial-gradient(circle at 50% 34%, rgba(252,254,255,.46) 0%, rgba(236,244,251,.36) 46%, rgba(206,222,236,.30) 76%, rgba(186,204,220,.40) 100%) !important;
+
+  -webkit-backdrop-filter: blur(10px) saturate(200%) brightness(1.05) !important;
+  backdrop-filter: blur(10px) saturate(200%) brightness(1.05) !important;
+
+  border: 1px solid rgba(255,255,255,.90) !important;
+
+  box-shadow:
+    0 18px 40px -16px rgba(18,24,34,.40),
+    0 0 0 1px rgba(255,255,255,.25),
+    inset 0 8px 16px rgba(255,255,255,.52),
+    inset 0 -16px 26px rgba(90,112,134,.16),
+    inset 0 0 0 1.5px rgba(255,255,255,.30),
+    inset 0 0 12px rgba(0,0,0,.10) !important;
+}
+
+/* 右下边光 */
+.pet-window .glass-ball::before{
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:50%;
+  pointer-events:none;
+  background:radial-gradient(circle at 72% 76%,
+    rgba(255,255,255,.52) 0%,
+    rgba(255,255,255,.10) 22%,
+    rgba(255,255,255,0) 46%);
+  opacity:.9;
+}
+
+/* 底部焦散光斑 */
+.pet-window .glass-ball::after{
+  content:"";
+  position:absolute;
+  left:50%;
+  bottom:12%;
+  width:46px;
+  height:12px;
+  margin-left:-23px;
+  border-radius:50%;
+  background:radial-gradient(ellipse,
+    color-mix(in srgb, var(--state-color) 40%, transparent) 0%,
+    transparent 70%);
+  filter:blur(6px);
+  pointer-events:none;
+  opacity:.8;
+}
+
+/* ---------- 球面高光 ---------- */
+.pet-window .sphere-highlight{
+  position:absolute;
+  top:12%;
+  left:17%;
+  width:46%;
+  height:22%;
+  border-radius:50%;
+  transform:rotate(-32deg);
+  background:radial-gradient(ellipse at 44% 40%,
+    rgba(255,255,255,.98) 0%,
+    rgba(255,255,255,.34) 40%,
+    rgba(255,255,255,0) 74%);
+  filter:blur(.6px);
+  opacity:1;
+  pointer-events:none;
+}
+
+/* ---------- 球心 ---------- */
+.pet-window .core{
+  position:relative;
+  width:44px;
+  height:44px;
+  border-radius:50%;
+  background:
+    radial-gradient(circle at 38% 24%, rgba(255,255,255,.92) 0%, rgba(255,255,255,.28) 15%, rgba(255,255,255,0) 30%),
+    radial-gradient(circle at 64% 78%, rgba(4,18,16,.26) 0%, rgba(4,18,16,0) 58%),
+    radial-gradient(circle at 48% 42%,
+      #FFFFFF 0%,
+      #FFFFFF 6%,
+      color-mix(in srgb, var(--state-color) 55%, #FFFFFF) 35%,
+      var(--state-color) 74%,
+      color-mix(in srgb, var(--state-color) 88%, #06120F) 100%) !important;
+  box-shadow:none !important;
+  opacity:.86 !important;
+  transition:background var(--dur) var(--ease), opacity var(--dur) var(--ease);
+}
+
+.pet-window .core::after{
+  content:"";
+  position:absolute;
+  left:36%;
+  top:24%;
+  width:7px;
+  height:7px;
+  margin:-3.5px 0 0 -3.5px;
+  border-radius:50%;
+  background:radial-gradient(circle,#fff 0%,rgba(255,255,255,.9) 55%,rgba(255,255,255,0) 100%);
+  filter:blur(.7px);
+  pointer-events:none;
+}
+
+/* ---------- 波纹环 / 细弧：只在对应状态存在 ---------- */
+.pet-window:not([data-state="listening"]) .ripple{
+  display:none !important;
+}
+.pet-window:not([data-state="thinking"]) .arc{
+  display:none !important;
+}
+.pet-window .ripple{
+  inset:20px !important;
+}
+.pet-window .arc{
+  inset:11px !important;
+  border:3px solid transparent !important;
+  border-top-color:var(--state-color) !important;
+  border-right-color:color-mix(in srgb, var(--state-color) 60%, transparent) !important;
+  background:none !important;
+  -webkit-mask:none !important;
+  mask:none !important;
+}
+
+/* ---------- 气泡 ---------- */
+.pet-window .bubble{
+  width:200px !important;
+  max-width:200px !important;
+}
+.pet-window .bubble[data-level="warn"]{border-color:rgba(156,106,24,.65) !important;}
+.pet-window .bubble[data-level="danger"]{border-color:rgba(178,58,44,.72) !important;}
+
+/* ---------- demo 控制条 ---------- */
+body > #controls button.on{background:#0F5F58;border-color:#0F5F58;color:#fff;}
+
+
+
+/* ================= 液体玻璃：气泡 ================= */
+.pet-window .bubble{
+  width:216px !important;
+  max-width:216px !important;
+  padding:11px 14px 12px !important;
+  border-radius:16px !important;
+  color:#14161A !important;
+  font-size:11.5px !important;
+  line-height:1.5 !important;
+  background:linear-gradient(135deg, rgba(255,255,255,.58), rgba(255,255,255,.30)) !important;
+  border:1px solid rgba(255,255,255,.78) !important;
+  -webkit-backdrop-filter:blur(18px) saturate(180%) !important;
+  backdrop-filter:blur(18px) saturate(180%) !important;
+  box-shadow:
+    0 16px 34px -14px rgba(16,24,40,.42),
+    inset 0 1px 0 rgba(255,255,255,.92),
+    inset 0 -1px 0 rgba(255,255,255,.42) !important;
+}
+.pet-window .bubble::after{
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  background:linear-gradient(140deg, rgba(255,255,255,.55) 0%, rgba(255,255,255,0) 46%);
+  mix-blend-mode:normal;
+  opacity:.55;
+}
+.pet-window .bubble[data-level="warn"]{border-color:rgba(214,150,60,.72) !important;}
+.pet-window .bubble[data-level="danger"]{border-color:rgba(210,80,66,.78) !important;}
+
+/* ================= 液体玻璃：右键菜单 ================= */
+.pet-window .pet-menu{
+  position:absolute;
+  left:168px;
+  top:8px;
+  width:198px;
+  padding:7px;
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:5px;
+  border-radius:17px;
+  background:linear-gradient(135deg, rgba(255,255,255,.74), rgba(255,255,255,.52));
+  border:1px solid rgba(255,255,255,.76);
+  -webkit-backdrop-filter:blur(22px) saturate(185%);
+  backdrop-filter:blur(22px) saturate(185%);
+  box-shadow:
+    0 22px 46px -20px rgba(16,24,40,.48),
+    inset 0 1px 0 rgba(255,255,255,.94),
+    inset 0 -1px 0 rgba(255,255,255,.40);
+  z-index:9;
+  animation:menuIn .16s cubic-bezier(.25,.1,.25,1);
+}
+.pet-window .pet-menu[hidden]{display:none !important;}
+
+.pet-window .pet-menu button{
+  appearance:none;
+  border:1px solid rgba(255,255,255,.55);
+  background:rgba(255,255,255,.34);
+  color:#1B1D22;
+  font-size:11px;
+  line-height:1;
+  height:30px;
+  border-radius:9px;
+  cursor:default;
+  display:flex;
+  align-items:center;
+  gap:6px;
+  padding:0 9px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.8);
+  transition:background .16s ease, transform .12s ease;
+}
+.pet-window .pet-menu button i{
+  width:7px; height:7px; border-radius:50%;
+  background:var(--dot,#8A9199);
+  box-shadow:0 0 0 2px rgba(255,255,255,.55);
+  flex:none;
+}
+.pet-window .pet-menu button[data-act="idle"]{--dot:#0F5F58;}
+.pet-window .pet-menu button[data-act="listening"]{--dot:#2A7286;}
+.pet-window .pet-menu button[data-act="thinking"]{--dot:#4C6B78;}
+.pet-window .pet-menu button[data-act="alert"]{--dot:#B23A2C;}
+.pet-window .pet-menu button[data-act="educate"]{--dot:#2E6B45;}
+.pet-window .pet-menu button[data-act="error"]{--dot:#7C7668;}
+.pet-window .pet-menu button:hover{background:rgba(255,255,255,.62);}
+.pet-window .pet-menu button:active{transform:scale(.97);}
+.pet-window .pet-menu button.quit{
+  grid-column:1/-1;
+  justify-content:center;
+  color:#8C2E24;
+  background:rgba(255,255,255,.40);
+}
+
+@keyframes menuIn{
+  from{opacity:0; transform:translateY(-4px) scale(.97);}
+  to{opacity:1; transform:none;}
+}
+
+/* ===========================================================
+   玻璃球 v3：iOS 液态玻璃
+   —— 通体透明、顶部镜面、边缘内反射、彩虹色散边、底部反光
+   —— 中间核心显示当前状态色
+   =========================================================== */
+.pet-window .glass-ball{
+  background:
+    /* 顶部镜面高光 */
+    radial-gradient(62% 46% at 31% 15%, rgba(255,255,255,.97) 0%, rgba(255,255,255,.45) 26%, rgba(255,255,255,0) 64%),
+    /* 透镜厚度：靠近边缘变亮，形成内反射环 */
+    radial-gradient(circle at 50% 50%, rgba(255,255,255,0) 62%, rgba(255,255,255,.17) 84%, rgba(255,255,255,.05) 92%, rgba(255,255,255,0) 100%),
+    /* 右下小高光 */
+    radial-gradient(30% 22% at 72% 74%, rgba(255,255,255,.34) 0%, rgba(255,255,255,0) 72%),
+    /* 底部反光 */
+    radial-gradient(46% 26% at 50% 96%, rgba(255,255,255,.30) 0%, rgba(255,255,255,0) 70%),
+    /* 体色：几乎全透 */
+    radial-gradient(circle at 50% 42%, rgba(255,255,255,.10) 0%, rgba(255,255,255,.03) 68%, rgba(255,255,255,0) 100%) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: 1px solid rgba(255,255,255,.55) !important;
+  box-shadow:
+    inset 0 1.5px 1px rgba(255,255,255,.95),
+    inset 0 -8px 14px rgba(255,255,255,.08),
+    0 10px 26px -14px rgba(8,14,24,.40) !important;
+}
+
+/* 彩虹色散边（chromatic rim） */
+.pet-window .glass-ball::after{
+  content:"" !important;
+  position:absolute !important;
+  inset:-1.5px !important;
+  border-radius:50% !important;
+  background:conic-gradient(from 205deg,
+    rgba(255,64,140,.70) 0deg,
+    rgba(255,176,64,.62) 60deg,
+    rgba(120,255,190,.55) 130deg,
+    rgba(80,170,255,.62) 200deg,
+    rgba(186,110,255,.62) 270deg,
+    rgba(255,64,140,.70) 360deg) !important;
+  -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 1.2px)) !important;
+          mask:radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 1.2px)) !important;
+  opacity:.8 !important;
+  mix-blend-mode:screen !important;
+  pointer-events:none;
+  z-index:4;
+}
+
+/* 核心：状态色玻璃球 */
+.pet-window .core{
+  width:46% !important;
+  height:46% !important;
+  border-radius:50% !important;
+  background:
+    radial-gradient(circle at 36% 26%, rgba(255,255,255,.92) 0%, rgba(255,255,255,.30) 16%, rgba(255,255,255,0) 34%),
+    radial-gradient(circle at 62% 78%, rgba(0,0,0,.28) 0%, rgba(0,0,0,0) 58%),
+    radial-gradient(circle at 50% 44%,
+      color-mix(in srgb, var(--state-color) 58%, #FFFFFF) 0%,
+      var(--state-color) 62%,
+      color-mix(in srgb, var(--state-color) 86%, #10161B) 100%) !important;
+  box-shadow:
+    inset 0 2px 6px rgba(255,255,255,.55),
+    inset 0 -6px 12px rgba(0,0,0,.28),
+    0 6px 18px -6px color-mix(in srgb, var(--state-color) 55%, transparent) !important;
+  opacity:1 !important;
+  z-index:3;
+}
+.pet-window .core::after{
+  width:26% !important; height:26% !important;
+  left:26% !important; top:18% !important;
+  background:radial-gradient(circle, rgba(255,255,255,.98) 0%, rgba(255,255,255,0) 72%) !important;
+  filter:blur(.6px);
+  z-index:4;
+}
+
+/* 收尾：隐藏旧的高光元素，核心回到 34%，彩虹边更明显 */
+.pet-window .sphere-highlight{display:none !important}
+.pet-window .core{width:34% !important;height:34% !important}
+.pet-window .glass-ball::after{
+  opacity:1 !important;
+  mix-blend-mode:normal !important;
+  inset:-1px !important;
+  -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 2.6px), #000 calc(100% - .6px)) !important;
+          mask:radial-gradient(farthest-side, transparent calc(100% - 2.6px), #000 calc(100% - .6px)) !important;
+}
+
+
+/* 波纹/细弧默认全隐，仅 listening / thinking 打开 */
+.pet-window .ripple,
+.pet-window .arc{opacity:0 !important;animation:none !important}
+.pet-window[data-state="listening"] .ripple{opacity:0; animation:ripple 1.4s ease-out infinite !important}
+.pet-window[data-state="thinking"] .arc{opacity:1 !important; animation:spin 1.2s linear infinite !important}
+
+
+/* hidden 属性要压过 display:grid */
+.pet-window .pet-menu[hidden],
+.pet-menu[hidden]{display:none !important}
+.pet-window .bubble[hidden]{display:none !important}
+
+
+/* ===== v4：缩小球体、去掉中间实心球、改柔和状态光晕 ===== */
+.pet-window .glass-ball{
+  width:112px !important;
+  height:112px !important;
+  top:24px !important;
+  left:24px !important;
+}
+/* 核心：不再是实心球，改成中心柔光 */
+.pet-window .core{
+  position:relative !important;
+  width:64% !important;
+  height:64% !important;
+  border-radius:50% !important;
+  background:
+    radial-gradient(circle at 50% 50%,
+      color-mix(in srgb, var(--state-color) 62%, #FFFFFF) 0%,
+      color-mix(in srgb, var(--state-color) 46%, transparent) 26%,
+      color-mix(in srgb, var(--state-color) 20%, transparent) 52%,
+      color-mix(in srgb, var(--state-color) 6%, transparent) 74%,
+      transparent 100%) !important;
+  box-shadow:
+    0 0 26px color-mix(in srgb, var(--state-color) 26%, transparent),
+    0 0 56px color-mix(in srgb, var(--state-color) 12%, transparent) !important;
+  opacity:.92 !important;
+}
+/* 核心的伪元素统一挂到自己身上，避免跑到窗口左上角 */
+.pet-window .core::after{
+  content:"" !important;
+  position:absolute !important;
+  left:34% !important;
+  top:28% !important;
+  width:22% !important;
+  height:15% !important;
+  border-radius:50% !important;
+  background:radial-gradient(circle, rgba(255,255,255,.85), rgba(255,255,255,0) 70%) !important;
+  transform:none !important;
+  filter:blur(.6px) !important;
+}
+
+/* 修正：彩虹边被旧的「底部焦散」尺寸钉成 46×12 小椭圆，这里复位 */
+.pet-window .glass-ball::after{
+  width:auto !important;
+  height:auto !important;
+  margin:0 !important;
+  filter:none !important;
+  inset:-1.5px !important;
+}
+
+/* 光晕收进球内，别透出到玻璃外 */
+.pet-window .core{
+  box-shadow:
+    0 0 18px color-mix(in srgb, var(--state-color) 18%, transparent),
+    0 0 34px color-mix(in srgb, var(--state-color) 8%, transparent) !important;
+}
+
+/* 状态光再强一点，让"中间显示当前状态"看得清 */
+.pet-window .core{
+  width:78% !important;
+  height:78% !important;
+  background:radial-gradient(circle at 50% 50%,
+    color-mix(in srgb, var(--state-color) 78%, #FFFFFF) 0%,
+    color-mix(in srgb, var(--state-color) 62%, transparent) 22%,
+    color-mix(in srgb, var(--state-color) 34%, transparent) 48%,
+    color-mix(in srgb, var(--state-color) 12%, transparent) 72%,
+    transparent 100%) !important;
+  opacity:.95 !important;
+}
+
+/* 最终：小面积高亮光点 + 柔和外扩，不铺满整颗球 */
+.pet-window .core{
+  width:52% !important;
+  height:52% !important;
+  background:radial-gradient(circle at 50% 50%,
+    color-mix(in srgb, var(--state-color) 55%, #FFFFFF) 0%,
+    color-mix(in srgb, var(--state-color) 46%, transparent) 16%,
+    color-mix(in srgb, var(--state-color) 22%, transparent) 40%,
+    color-mix(in srgb, var(--state-color) 8%, transparent) 64%,
+    transparent 88%) !important;
+  opacity:.95 !important;
+}
+
+/* ===== 液态玻璃：折射带 + 动态变形 ===== */
+/* 球体内部反光层做轻微液体位移 */
+.pet-window .glass-ball::before{
+  filter:url(#lg-ball-warp) !important;
+  opacity:1 !important;
+}
+/* 球外周光晕做大幅位移，形成缓慢流动的液面感 */
+.pet-window::before{
+  filter:url(#lg-aura-warp) !important;
+}
+/* 边缘折射：一圈被压弯的高光/暗带 */
+.pet-window .glass-ball{
+  box-shadow:
+    inset 0 2px 2px rgba(255,255,255,.92),
+    inset 0 -10px 16px rgba(255,255,255,.10),
+    inset 6px 0 14px -6px rgba(255,255,255,.35),
+    inset -6px 0 14px -6px rgba(255,255,255,.22),
+    0 10px 26px -14px rgba(8,14,24,.40) !important;
+}
+/* 顶端一道更亮的液面反光 */
+.pet-window .glass-ball::after{
+  box-shadow:none !important;
+}
+
+/* 状态光再亮一点，但保持"光"不变成"球" */
+.pet-window .core{
+  width:46% !important;
+  height:46% !important;
+  background:radial-gradient(circle at 50% 50%,
+    color-mix(in srgb, var(--state-color) 42%, #FFFFFF) 0%,
+    color-mix(in srgb, var(--state-color) 58%, transparent) 20%,
+    color-mix(in srgb, var(--state-color) 30%, transparent) 44%,
+    color-mix(in srgb, var(--state-color) 12%, transparent) 68%,
+    transparent 92%) !important;
+  opacity:1 !important;
+  box-shadow:0 0 12px color-mix(in srgb, var(--state-color) 22%, transparent) !important;
+}
+
+/* ===== 球内真实桌面折射：canvas 层 ===== */
+.pet-window .lens-canvas{
+  position:absolute !important;
+  inset:0 !important;
+  width:100% !important;
+  height:100% !important;
+  border-radius:50% !important;
+  z-index:1 !important;
+  pointer-events:none !important;
+  opacity:0;
+  transition:opacity .4s ease;
+  filter:saturate(1.08) brightness(1.02);
+}
+.pet-window .lens-canvas.on{opacity:.94}
+/* 高光层回到 canvas 之上 */
+.pet-window .sphere-highlight{
+  display:block !important;
+  position:absolute !important;
+  inset:0 !important;
+  border-radius:50% !important;
+  z-index:2 !important;
+  pointer-events:none !important;
+  transform:none !important;
+  width:auto !important; height:auto !important;
+  top:0 !important; left:0 !important;
+  background:
+    radial-gradient(58% 42% at 30% 16%, rgba(255,255,255,.92) 0%, rgba(255,255,255,.30) 34%, rgba(255,255,255,0) 70%),
+    radial-gradient(34% 24% at 74% 80%, rgba(255,255,255,.42) 0%, rgba(255,255,255,0) 72%) !important;
+  mix-blend-mode:screen;
+}
+
+/* 折射层就位后，状态色只做淡淡染色，别把桌面画面糊掉 */
+.pet-window .lens-canvas.on ~ .core{
+  opacity:.26 !important;
+  mix-blend-mode:screen !important;
+}
+
+/* 折射层就位后，中心不再叠色（否则整颗球被染色洗平） */
+.pet-window .lens-canvas.on ~ .core{display:none !important}
+/* 状态改用球内沿一圈细色环表达 */
+.pet-window .glass-ball .state-ring{
+  position:absolute; inset:6px; border-radius:50%;
+  pointer-events:none; z-index:3;
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--state-color) 55%, transparent);
+  opacity:.9;
+}
+
+/* 测试：Electron 透明窗口里 backdrop-filter 能否糊到桌面 */
+.pet-window .glass-ball{
+  -webkit-backdrop-filter: blur(14px) saturate(1.35) !important;
+  backdrop-filter: blur(14px) saturate(1.35) !important;
+}
+
+/* 去掉 backdrop-filter（实测透明窗口里糊不到桌面），改用磨砂颗粒 */
+.pet-window .glass-ball{
+  -webkit-backdrop-filter:none !important;
+  backdrop-filter:none !important;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255,255,255,.10) 0%, rgba(255,255,255,.04) 64%, rgba(255,255,255,0) 100%),
+    radial-gradient(circle at 50% 50%, rgba(255,255,255,.05) 0%, rgba(255,255,255,.02) 100%) !important;
+}
+/* 磨砂颗粒：一层极淡的噪点，制造"雾面"错觉 */
+.pet-window .glass-ball::before{
+  background-image:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2'/><feColorMatrix type='saturate' values='0'/></filter><rect width='120' height='120' filter='url(%23n)' opacity='0.5'/></svg>") !important;
+  background-size:120px 120px !important;
+  opacity:.16 !important;
+  mix-blend-mode:overlay !important;
+  border-radius:50% !important;
+}
+
+/* 低分辨率采样 → CSS 放大 + 轻微模糊，视觉上等价但省 CPU */
+.pet-window .lens-canvas{
+  filter:blur(1.4px) saturate(1.1) brightness(1.01) !important;
+  image-rendering:auto;
+}
+
+
+
+/* 最终：球内彻底不放实心/半透明色块，只留状态细环 */
+.pet-window .core{ display:none !important; }
+.pet-window .state-ring{
+  inset:5px !important;
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--state-color) 42%, transparent) !important;
+  opacity:.85 !important;
+}
+
+/* 更透：把内部所有提亮层压到最低，让背景细节原样透上来 */
+.pet-window .glass-ball{
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255,255,255,.035) 0%, rgba(255,255,255,.015) 70%, rgba(255,255,255,0) 100%) !important;
+}
+.pet-window .glass-ball::before{
+  opacity:.20 !important;
+  background:radial-gradient(circle at 74% 78%, rgba(255,255,255,.55) 0%, rgba(255,255,255,0) 38%) !important;
+}
+.pet-window .sphere-highlight{
+  opacity:.55 !important;
+  background:
+    radial-gradient(34% 20% at 30% 15%, rgba(255,255,255,.85) 0%, rgba(255,255,255,0) 74%),
+    radial-gradient(16% 10% at 76% 82%, rgba(255,255,255,.35) 0%, rgba(255,255,255,0) 78%) !important;
+}
+.pet-window .state-ring{ opacity:.55 !important; }
+
+/* 只保留一圈边：待机不显示内环，其它状态用极细的一圈 */
+.pet-window[data-state="idle"] .state-ring{ display:none !important; }
+.pet-window .state-ring{
+  inset:3px !important;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--state-color) 30%, transparent) !important;
+  opacity:.7 !important;
+}
+/* 球体自身那圈 1px 白边也压淡，避免和彩虹边叠成双圈 */
+.pet-window .glass-ball{ border-color:rgba(255,255,255,.42) !important; }
+
+/* 去掉彩虹边：只留一层中性细边，其余全透 */
+.pet-window .glass-ball::after{
+  background:none !important;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.55) !important;
+  opacity:1 !important;
+}
+.pet-window .glass-ball::before{ display:none !important; }
+.pet-window .state-ring{ display:none !important; }
+.pet-window .sphere-highlight{ opacity:.45 !important; }
+
+/* 光效统一：光源固定在左上，边光也随角度变化（去掉均匀一圈） */
+.pet-window .glass-ball::after{
+  background:conic-gradient(from 0deg,
+    rgba(255,255,255,.06) 0deg,
+    rgba(255,255,255,.10) 90deg,
+    rgba(255,255,255,.16) 160deg,
+    rgba(255,255,255,.42) 230deg,
+    rgba(255,255,255,.92) 300deg,
+    rgba(255,255,255,.55) 340deg,
+    rgba(255,255,255,.06) 360deg) !important;
+  -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 2.2px), #000 calc(100% - .6px)) !important;
+          mask:radial-gradient(farthest-side, transparent calc(100% - 2.2px), #000 calc(100% - .6px)) !important;
+  box-shadow:none !important;
+  opacity:1 !important;
+}
+.pet-window .sphere-highlight{
+  background:radial-gradient(36% 22% at 30% 14%, rgba(255,255,255,.90) 0%, rgba(255,255,255,0) 72%) !important;
+  opacity:.85 !important;
+}
+
+/* 抓屏帧比球略大，居中裁进球里，给位移留余量 */
+.pet-window .lens-shot{ background-size:140% 140% !important; }
+
+/* WebGL 折射层 */
+.pet-window .lens-gl{
+  position:absolute; inset:0; width:100%; height:100%;
+  border-radius:50%; display:block;
+  opacity:0; transition:opacity .35s; z-index:1;
+}
+.pet-window .lens-gl.on{ opacity:1; }
+.pet-window .lens-gl.on ~ .core{ display:none !important; }
+
+/* ============ 2号 19:15 定稿：v3 亚克力球 + 状态光核 ============ */
+.pet-window{
+  --state-idle:#0A84FF;
+  --state-listening:#32ADE6;
+  --state-thinking:#5E5CE6;
+  --state-alert:#FF3B30;
+  --state-educate:#30D158;
+  --state-error:#8E8E93;
+}
+.pet-window .state-core{
+  position:absolute;
+  left:22%; top:22%; width:56%; height:56%;
+  border-radius:50%;
+  background:radial-gradient(circle,
+    var(--state-color) 0 26%,
+    color-mix(in srgb, var(--state-color) 70%, transparent) 55%,
+    transparent 80%);
+  box-shadow:0 0 22px 2px color-mix(in srgb, var(--state-color) 60%, transparent);
+  opacity:.92;
+  z-index:2;
+  pointer-events:none;
+  transition:background .32s var(--ease, ease), box-shadow .32s var(--ease, ease);
+}
+/* 亚克力球体上不再叠任何颜色层，避免又把球糊白 */
+.pet-window .core{ display:none !important; }
+.pet-window .state-ring{ display:none !important; }
+
+/* 降级版：?lens=legacy 时不用亚克力，退回 v2 CSS 玻璃球 */
+.pet-window.legacy .glass-ball{
+  background:
+    radial-gradient(circle at 30% 15%, rgba(255,255,255,.9) 0%, rgba(255,255,255,.25) 14%, transparent 26%),
+    radial-gradient(circle at 72% 78%, rgba(255,255,255,.5) 0%, transparent 40%),
+    radial-gradient(circle at 50% 50%, rgba(236,244,251,.42) 0%, rgba(206,222,236,.28) 76%, rgba(186,204,220,.34) 100%) !important;
+  box-shadow:none !important;
+}
+.pet-window.legacy .glass-ball::after{
+  background:conic-gradient(from 0deg,
+    #ff6b6b,#ffd166,#8ce99a,#66d9e8,#748ffc,#e599f7,#ff6b6b) !important;
+  opacity:.85 !important;
+}
+
+/* 光核收紧：中间亮、外圈快衰减，才像"玻璃里的一盏灯" */
+.pet-window .state-core{
+  left:26% !important; top:26% !important; width:48% !important; height:48% !important;
+  background:radial-gradient(circle,
+    #FFFFFF 0 6%,
+    var(--state-color) 14%,
+    color-mix(in srgb, var(--state-color) 62%, transparent) 34%,
+    color-mix(in srgb, var(--state-color) 20%, transparent) 58%,
+    transparent 78%) !important;
+  box-shadow:
+    0 0 14px 1px color-mix(in srgb, var(--state-color) 45%, transparent),
+    0 0 34px 6px color-mix(in srgb, var(--state-color) 18%, transparent) !important;
+  opacity:.95 !important;
+}
+
+/* 去掉中间那道硬边（0 6% 双停靠会画出白环） */
+.pet-window .state-core{
+  background:radial-gradient(circle,
+    #FFFFFF 0%,
+    var(--state-color) 12%,
+    color-mix(in srgb, var(--state-color) 62%, transparent) 36%,
+    color-mix(in srgb, var(--state-color) 20%, transparent) 60%,
+    transparent 80%) !important;
+}
+
+/* 环是收紧的那圈 box-shadow 画的，去掉它 */
+.pet-window .state-core{
+  box-shadow:0 0 30px 8px color-mix(in srgb, var(--state-color) 22%, transparent) !important;
+}
+
+/* 降级版收紧：不用亚克力时，球体保持通透，只留细边 + 高光 + 状态光 */
+.pet-window.legacy .glass-ball{
+  background:
+    radial-gradient(34% 20% at 30% 14%, rgba(255,255,255,.55) 0%, rgba(255,255,255,0) 72%),
+    radial-gradient(16% 10% at 74% 80%, rgba(255,255,255,.22) 0%, rgba(255,255,255,0) 76%),
+    radial-gradient(circle at 50% 50%, rgba(255,255,255,.05) 0%, rgba(255,255,255,.02) 70%, rgba(255,255,255,0) 100%) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,.55),
+    inset 0 2px 6px rgba(255,255,255,.35),
+    inset 0 -10px 18px rgba(120,140,160,.10),
+    0 10px 26px -12px rgba(20,30,45,.45) !important;
+}
+.pet-window.legacy .glass-ball::after{
+  background:none !important;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.35) !important;
+  opacity:1 !important;
+  -webkit-mask:none !important; mask:none !important;
+}
+
+/* 根元素必须全透明，否则 theme.css 的 body 背景会变成一块灰板 */
+html.pet-root, body{ background: transparent !important; }
+
+/* 液态层：canvas 光团，压在状态光之上、镜面高光之下 */
+.pet-window .glass-ball .liquid{
+  position:absolute; inset:0; width:100%; height:100%;
+  border-radius:50%; z-index:3; pointer-events:none;
+  mix-blend-mode:screen; opacity:.55;
+}
+.pet-window .glass-ball{ will-change:transform; }
+
+
+/* 抓帧视频层：位移滤镜直接把桌面弯折 */
+.pet-window .lens-video{
+  position:absolute; left:0; top:0;
+  width:100%; height:100%;
+  object-fit:cover; object-position:0 0;
+  border-radius:50%;
+  z-index:1; opacity:0; pointer-events:none;
+  filter:url(#glass-distortion);
+}
+.pet-window[data-lens="filter"] .lens-video{ opacity:1; }
+.pet-window[data-lens="filter"] .glass-ball{ background:transparent !important; }
+.pet-window[data-lens="filter"] .state-core{ display:none !important; }
+.pet-window[data-lens="filter"] .liquid{ opacity:0 !important; }
+
+/* 折射层必须被裁进圆里，否则滤镜输出会溢出 */
+.pet-window .lens-clip{
+  position:absolute; inset:0; border-radius:50%; overflow:hidden;
+  z-index:1; opacity:0; pointer-events:none;
+}
+.pet-window[data-lens="filter"] .lens-clip{ opacity:1; }
+.pet-window .lens-video{
+  position:absolute; left:0; top:0; width:auto; height:auto;
+  border-radius:0; opacity:1; filter:url(#glass-distortion);
+}
+
+/* 位移强度收小，避免拉成条带 */
+.pet-window .lens-video{ filter:url(#glass-distortion) blur(1.5px) !important; }
+
+/* canvas 版本：正确的裁切 + 滤镜扭曲 */
+.pet-window[data-lens="filter"] .lens-canvas{
+  display:block !important; opacity:1 !important;
+  position:absolute; inset:0; width:100%; height:100%;
+  border-radius:50%; z-index:1; pointer-events:none;
+  filter:url(#glass-distortion);
+}
+.pet-window[data-lens="filter"] .lens-clip{ display:none !important; }
+.pet-window .lens-canvas{ display:none; }

@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>声影鉴真 · 桌宠玻璃球</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="skin.css">
+<style>
+  /* ============ 桌宠透明窗口 ============ */
+  html, body {
+    margin: 0; padding: 0;
+    background: transparent;          /* 关键：Electron 透明窗口 */
+    overflow: hidden;
+    width: 100vw; height: 100vh;
+    user-select: none;
+    cursor: default;
+  }
+
+  /* 球体定位与 demo 保持一致：窗口左上角 180×180 区域内的 140 球 */
+  .pet-window {
+    position: fixed;
+    top: 0; left: 0;
+    width: 180px; height: 180px;
+    --state-color: var(--state-idle);
+    --glow-a: 24px;
+    --glow-b: 64px;
+  }
+  .pet-window[data-state="idle"]       { --state-color: var(--state-idle); }
+  .pet-window[data-state="listening"]  { --state-color: var(--state-listening); }
+  .pet-window[data-state="thinking"]   { --state-color: var(--state-thinking); }
+  .pet-window[data-state="alert"]      { --state-color: var(--state-alert); }
+  .pet-window[data-state="educate"]    { --state-color: var(--state-educate); }
+  .pet-window[data-state="error"]      { --state-color: var(--state-error); }
+
+  .glass-ball {
+    position: absolute;
+    top: 20px; left: 20px;
+    width: 140px; height: 140px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 32% 28%, rgba(255,255,255,.9), rgba(255,255,255,.12) 40%, rgba(255,255,255,.28));
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid var(--hairline);
+    box-shadow: 0 8px 32px rgba(0,0,0,.12), inset 0 0 24px rgba(255,255,255,.4);
+    display: flex; align-items: center; justify-content: center;
+    transition: border-color var(--dur) var(--ease);
+    -webkit-app-region: no-drag;          /* 球内按住可拖动窗口 */
+  }
+  .sphere-highlight {
+    position: absolute;
+    top: 14%; left: 20%;
+    width: 56%; height: 38%;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,255,255,.85) 0%, rgba(255,255,255,0) 70%);
+    transform: rotate(-32deg);
+    pointer-events: none;
+  }
+  .core {
+    width: 46px; height: 46px; border-radius: 50%;
+    background: radial-gradient(circle, #fff 0%, var(--state-color) 62%, transparent 100%);
+    box-shadow: 0 0 var(--glow-a) var(--state-color), 0 0 var(--glow-b) var(--state-color);
+    opacity: .85;
+    transition: background var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+    will-change: transform, opacity, box-shadow;
+  }
+  .ripple {
+    position: absolute; inset: 0;
+    border-radius: 50%;
+    border: 2px solid var(--state-color);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .arc {
+    position: absolute; inset: -9px;
+    border-radius: 50%;
+    background: conic-gradient(var(--state-color) 0deg 70deg, transparent 70deg 360deg);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 4px));
+    mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 4px));
+    opacity: 0;
+    pointer-events: none;
+  }
+  .bubble {
+    position: absolute;
+    left: calc(100% + 4px);   /* 窗口只有 440，气泡必须在窗口内收住，否则文字被硬切 */
+    top: 8px;
+    max-width: 196px;
+    padding: 12px 14px;
+    font-size: 13px;
+    line-height: 1.45;
+    border-radius: 16px;
+    opacity: 0;
+    transform: scale(.82) translateX(-6px);
+    transform-origin: left center;
+    pointer-events: none;
+    transition: opacity var(--dur) var(--ease), transform .32s var(--spring);
+  }
+  .pet-window[data-state="alert"]   .bubble { border-color: rgba(255,69,58,.7); }
+  .pet-window[data-state="educate"] .bubble { border-color: rgba(48,209,88,.7); }
+
+  /* 六态动效（与 demo 一致） */
+  .pet-window[data-state="idle"] .core { animation: breathe 4s var(--ease) infinite, glow-breathe 4s var(--ease) infinite; }
+  .pet-window[data-state="listening"] .core { animation: pulse 1.2s var(--ease) infinite; }
+  .pet-window[data-state="listening"] .ripple { animation: ripple 1.2s var(--ease) infinite; }
+  .pet-window[data-state="thinking"] .core { animation: pulse .6s var(--ease) infinite; }
+  .pet-window[data-state="thinking"] .arc { opacity: 1; animation: spin 1.2s linear infinite; }
+  .pet-window[data-state="alert"] .glass-ball { animation: jitter .3s linear infinite; }
+  .pet-window[data-state="alert"] .core { --glow-a: 32px; --glow-b: 84px; animation: pulse .6s var(--ease) infinite; }
+  .pet-window[data-state="alert"] .bubble { opacity: 1; transform: scale(1) translateX(0); }
+  .pet-window[data-state="educate"] .core { animation: breathe 4s var(--ease) infinite; }
+  .pet-window[data-state="educate"] .bubble { opacity: 1; transform: scale(1) translateX(0); }
+  .pet-window[data-state="error"] .core { animation: breathe-slow 6s var(--ease) infinite; }
+
+  @keyframes breathe { 0%,100%{transform:scale(1)} 50%{transform:scale(1.08)} }
+  @keyframes breathe-slow { 0%,100%{transform:scale(1);opacity:.4} 50%{transform:scale(1.06);opacity:.55} }
+  @keyframes pulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.12)} }
+  @keyframes glow-breathe { 0%,100%{opacity:.55} 50%{opacity:.8} }
+  @keyframes ripple { 0%{transform:scale(.45);opacity:.65} 100%{transform:scale(1.55);opacity:0} }
+  @keyframes spin { to{transform:rotate(360deg)} }
+  @keyframes jitter {
+    0%,100%{transform:translate(0,0)} 25%{transform:translate(-2px,1px)}
+    50%{transform:translate(2px,-1px)} 75%{transform:translate(-1px,-2px)}
+  }
+
+  /* ===== 墨纸皮肤：与主界面（Carbon Paper）统一 ===== */
+  .pet-window{
+    --state-idle:#0F5F58;
+    --state-listening:#2A7286;
+    --state-thinking:#4C6B78;
+    --state-alert:#B23A2C;
+    --state-educate:#2E6B45;
+    --state-error:#7C7668;
+  }
+  .glass-ball{
+    background:radial-gradient(circle at 32% 26%, rgba(255,253,248,.97), rgba(244,240,232,.22) 42%, rgba(255,252,246,.5)) !important;
+    border:1px solid rgba(20,22,26,.22) !important;
+    box-shadow:0 10px 30px rgba(20,22,26,.20), inset 0 0 22px rgba(255,255,255,.6) !important;
+  }
+  .sphere-highlight{
+    background:radial-gradient(circle, rgba(255,255,255,.92) 0%, rgba(255,255,255,0) 70%) !important;
+  }
+  .bubble{
+    background:rgba(252,250,246,.97) !important;
+    border:1px solid rgba(20,22,26,.16) !important;
+    color:#14161A !important;
+    box-shadow:0 14px 34px rgba(20,22,26,.22) !important;
+    -webkit-backdrop-filter:blur(12px);
+    backdrop-filter:blur(12px);
+  }
+  .pet-window[data-state="alert"] .bubble{border-color:rgba(178,58,44,.55) !important}
+  .pet-window[data-state="educate"] .bubble{border-color:rgba(46,107,69,.5) !important}
+</style>
+<link rel="stylesheet" href="ball.css">
+</head>
+<body>
+<svg id="lens-defs" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+  <filter id="lensFx" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">
+    <feImage id="lensDisp" href="" result="disp"/>
+    <feDisplacementMap in="SourceGraphic" in2="disp" scale="16" xChannelSelector="R" yChannelSelector="G" result="warp"/>
+    <feGaussianBlur in="warp" stdDeviation="2" result="soft"/>
+    <feColorMatrix in="warp" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="rBlk"/>
+    <feColorMatrix in="warp" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="gBlk"/>
+    <feColorMatrix in="warp" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="bBlk"/>
+    <feOffset in="rBlk" dx="1.2" dy="0.4" result="rOff"/>
+    <feOffset in="bBlk" dx="-1.2" dy="-0.4" result="bOff"/>
+    <feBlend in="rOff" in2="gBlk" mode="screen" result="rg"/>
+    <feBlend in="rg" in2="bOff" mode="screen" result="chroma"/>
+    <feComposite in="soft" in2="chroma" operator="arithmetic" k1="0" k2="1" k3="0.4" k4="0" result="mixed"/>
+  </filter>
+</svg>
+
+  <svg id="lg-defs" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+  <filter id="lg-ball-warp" x="-25%" y="-25%" width="150%" height="150%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.010 0.016" numOctaves="2" seed="5" result="n">
+      
+    </feTurbulence>
+    <feDisplacementMap in="SourceGraphic" in2="n" scale="9" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <filter id="lg-aura-warp" x="-30%" y="-30%" width="160%" height="160%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.006 0.009" numOctaves="2" seed="9" result="n2">
+      
+    </feTurbulence>
+    <feDisplacementMap in="SourceGraphic" in2="n2" scale="22" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+  <svg style="display:none" aria-hidden="true">
+    <filter id="glass-distortion" x="-20%" y="-20%" width="140%" height="140%" filterUnits="objectBoundingBox">
+      <feTurbulence type="fractalNoise" baseFrequency="0.001 0.005" numOctaves="1" seed="17" result="turbulence"/>
+      <feComponentTransfer in="turbulence" result="mapped">
+        <feFuncR type="gamma" amplitude="1" exponent="10" offset="0.5"/>
+        <feFuncG type="gamma" amplitude="0" exponent="1" offset="0"/>
+        <feFuncB type="gamma" amplitude="0" exponent="1" offset="0.5"/>
+      </feComponentTransfer>
+      <feGaussianBlur in="turbulence" stdDeviation="3" result="softMap"/>
+      <feSpecularLighting in="softMap" surfaceScale="5" specularConstant="1" specularExponent="100" lighting-color="white" result="specLight">
+        <fePointLight x="-200" y="-200" z="300"/>
+      </feSpecularLighting>
+      <feComposite in="specLight" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="litImage"/>
+      <feDisplacementMap in="SourceGraphic" in2="softMap" scale="22" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </svg>
+  <div class="pet-window" id="pet" data-state="idle">
+    <div class="glass-ball">
+      <div class="state-ring"></div>
+      <div class="lens-shot" id="lensShot"></div>
+      <canvas class="lens-gl" id="lensGL"></canvas>
+      <div class="lens-clip"><video class="lens-video" id="lensVideo" muted playsinline autoplay></video></div>
+        <canvas class="lens-canvas" id="lensCanvas" width="224" height="224"></canvas>
+      <div class="state-core"></div>
+      <div class="sphere-highlight"></div>
+      <div class="core"></div>
+    </div>
+    <div class="ripple"></div>
+    <div class="arc"></div>
+    <div class="bubble glass" id="bubble"></div>
+
+    <div class="pet-menu" id="petMenu" hidden>
+      <button data-act="idle"><i></i>待机</button>
+      <button data-act="listening"><i></i>监听</button>
+      <button data-act="thinking"><i></i>处理中</button>
+      <button data-act="alert"><i></i>预警</button>
+      <button data-act="educate"><i></i>科普</button>
+      <button data-act="error"><i></i>异常</button>
+      <button data-act="quit" class="quit">退出桌宠</button>
+    </div>
+  </div>
+
+<script>
+  const SIX = ['idle','listening','thinking','alert','educate','error'];
+  const pet = document.getElementById('pet');
+  const bubble = document.getElementById('bubble');
+
+  /* 占位回落时长：最终数字由 1号 定，这里只是避免桌宠卡在某个状态 */
+  const FALLBACK_MS = { alert: 6000, listening: 12000, thinking: 15000, educate: 9000 };
+  let fallbackTimer = null;
+
+  /**
+   * 状态机唯一入口：吃 2号 定的 status JSON
+   * { status, message, message_level, evidence, ts }
+   */
+  function applyStatus(st) {
+    if (!st || !SIX.includes(st.status)) return false;
+    pet.dataset.state = st.status;
+
+    const showBubble = !!st.message && (st.status === 'alert' || st.status === 'educate');
+    bubble.textContent = showBubble ? st.message : '';
+    bubble.dataset.level = st.message_level || 'info';
+    bubble.dataset.open = showBubble ? '1' : '0';
+    if (window.petAPI && window.petAPI.setChrome) window.petAPI.setChrome({ bubble: showBubble, menu: menuOpen });
+
+    clearTimeout(fallbackTimer);
+    const ms = FALLBACK_MS[st.status];
+    if (ms && st.status !== 'idle') {
+      fallbackTimer = setTimeout(() => applyStatus({ status: 'idle', message: '', message_level: 'info' }), ms);
+    }
+    return true;
+  }
+  window.petStatus = applyStatus;   // 供主进程 / 调试调用
+
+  /* 鼠标是否在球内 → 主进程决定穿透与否（菜单打开时一律不穿透） */
+  const BALL_CX = 90, BALL_CY = 100, BALL_R = 72;
+  let lastInside = null;
+  let menuOpen = false;
+  document.addEventListener('mousemove', (e) => {
+    if (menuOpen) return;
+    const dx = e.clientX - BALL_CX, dy = e.clientY - BALL_CY;
+    const inside = (dx * dx + dy * dy) <= BALL_R * BALL_R;
+    if (inside !== lastInside) {
+      lastInside = inside;
+      if (window.petAPI) window.petAPI.setIgnore(!inside);
+    }
+  });
+
+  /* ---------- 右键玻璃菜单 ---------- */
+  const menuEl = document.getElementById('petMenu');
+
+  function openMenu() {
+    menuOpen = true;
+    menuEl.hidden = false;
+    if (window.petAPI && window.petAPI.setChrome) window.petAPI.setChrome({ bubble: bubble.dataset.open === '1', menu: true });
+    if (window.petAPI) { window.petAPI.setIgnore(false); if (window.petAPI.setMenuOpen) window.petAPI.setMenuOpen(true); }
+  }
+  function closeMenu() {
+    menuOpen = false;
+    menuEl.hidden = true;
+    if (window.petAPI && window.petAPI.setChrome) window.petAPI.setChrome({ bubble: bubble.dataset.open === '1', menu: false });
+    lastInside = null;
+    if (window.petAPI && window.petAPI.setMenuOpen) window.petAPI.setMenuOpen(false);
+    if (window.petAPI) window.petAPI.setIgnore(true);
+  }
+
+
+  /* ---------- 拖动球体（JS 实现，不占点击） ---------- */
+  let dragging = false, dragMoved = false, lastX = 0, lastY = 0;
+  const ballEl = document.querySelector('.glass-ball');
+  ballEl.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    dragging = true; dragMoved = false; lastX = e.screenX; lastY = e.screenY;
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const dx = e.screenX - lastX, dy = e.screenY - lastY;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    if (!dragMoved && Math.abs(dx) + Math.abs(dy) < 4) return;
+    dragMoved = true; lastX = e.screenX; lastY = e.screenY;
+    if (window.petAPI && window.petAPI.moveBy) window.petAPI.moveBy(dx, dy);
+  });
+  window.addEventListener('mouseup', () => { dragging = false; setTimeout(() => { dragMoved = false; }, 0); });
+  /* 左键点球也能开菜单（右键在部分环境收不到 contextmenu） */
+  document.addEventListener('click', (e) => {
+    if (menuOpen || dragMoved) return;
+    if (!e.target.closest('.glass-ball')) return;
+    if (window.petAPI) window.petAPI.contextMenu(); else openMenu();
+  });
+
+  document.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (window.petAPI) window.petAPI.contextMenu();
+    else openMenu();
+  });
+
+  menuEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const act = btn.dataset.act;
+    if (act === 'quit') {
+      if (window.petAPI && window.petAPI.quit) window.petAPI.quit();
+      closeMenu();
+      return;
+    }
+    applyStatus({ status: act, message: '', message_level: 'info' });
+    closeMenu();
+  });
+
+  document.addEventListener('mousedown', (e) => {
+    if (!menuOpen) return;
+    if (!e.target.closest('.pet-menu')) closeMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && menuOpen) closeMenu();
+  });
+  /* 调试：?menu=1 直接展开菜单（仅截图用） */
+  try { if (new URLSearchParams(location.search).get('menu') === '1') setTimeout(openMenu, 60); } catch (err) {}
+
+
+  /* ?lens=legacy：降级为 v2 CSS 玻璃球（亚克力失效时用） */
+  try {
+    if (/[?&]lens=legacy/.test(location.search)) {
+      document.querySelector('.pet-window').classList.add('legacy');
+    }
+  } catch (e) {}
+  // 主进程下发（两种形态都吃：整个 status 对象 / 只给一个状态名）
+  if (window.petAPI) {
+    if (window.petAPI.onMenu) window.petAPI.onMenu(openMenu);
+    window.petAPI.onState((s) => {
+      // 形态 A：完整 status JSON（服务端 /api/pet/state 的 snapshot，正式链路）
+      if (s && typeof s === 'object' && SIX.includes(s.status)) { applyStatus(s); return; }
+      // 形态 B：只有状态名（右键菜单 / 调试）
+      if (typeof s === 'string' && SIX.includes(s)) {
+        applyStatus({
+          status: s,
+          message: s === 'alert' ? '对面这段是 AI 合成的，别信'
+            : (s === 'educate' ? '遇到索要验证码 / 共享屏幕，先挂断再核实' : ''),
+          message_level: s === 'alert' ? 'danger' : 'info'
+        });
+      }
+    });
+  }
+
+  /* ?state=alert&msg=... 供验收截图用 */
+  (function(){
+    const q = new URLSearchParams(location.search);
+    const st = q.get("state");
+    if (st && SIX.includes(st)) {
+      applyStatus({ status:st, message:q.get("msg") || "", message_level:q.get("level") || (st === "alert" ? "danger" : "info") });
+    }
+  })();
+
+  /* 演示：?demo=loop 时按假数据跑一遍完整状态机（listening → thinking → alert → idle） */
+  if (new URLSearchParams(location.search).get('demo') === 'loop') {
+    const SCRIPT = [
+      [{ status:'listening', message:'', message_level:'info', evidence:{face_p:null,voice_p:null} }, 2600],
+      [{ status:'thinking',  message:'', message_level:'info', evidence:{face_p:null,voice_p:null} }, 2200],
+      [{ status:'alert',     message:'对面这段是 AI 合成的，别信', message_level:'danger',
+         evidence:{face_p:0.91,voice_p:0.83,scam_level:'high',scam_rule:'冒充客服/索要验证码',rounds:3} }, 3200],
+      [{ status:'idle',      message:'', message_level:'info' }, 2200],
+    ];
+    let i = 0;
+    (function tick(){
+      const [st, ms] = SCRIPT[i % SCRIPT.length];
+      applyStatus(st);
+      i++;
+      setTimeout(tick, ms);
+    })();
+  }
+
+/* ===== 球内折射 v3：单帧截图 + 透镜重采样（无视频流，CPU 低） ===== */
+(function () {
+  if (!window.captureAPI || !window.captureAPI.thumb) return;
+  if (!/[?&]lens=1/.test(location.search) && decodeURIComponent(location.href).indexOf('lens=1') < 0) { return; }
+  const cv = document.getElementById('lensCanvas');
+  if (!cv) return;
+
+  const SIZE = 64;
+  cv.width = SIZE; cv.height = SIZE;
+  const ctx = cv.getContext('2d');
+
+  const off = document.createElement('canvas');
+  off.width = SIZE; off.height = SIZE;
+  const octx = off.getContext('2d', { willReadFrequently: true });
+
+  const map = new Float32Array(SIZE * SIZE * 2);
+  const c = SIZE / 2, R = SIZE / 2;
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const i = (y * SIZE + x) * 2;
+      const dx = x - c, dy = y - c;
+      const r = Math.hypot(dx, dy) / R;
+      if (r > 1) { map[i] = -1; continue; }
+      const f = 1 - 0.18 * (1 - r * r);
+      map[i] = c + dx * f;
+      map[i + 1] = c + dy * f;
+    }
+  }
+
+  const out = ctx.createImageData(SIZE, SIZE);
+  const outD = out.data;
+
+  let bounds = null, busy = false, img = null;
+
+  if (window.captureAPI.onBounds) {
+    window.captureAPI.onBounds(function (b) { if (b) bounds = b; });
+  }
+
+  function drawImageOnce(im) {
+    ctx.clearRect(0, 0, SIZE, SIZE);
+    ctx.drawImage(im, 0, 0, SIZE, SIZE);
+    const src = ctx.getImageData(0, 0, SIZE, SIZE).data;
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        const o = (y * SIZE + x) * 4;
+        const m = (y * SIZE + x) * 2;
+        const sx = map[m];
+        if (sx < 0) { outD[o + 3] = 0; continue; }
+        const sy = map[m + 1];
+        const si = ((sy | 0) * SIZE + (sx | 0)) * 4;
+        outD[o] = src[si]; outD[o + 1] = src[si + 1]; outD[o + 2] = src[si + 2]; outD[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(out, 0, 0);
+
+    /* 光泽与压边 */
+    ctx.globalCompositeOperation = 'source-atop';
+    const sheen = ctx.createLinearGradient(0, 0, SIZE, SIZE);
+    sheen.addColorStop(0, 'rgba(255,255,255,.24)');
+    sheen.addColorStop(.45, 'rgba(255,255,255,.03)');
+    sheen.addColorStop(1, 'rgba(255,255,255,.10)');
+    ctx.fillStyle = sheen; ctx.fillRect(0, 0, SIZE, SIZE);
+    const vg = ctx.createRadialGradient(c / 1, c / 1, SIZE * 0.26, c / 1, c / 1, SIZE * 0.54);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(8,16,26,.30)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, SIZE, SIZE);
+    ctx.globalCompositeOperation = 'source-over';
+    cv.classList.add('on');
+  }
+
+  async function step() {
+    if (busy || !bounds) return;
+    busy = true;
+    try {
+      const sc = (window.__screenScale || 1);
+      const dpr = 1;
+      const rect = {
+        x: (bounds.x + 24) * sc,
+        y: (bounds.y + 24) * sc,
+        w: 112 * sc,
+        h: 112 * sc
+      };
+      const dataUrl = await window.captureAPI.thumb(rect);
+      if (dataUrl) {
+        img = img || new Image();
+        img.onload = function () { try { drawImageOnce(img); } catch (e) {} };
+        img.src = dataUrl;
+      }
+    } catch (e) {} finally { busy = false; }
+  }
+
+  window.captureAPI.source().then(function (s) {
+    if (s && s.screen) window.__screenScale = s.screen.scale || 1;
+    window.captureAPI.bounds().then(function (b) { bounds = b; step(); });
+  });
+  setInterval(step, 380);
+})();
+</script>
+<script>
+/* 液态玻璃：抓屏帧 → SVG 位移扭曲 → 柔化 → 色散 */
+(function () {
+  if (!window.captureAPI) return;
+  if (!/[?&]lens=1/.test(location.search)) return;   /* 默认关，?lens=1 启用抓屏液态玻璃 */
+  const shot = document.getElementById('lensShot');
+  const disp = document.getElementById('lensDisp');
+  if (!shot || !disp) return;
+
+  /* 1. 生成位移向量场：RG = 127 + 127*normal（指向圆心） */
+  const DS = 112;
+  const dc = document.createElement('canvas');
+  dc.width = DS; dc.height = DS;
+  const dctx = dc.getContext('2d');
+  const img = dctx.createImageData(DS, DS);
+  for (let y = 0; y < DS; y++) {
+    for (let x = 0; x < DS; x++) {
+      const nx = (x + 0.5) / DS * 2 - 1;
+      const ny = (y + 0.5) / DS * 2 - 1;
+      const r = Math.sqrt(nx * nx + ny * ny);
+      const i = (y * DS + x) * 4;
+      if (r > 1) { img.data[i + 3] = 0; continue; }
+      const mag = Math.pow(r, 1.6) * 0.9;
+      const dx = r > 0.001 ? -nx / r * mag : 0;
+      const dy = r > 0.001 ? -ny / r * mag : 0;
+      img.data[i] = Math.round(127 + dx * 127);
+      img.data[i + 1] = Math.round(127 + dy * 127);
+      img.data[i + 2] = 0;
+      img.data[i + 3] = 255;
+    }
+  }
+  dctx.putImageData(img, 0, 0);
+  disp.setAttribute('href', dc.toDataURL());
+  disp.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', dc.toDataURL());
+
+  /* 2. 定时取球所在屏幕区域的缩略帧 */
+  let busy = false, bounds = null;
+  async function refresh() {
+    if (busy) return;
+    busy = true;
+    try {
+      if (!bounds) bounds = await window.captureAPI.bounds();
+      const s = window.captureAPI.source ? await window.captureAPI.source() : null;
+      const k = s && s.screen ? s.screen.scale || 1 : (window.devicePixelRatio || 1);
+      const b = bounds || { x: 0, y: 0 };
+      const dataUrl = await window.captureAPI.thumb({
+        x: (b.x + 24 - 24) * k, y: (b.y + 24 - 24) * k, w: 160 * k, h: 160 * k
+      });
+      if (dataUrl) { shot.dataset.on = '1'; shot.style.backgroundImage = "url(" + dataUrl + ")"; }
+    } catch (e) {} finally { busy = false; }
+  }
+  if (window.petAPI && window.petAPI.onBounds) window.petAPI.onBounds(function (b) { bounds = b; });
+  refresh();
+  setInterval(refresh, 900);
+  window.addEventListener('mousemove', function () { if (!bounds) window.captureAPI.bounds().then(function (b) { bounds = b; }); }, { once: true });
+})();
+</script>
+<script src="lens-gl.js"></script>
+  <script>
+/* 液态动效：canvas 光团漂移 + 球体轻微形变（纯 JS，不抓屏，开销可忽略） */
+(function () {
+  var host = document.querySelector('.pet-window');
+  if (!host) return;
+  var ball = host.querySelector('.glass-ball');
+  if (!ball) return;
+
+  var SIZE = 112;
+  var cv = document.createElement('canvas');
+  cv.className = 'liquid';
+  cv.width = SIZE; cv.height = SIZE;
+  ball.appendChild(cv);
+  var ctx = cv.getContext('2d');
+
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* 光团：缓慢漂移的高光池，叠加混合 */
+  var blobs = [
+    { x: 0.32, y: 0.24, r: 0.34, sp: 0.37, ph: 0.0,  a: 0.50, w: 0.90 },
+    { x: 0.68, y: 0.70, r: 0.30, sp: 0.28, ph: 2.1,  a: 0.34, w: 0.85 },
+    { x: 0.52, y: 0.50, r: 0.46, sp: 0.19, ph: 4.0,  a: 0.22, w: 1.00 },
+    { x: 0.20, y: 0.76, r: 0.24, sp: 0.44, ph: 1.2,  a: 0.20, w: 0.80 }
+  ];
+
+  function stateColor() {
+    var v = getComputedStyle(host).getPropertyValue('--state-color').trim();
+    return v || '#0A84FF';
+  }
+  function hexToRgb(hex) {
+    hex = hex.replace('#', '');
+    if (hex.length === 3) hex = hex[0]+hex[0]+hex[1]+hex[1]+hex[2]+hex[2];
+    var n = parseInt(hex, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  var t0 = performance.now();
+  var rgb = hexToRgb(stateColor());
+  var lastColorCheck = 0;
+
+  function draw(now) {
+    var t = (now - t0) / 1000;
+    if (now - lastColorCheck > 500) { rgb = hexToRgb(stateColor()); lastColorCheck = now; }
+
+    ctx.clearRect(0, 0, SIZE, SIZE);
+    ctx.globalCompositeOperation = 'lighter';
+
+    for (var i = 0; i < blobs.length; i++) {
+      var b = blobs[i];
+      var dx = Math.sin(t * b.sp + b.ph) * 0.10 + Math.sin(t * b.sp * 0.37 + b.ph * 2) * 0.05;
+      var dy = Math.cos(t * b.sp * 0.83 + b.ph) * 0.10 + Math.cos(t * b.sp * 0.29 + b.ph) * 0.04;
+      var cx = (b.x + dx) * SIZE;
+      var cy = (b.y + dy) * SIZE;
+      var rr = b.r * SIZE * (1 + Math.sin(t * b.sp * 0.6 + b.ph) * 0.08);
+      var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rr);
+      var a = b.a * (0.82 + Math.sin(t * 0.9 + b.ph) * 0.18);
+      g.addColorStop(0, 'rgba(255,255,255,' + (a * b.w).toFixed(3) + ')');
+      g.addColorStop(0.35, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (a * 0.42).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  if (!reduce) {
+    var last = 0;
+    (function loop(now) {
+      if (now - last > 33) { last = now; draw(now); }
+      requestAnimationFrame(loop);
+    })(performance.now());
+
+    /* 球体本身的液体形变：很轻的呼吸 + 侧向挤压 */
+    (function wobble() {
+      var t = (performance.now() - t0) / 1000;
+      var sx = 1 + Math.sin(t * 0.9) * 0.012;
+      var sy = 1 - Math.sin(t * 0.9) * 0.012;
+      var ty = Math.sin(t * 0.6) * 1.2;
+      ball.style.transform = 'translateY(' + ty.toFixed(2) + 'px) scale(' + sx.toFixed(4) + ',' + sy.toFixed(4) + ')';
+      requestAnimationFrame(wobble);
+    })();
+  } else {
+    draw(performance.now());
+  }
+})();
+</script>
+<script src="lens-video.js"></script>
+</body>
+</html>

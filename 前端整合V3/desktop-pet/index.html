@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>声影鉴真 · 桌宠玻璃球 demo（六态）</title>
+<link rel="stylesheet" href="../theme.css">
+<style>
+  /* ================= demo 专用：渐变背景 ================= */
+  body {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 32px;
+    background: var(--bg-gradient);
+    background-size: 260% 260%;
+    animation: bg-flow 80s linear infinite;   /* 60–90s 一轮，低配可关 */
+  }
+  @keyframes bg-flow {
+    0%   { background-position: 0% 0%; }
+    50%  { background-position: 100% 100%; }
+    100% { background-position: 0% 0%; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body { animation: none; }
+  }
+
+  /* ================= 桌宠窗口 ================= */
+  .pet-window {
+    position: relative;
+    width: 180px; height: 180px;
+    --state-color: var(--state-idle);
+    --glow-a: 24px;  /* 近晕半径 */
+    --glow-b: 64px;  /* 远晕半径 */
+  }
+  .pet-window[data-state="idle"]       { --state-color: var(--state-idle); }
+  .pet-window[data-state="listening"]  { --state-color: var(--state-listening); }
+  .pet-window[data-state="thinking"]   { --state-color: var(--state-thinking); }
+  .pet-window[data-state="alert"]      { --state-color: var(--state-alert); }
+  .pet-window[data-state="educate"]    { --state-color: var(--state-educate); }
+  .pet-window[data-state="error"]      { --state-color: var(--state-error); }
+
+  /* ---- 玻璃球体 ---- */
+  .glass-ball {
+    position: absolute;
+    top: 20px; left: 20px;
+    width: 140px; height: 140px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 32% 28%, rgba(255,255,255,.9), rgba(255,255,255,.12) 40%, rgba(255,255,255,.28));
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid var(--hairline);
+    box-shadow: 0 8px 32px rgba(0,0,0,.12), inset 0 0 24px rgba(255,255,255,.4);
+    display: flex; align-items: center; justify-content: center;
+    transition: border-color var(--dur) var(--ease);
+  }
+
+  /* ---- 球面高光（左上亮斑） ---- */
+  .sphere-highlight {
+    position: absolute;
+    top: 14%; left: 20%;
+    width: 56%; height: 38%;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,255,255,.85) 0%, rgba(255,255,255,0) 70%);
+    transform: rotate(-32deg);
+    pointer-events: none;
+  }
+
+  /* ---- 核心（内层发光圆） ---- */
+  .core {
+    width: 46px; height: 46px; border-radius: 50%;
+    background: radial-gradient(circle, #fff 0%, var(--state-color) 62%, transparent 100%);
+    box-shadow: 0 0 var(--glow-a) var(--state-color), 0 0 var(--glow-b) var(--state-color);
+    opacity: .85;
+    transition: background var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+    will-change: transform, opacity, box-shadow;
+  }
+
+  /* ---- 波纹环（仅 listening） ---- */
+  .ripple {
+    position: absolute; inset: 0;
+    border-radius: 50%;
+    border: 2px solid var(--state-color);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* ---- 外圈细弧（仅 thinking） ---- */
+  .arc {
+    position: absolute; inset: -9px;
+    border-radius: 50%;
+    background: conic-gradient(var(--state-color) 0deg 70deg, transparent 70deg 360deg);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 4px));
+    mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 4px));
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* ---- 气泡（alert / educate） ---- */
+  .bubble {
+    position: absolute;
+    left: calc(100% + 14px);
+    top: 8px;
+    max-width: 220px;
+    padding: 12px 16px;
+    font-size: 13px;
+    line-height: 1.45;
+    border-radius: 16px;
+    opacity: 0;
+    transform: scale(.82) translateX(-6px);
+    transform-origin: left center;
+    pointer-events: none;
+    transition: opacity var(--dur) var(--ease), transform .32s var(--spring);
+  }
+  /* 气泡描边色随状态 */
+  .pet-window[data-state="alert"]   .bubble { border-color: rgba(255,69,58,.7); }
+  .pet-window[data-state="educate"] .bubble { border-color: rgba(48,209,88,.7); }
+
+  /* ================= 六态动效 ================= */
+  /* idle：呼吸 4s，光晕 .55↔.8 */
+  .pet-window[data-state="idle"] .core {
+    animation: breathe 4s var(--ease) infinite, glow-breathe 4s var(--ease) infinite;
+  }
+  /* listening：脉动 1.2s + 波纹扩散 */
+  .pet-window[data-state="listening"] .core {
+    animation: pulse 1.2s var(--ease) infinite;
+  }
+  .pet-window[data-state="listening"] .ripple {
+    animation: ripple 1.2s var(--ease) infinite;
+  }
+  /* thinking：脉动加速 0.6s + 外圈细弧旋转 */
+  .pet-window[data-state="thinking"] .core {
+    animation: pulse .6s var(--ease) infinite;
+  }
+  .pet-window[data-state="thinking"] .arc {
+    opacity: 1;
+    animation: spin 1.2s linear infinite;
+  }
+  /* alert：球体 jitter + 光晕放大 1.3× */
+  .pet-window[data-state="alert"] .glass-ball {
+    animation: jitter .3s linear infinite;
+  }
+  .pet-window[data-state="alert"] .core {
+    --glow-a: 32px; --glow-b: 84px;
+    animation: pulse .6s var(--ease) infinite;
+  }
+  .pet-window[data-state="alert"] .bubble {
+    opacity: 1;
+    transform: scale(1) translateX(0);
+  }
+  /* educate：气泡展开，球体静止 */
+  .pet-window[data-state="educate"] .core {
+    animation: breathe 4s var(--ease) infinite;
+  }
+  .pet-window[data-state="educate"] .bubble {
+    opacity: 1;
+    transform: scale(1) translateX(0);
+  }
+  /* error：核心暗到 .4，慢呼吸 6s */
+  .pet-window[data-state="error"] .core {
+    animation: breathe-slow 6s var(--ease) infinite;
+  }
+
+  @keyframes breathe {
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(1.08); }
+  }
+  @keyframes breathe-slow {
+    0%, 100% { transform: scale(1); opacity: .4; }
+    50%      { transform: scale(1.06); opacity: .55; }
+  }
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(1.12); }
+  }
+  @keyframes glow-breathe {
+    0%, 100% { opacity: .55; }
+    50%      { opacity: .8; }
+  }
+  @keyframes ripple {
+    0%   { transform: scale(.45); opacity: .65; }
+    100% { transform: scale(1.55); opacity: 0; }
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes jitter {
+    0%, 100% { transform: translate(0, 0); }
+    25%      { transform: translate(-2px, 1px); }
+    50%      { transform: translate(2px, -1px); }
+    75%      { transform: translate(-1px, -2px); }
+  }
+
+  /* ================= 控制台 ================= */
+  .controls {
+    display: flex; gap: 8px; flex-wrap: wrap;
+    justify-content: center;
+  }
+  .controls button {
+    font-family: var(--font);
+    font-size: 13px;
+    padding: 8px 16px;
+    border-radius: var(--r-pill);
+    border: 1px solid rgba(255,255,255,.6);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    transition: all var(--dur) var(--ease);
+    box-shadow: var(--shadow);
+  }
+  .controls button:hover { transform: translateY(-1px); }
+  .controls button:active { transform: scale(.96); }
+  .controls button.on {
+    background: var(--accent);
+    color: #fff;
+    border-color: transparent;
+  }
+  .status-label {
+    font-size: 13px; color: var(--text-2);
+    margin-top: 12px; text-align: center;
+  }
+  .status-label b { color: var(--text); }
+</style>
+<link rel="stylesheet" href="ball.css">
+</head>
+<body>
+
+  <div class="pet-window" id="pet" data-state="idle">
+    <div class="glass-ball">
+      <div class="sphere-highlight"></div>
+      <div class="core"></div>
+    </div>
+    <div class="ripple"></div>
+    <div class="arc"></div>
+    <div class="bubble glass" id="bubble"></div>
+  </div>
+
+  <div class="controls" id="controls">
+    <button data-state="idle">待机</button>
+    <button data-state="listening">监听</button>
+    <button data-state="thinking">处理中</button>
+    <button data-state="alert">预警</button>
+    <button data-state="educate">科普</button>
+    <button data-state="error">异常</button>
+  </div>
+  <div class="status-label">当前状态：<b id="label">待机 idle</b></div>
+
+<script>
+  const STATES = {
+    idle:      { label: '待机 idle',     msg: '' },
+    listening: { label: '监听 listening', msg: '' },
+    thinking:  { label: '处理中 thinking', msg: '' },
+    alert:     { label: '预警 alert',     msg: '对面这段是 AI 合成的，别信' },
+    educate:   { label: '科普 educate',   msg: '遇到索要验证码 / 共享屏幕，先挂断再核实' },
+    error:     { label: '异常 error',     msg: '' }
+  };
+  const pet = document.getElementById('pet');
+  const bubble = document.getElementById('bubble');
+  const label = document.getElementById('label');
+
+  document.getElementById('controls').addEventListener('click', e => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const s = btn.dataset.state;
+    pet.dataset.state = s;
+    label.textContent = STATES[s].label;
+    bubble.textContent = STATES[s].msg;
+    document.querySelectorAll('#controls button').forEach(b => b.classList.toggle('on', b === btn));
+  });
+
+  // 初始
+  label.textContent = STATES.idle.label;
+  document.querySelector('#controls button[data-state="idle"]').classList.add('on');
+</script>
+</body>
+</html>

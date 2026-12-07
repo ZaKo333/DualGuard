@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DualGuard 双模鉴真</title>
+<style>
+  :root{
+    --bg:#eef4fd; --card:#ffffff; --text:#08182b; --muted:#546b88; --dim:#7d90a8;
+    --line:rgba(24,60,105,.12); --cyan:#00a6bc; --violet:#170084; --safe:#1fb377;
+    --danger:#8f0018; --warn:#995a00;
+    --font:"MiSans","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+    --mono:"Cascadia Code","Cascadia Mono","Consolas",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    font-family:var(--font);color:var(--text);
+    background:
+      radial-gradient(900px 620px at 12% -10%,rgba(0,166,188,.14),transparent 62%),
+      radial-gradient(820px 600px at 96% 108%,rgba(23,0,132,.10),transparent 66%),
+      linear-gradient(160deg,#f7faff 0%,#eef4fd 55%,#e9f1fb 100%);
+    display:flex;align-items:center;justify-content:center;
+    user-select:none;overflow:hidden;
+  }
+  body::before{
+    content:"";position:fixed;inset:0;pointer-events:none;
+    background-image:
+      linear-gradient(rgba(28,72,128,.045) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(28,72,128,.045) 1px,transparent 1px);
+    background-size:58px 58px;
+    -webkit-mask-image:radial-gradient(ellipse 72% 68% at 50% 44%,#fff 10%,transparent 78%);
+    mask-image:radial-gradient(ellipse 72% 68% at 50% 44%,#fff 10%,transparent 78%);
+  }
+  .shell{position:relative;width:min(760px,88vw);animation:rise .5s cubic-bezier(.2,.7,.3,1) both}
+  @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+
+  .topbar{display:flex;align-items:center;gap:13px;margin:0 4px 18px}
+  .mark{
+    width:46px;height:46px;flex:none;border-radius:13px;display:grid;place-items:center;
+    color:#005a61;border:1px solid rgba(0,124,152,.32);
+    background:linear-gradient(145deg,rgba(0,166,188,.16),rgba(23,0,132,.18));
+    box-shadow:0 8px 24px rgba(0,120,150,.12),inset 0 1px 0 rgba(255,255,255,.6);
+  }
+  .mark svg{width:26px;height:26px}
+  .brand-copy{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+  .brand-copy strong{font-size:17px;font-weight:750;letter-spacing:.02em}
+  .brand-copy span{margin-top:4px;font-family:var(--mono);font-size:9px;letter-spacing:.2em;color:var(--dim);text-transform:uppercase}
+  .node{
+    margin-left:auto;display:inline-flex;align-items:center;gap:7px;
+    padding:7px 11px;border-radius:999px;border:1px solid var(--line);
+    background:rgba(255,255,255,.66);font-family:var(--mono);font-size:9px;letter-spacing:.1em;color:#3d5574;
+  }
+  .node i{width:5px;height:5px;border-radius:50%;background:var(--safe);box-shadow:0 0 0 3px rgba(31,179,119,.12),0 0 10px rgba(31,179,119,.7);animation:pulse 2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+  .card{
+    position:relative;overflow:hidden;border-radius:22px;border:1px solid rgba(24,60,105,.14);
+    background:linear-gradient(168deg,rgba(255,255,255,.97),rgba(253,254,255,.99));
+    box-shadow:0 30px 80px rgba(21,54,96,.14),inset 0 1px 0 #fff;
+    padding:34px 38px 26px;
+  }
+  .card::before{
+    content:"";position:absolute;left:14%;right:14%;top:0;height:1px;
+    background:linear-gradient(90deg,transparent,rgba(0,166,188,.55),rgba(23,0,132,.4),transparent);
+  }
+  .kicker{display:flex;align-items:center;gap:9px;margin:0 0 12px;font-family:var(--mono);font-size:9.5px;letter-spacing:.16em;color:#4c6180;text-transform:uppercase}
+  .kicker::before{content:"";width:20px;height:1px;background:linear-gradient(90deg,var(--cyan),rgba(0,166,188,0))}
+  h1{margin:0;font-size:clamp(25px,2.6vw,31px);font-weight:730;letter-spacing:-.035em;line-height:1.2}
+  .sub{margin:9px 0 0;color:var(--muted);font-size:12.5px;line-height:1.75;min-height:22px}
+
+  .progress{margin-top:24px;height:6px;border-radius:99px;background:rgba(30,70,120,.10);overflow:hidden}
+  .bar{height:100%;width:0%;border-radius:inherit;background:linear-gradient(90deg,#008c9e,#00a6bc 45%,#3d1fd6);box-shadow:0 0 14px rgba(0,166,188,.5);transition:width .45s cubic-bezier(.3,.8,.3,1)}
+  .bar.run{position:relative}
+  .bar.run::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:sheen 1.5s linear infinite}
+  @keyframes sheen{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+  .meta{display:flex;align-items:center;justify-content:space-between;margin-top:8px;font-family:var(--mono);font-size:9px;color:var(--dim);letter-spacing:.06em}
+
+  .steps{list-style:none;margin:20px 0 0;padding:0;display:flex;flex-direction:column;gap:2px}
+  .step{display:flex;align-items:center;gap:11px;padding:9px 2px;color:var(--muted);font-size:11.5px}
+  .dot{position:relative;width:18px;height:18px;flex:none;border-radius:50%;border:1px solid rgba(35,74,120,.2);display:grid;place-items:center;background:#fff}
+  .dot svg{width:10px;height:10px;opacity:0;color:#fff}
+  .step[data-state="run"] .dot{border-color:rgba(0,166,188,.55);box-shadow:0 0 0 3px rgba(0,166,188,.10)}
+  .step[data-state="run"] .dot::after{content:"";width:7px;height:7px;border-radius:50%;border:1.6px solid rgba(0,166,188,.25);border-top-color:var(--cyan);animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .step[data-state="ok"] .dot{background:var(--safe);border-color:var(--safe)}
+  .step[data-state="ok"] .dot svg{opacity:1}
+  .step[data-state="fail"] .dot{background:var(--danger);border-color:var(--danger)}
+  .step[data-state="fail"] .dot svg{opacity:1}
+  .step[data-state="ok"] .label{color:#2c4055}
+  .step[data-state="run"] .label{color:#0b2b3b;font-weight:550}
+  .step .hint{margin-left:auto;font-family:var(--mono);font-size:8.5px;color:var(--dim);letter-spacing:.04em}
+  .step[data-state="ok"] .hint{color:#1d8a62}
+  .step[data-state="fail"] .hint{color:#7d0015}
+
+  .log{
+    margin:16px 0 0;padding:11px 13px;max-height:92px;overflow:hidden;
+    border-radius:10px;border:1px solid rgba(24,60,105,.09);
+    background:rgba(18,42,74,.035);
+    font-family:var(--mono);font-size:9.5px;line-height:1.75;color:#40566f;white-space:pre-wrap;
+  }
+  .log div{opacity:.5}
+  .log div:last-child{opacity:1;color:#12283e}
+
+  .foot{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:18px;padding-top:13px;border-top:1px solid rgba(30,70,120,.08);font-size:9px;color:var(--dim);line-height:1.6}
+  .foot .ver{font-family:var(--mono);letter-spacing:.08em}
+
+  .error{display:none}
+  body[data-phase="error"] .normal{display:none}
+  body[data-phase="error"] .error{display:block;animation:fade .25s ease both}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+  .error-head{display:flex;align-items:flex-start;gap:12px}
+  .error-icon{width:38px;height:38px;flex:none;border-radius:11px;display:grid;place-items:center;background:rgba(143,0,24,.07);border:1px solid rgba(143,0,24,.16);color:#7d0015}
+  .error-icon svg{width:19px;height:19px}
+  .error h2{margin:0;font-size:17px;font-weight:700;letter-spacing:-.02em;color:#3b0009}
+  .error p{margin:7px 0 0;color:#4d5f75;font-size:11.5px;line-height:1.7}
+  .error pre{
+    margin:13px 0 0;padding:10px 12px;max-height:120px;overflow:auto;
+    border-radius:9px;border:1px solid rgba(143,0,24,.12);background:rgba(143,0,24,.035);
+    font-family:var(--mono);font-size:9px;line-height:1.65;color:#62202b;white-space:pre-wrap;
+  }
+  .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+  button{
+    font:inherit;font-size:11.5px;font-weight:600;height:38px;padding:0 16px;border-radius:9px;
+    border:1px solid rgba(35,74,120,.16);background:rgba(0,0,0,.02);color:#243b52;cursor:pointer;
+    transition:background .15s,border-color .15s,transform .15s;
+  }
+  button:hover{background:rgba(0,0,0,.045);border-color:rgba(35,74,120,.3)}
+  button:active{transform:translateY(1px)}
+  button.primary{color:#fff;border-color:transparent;background:linear-gradient(100deg,#00575e,#00a0ba 55%,#003983);box-shadow:0 8px 20px rgba(8,174,203,.2)}
+  #skipBtn{display:none}
+  body[data-can-skip="1"] #skipBtn{display:inline-flex}
+</style>
+</head>
+<body data-phase="checking">
+<div class="shell">
+  <div class="topbar">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M16 5.5l10 3.9v7.7c0 5.5-4.1 9.6-10 11-5.9-1.4-10-5.5-10-11V9.4l10-3.9z"/>
+        <path d="M10.5 16.2h2.4l1.4-3.6 2.3 7.4 1.9-5.2 1.2 1.4h2.3" stroke-width="1.5"/>
+      </svg>
+    </div>
+    <div class="brand-copy">
+      <strong>DualGuard 双模鉴真</strong>
+      <span>Desktop Runtime · 本地鉴真引擎</span>
+    </div>
+    <div class="node"><i></i>LOCAL · 127.0.0.1</div>
+  </div>
+
+  <section class="card">
+    <div class="normal">
+      <p class="kicker">Starting local engine</p>
+      <h1>正在启动本地鉴真引擎</h1>
+      <p class="sub" id="detail">正在检查运行环境…</p>
+
+      <div class="progress"><div class="bar run" id="bar"></div></div>
+      <div class="meta"><span id="percent">0%</span><span id="elapsed">0.0s</span></div>
+
+      <ol class="steps" id="steps"></ol>
+      <pre class="log" id="log"></pre>
+
+      <div class="foot">
+        <span>首次启动需加载本地模型权重，通常 30～70 秒；请保持窗口打开。</span>
+        <span class="ver" id="ver"></span>
+      </div>
+    </div>
+
+    <div class="error">
+      <div class="error-head">
+        <div class="error-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+            <path d="M12 8v5"/><path d="M12 16.5v.01"/><circle cx="12" cy="12" r="9"/>
+          </svg>
+        </div>
+        <div>
+          <h2 id="errTitle">启动失败</h2>
+          <p id="errMsg"></p>
+        </div>
+      </div>
+      <pre id="errDetail"></pre>
+      <div class="actions">
+        <button class="primary" data-act="retry">重试</button>
+        <button id="skipBtn" data-act="skip">仅进入界面</button>
+        <button data-act="logs">打开日志目录</button>
+        <button data-act="quit">退出</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  (function () {
+    var shown = { rev: -1 };
+    var stepsEl = document.getElementById('steps');
+    var logEl = document.getElementById('log');
+    var barEl = document.getElementById('bar');
+    var pctEl = document.getElementById('percent');
+    var elEl = document.getElementById('elapsed');
+    var detailEl = document.getElementById('detail');
+
+    document.querySelectorAll('[data-act]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        try {
+          window.chrome.webview.postMessage(JSON.stringify({ action: btn.dataset.act }));
+        } catch (e) { /* host unavailable */ }
+      });
+    });
+
+    function tickIcon(state) {
+      if (state === 'ok' || state === 'fail') {
+        return '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+          (state === 'ok' ? '<path d="M2.5 6.2l2.3 2.3 4.7-5"/>' : '<path d="M3 3l6 6M9 3l-6 6"/>') + '</svg>';
+      }
+      return '<svg viewBox="0 0 12 12"></svg>';
+    }
+
+    function renderSteps(steps) {
+      if (!Array.isArray(steps)) return;
+      if (stepsEl.children.length !== steps.length) {
+        stepsEl.innerHTML = '';
+        steps.forEach(function (s) {
+          var li = document.createElement('li');
+          li.className = 'step';
+          li.innerHTML = '<span class="dot"></span><span class="label"></span><span class="hint"></span>';
+          stepsEl.appendChild(li);
+        });
+      }
+      steps.forEach(function (s, i) {
+        var li = stepsEl.children[i];
+        if (!li) return;
+        li.dataset.state = s.state || 'wait';
+        li.querySelector('.label').textContent = s.label || '';
+        li.querySelector('.hint').textContent = s.hint || '';
+        li.querySelector('.dot').innerHTML = tickIcon(s.state);
+      });
+    }
+
+    window.DG = {
+      setState: function (s) {
+        if (!s) return;
+        if (s.rev === shown.rev) return;
+        shown.rev = s.rev;
+
+        document.body.dataset.phase = s.phase === 'error' ? 'error' : 'starting';
+        document.body.dataset.canSkip = s.error && s.error.canSkip ? '1' : '0';
+
+        var pct = Math.max(0, Math.min(100, Number(s.percent) || 0));
+        barEl.style.width = pct + '%';
+        pctEl.textContent = Math.round(pct) + '%';
+        elEl.textContent = (Number(s.elapsed) || 0).toFixed(1) + 's';
+        if (s.detail) detailEl.textContent = s.detail;
+        if (s.version) document.getElementById('ver').textContent = 'v' + s.version;
+
+        renderSteps(s.steps);
+        barEl.classList.toggle('run', s.phase !== 'ready' && s.phase !== 'error');
+
+        if (Array.isArray(s.logs)) {
+          logEl.innerHTML = '';
+          s.logs.slice(-4).forEach(function (line) {
+            var d = document.createElement('div');
+            d.textContent = line;
+            logEl.appendChild(d);
+          });
+        }
+
+        if (s.error) {
+          document.getElementById('errTitle').textContent = s.error.title || '启动失败';
+          document.getElementById('errMsg').textContent = s.error.message || '';
+          document.getElementById('errDetail').textContent = s.error.detail || '';
+        }
+      }
+    };
+  })();
+</script>
+</body>
+</html>

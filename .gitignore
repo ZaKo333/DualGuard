@@ -18,6 +18,17 @@
 素材与源码/configs/backend.bat
 素材与源码/configs/backend.json
 
+# ---- 前端整合（桌面壳 / 桌宠 / 监控台）：只进源码，不进依赖与打包产物 ----
+前端整合V3/**/node_modules/
+前端整合V3/**/dist/
+前端整合V3/**/*.log
+前端整合V3/desktop-pet/dist/
+前端整合V3/ui-shell/dist/
+
+# ---- 本机验收截图与临时产物 ----
+_qa/
+_shot.png
+
 # ---- 内部归档：对话存档、桌面自动化截图、协作记录 ----
 _对话与产物/
 对话存档/

@@ -1,0 +1,15 @@
+{
+  "name": "shenying-guard-pet",
+  "version": "0.1.0",
+  "private": true,
+  "description": "声影鉴真 · 桌宠玻璃球（Electron 壳）",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-packager . ShenYingPet --platform=win32 --arch=x64 --out=dist --overwrite --ignore=\"dist\""
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-packager": "^17.1.2"
+  }
+}

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8">
+<title>桌宠定妆照 A/B/C</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="skin.css">
+<style>
+  body{margin:0;background:radial-gradient(120% 120% at 20% 0%,#2b3350 0%,#161b2b 55%,#0d1019 100%);
+       font-family:"MiSans","PingFang SC",sans-serif;color:#e9e7e0}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:26px;padding:26px}
+  .cell{position:relative;height:260px;border-radius:14px;overflow:hidden;
+        background:linear-gradient(180deg,#f7f5ef,#e9e6de);border:1px solid rgba(0,0,0,.08)}
+  .cell.dark{background:radial-gradient(120% 120% at 25% 0%,#2b3350 0%,#161b2b 60%,#0d1019 100%)}
+  .cell .win{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:180px;height:180px}
+  .cap{position:absolute;left:14px;bottom:10px;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:#8b8f98}
+  .ghost{position:absolute;inset:0;font:400 13px/1.9 "Noto Serif SC",serif;color:rgba(20,22,26,.22);padding:22px;white-space:pre-wrap}
+</style></head><body>
+<div class="grid">
+  <div class="cell"><div class="ghost">会议窗口 · 对方正在说话
+音视频双模鉴真</div><div class="cap">A · 待机</div></div>
+  <div class="cell"><div class="ghost">会议窗口 · 对方正在说话
+音视频双模鉴真</div><div class="cap">B · 通话中</div></div>
+  <div class="cell dark"><div class="ghost" style="color:rgba(255,255,255,.28)">会议窗口 · 对方正在说话
+音视频双模鉴真</div><div class="cap">C · 告警</div></div>
+</div>
+<iframe class="probe" src="pet.html?state=idle" style="width:180px;height:180px;border:0;opacity:0;position:absolute;left:-999px"></iframe>
+<script>
+  // 用 iframe 把真实 pet.html 渲染进三个格子
+  const srcs = [
+    {s:'idle',   m:'', l:'info'},
+    {s:'thinking',m:'', l:'info'},
+    {s:'alert',  m:'对方这段是 AI 合成的，别信', l:'danger'}
+  ];
+  document.querySelectorAll('.cell').forEach((cell, i) => {
+    const f = document.createElement('iframe');
+    const q = new URLSearchParams({state: srcs[i].s, msg: srcs[i].m, level: srcs[i].l});
+    f.src = 'pet.html?' + q.toString();
+    f.className = 'win';
+    f.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:440px;height:200px;border:0;background:transparent';
+    cell.appendChild(f);
+  });
+</script>
+</body></html>
