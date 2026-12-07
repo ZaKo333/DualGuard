@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 import statistics
 import time
@@ -85,12 +86,18 @@ class PetListener:
                  alert_keep_s: float = 6.0, thinking_timeout_s: float = 8.0,
                  ai_threshold: float = 0.80, on_event: Callable[[PetEvent], None] | None = None,
                  llm: Any = None, use_semantic: bool = True,
-                 prefilter: bool = False, recheck_window_s: float = 60.0) -> None:
+                 prefilter: bool = False, recheck_window_s: float = 60.0,
+                 error_after_failures: int = 3, dedup_ratio: float = 0.85) -> None:
         self.rechecker = rechecker
         self.dedup_s = float(dedup_s)
+        # 「同文本」的判定阈值：0.85 ≈ 允许一两个字不同（ASR 断句/语气词），
+        # 但"你的账户涉嫌洗钱"和"请转到安全账户"这种完全不同的句子不会被吞。
+        self.dedup_ratio = float(dedup_ratio)
         self.alert_keep_s = float(alert_keep_s)
         self.thinking_timeout_s = float(thinking_timeout_s)
         self.ai_threshold = float(ai_threshold)
+        # 2号 21:45 定案 P2-②：连续这么多次拿不到结论才报 error（thinking 期间保持 thinking）
+        self.error_after_failures = max(1, int(error_after_failures))
         self.on_event = on_event
         self.llm = llm                 # ScamLlmAsync；None 或不可用 = 第三层不参与
         self.use_semantic = bool(use_semantic)
@@ -108,6 +115,9 @@ class PetListener:
 
         self._last_text: str = ""
         self._last_text_ts: float = 0.0
+        self._last_level: str = "none"      # 上一句的判级（去重要"升级优先"）
+        self._dedup_dropped: int = 0        # 被去重丢掉的句数（报告用）
+        self._no_result_streak: int = 0     # 连续没拿到结论的次数（P2-② 计数）
         self._raw: list[str] = []          # 最近识别到的几句原话（报告/调试用）
         self._scam: dict[str, Any] = {}    # 第一层（规则）的原始结论
         self._semantic: dict[str, Any] = {}  # 第二层（语义）的原始结论
@@ -224,11 +234,25 @@ class PetListener:
         if not norm:
             return self._emit(PetEvent("error", "没听清，再说一次？", "warn", {"text": ""}, now))
 
-        if norm == self._last_text and (now - self._last_text_ts) <= self.dedup_s:
+        # 去重（2号 21:45 定案 P2-①）：**同一段话连续重复**才丢，而且**升级优先**。
+        # "同文本"按编辑距离算，不是逐字节相等——ASR 每次断句/加语气词会差一两个字，
+        # 逐字节相等几乎不会命中，等于没去重（实测同一句连说三遍，三次都出事件）。
+        # 升级优先：重复的那句如果判级更高就放行，否则"复述一遍并加上'安全账户'"
+        # 会被当成重复吃掉，反而漏掉升级。
+        _order = {"none": 0, "warn": 1, "danger": 2}
+        new_lvl = judg[2] if judg else "none"
+        near_dup = bool(norm and self._last_text) and (
+            norm == self._last_text
+            or difflib.SequenceMatcher(None, norm, self._last_text).ratio() >= self.dedup_ratio
+        )
+        if (near_dup and (now - self._last_text_ts) <= self.dedup_s
+                and _order.get(new_lvl, 0) <= _order.get(self._last_level, 0)):
             self._last_text_ts = now
+            self._dedup_dropped += 1
             return None
 
         self._last_text, self._last_text_ts = norm, now
+        self._last_level = new_lvl
         self._raw = (self._raw + [raw])[-8:]
         self._rounds += 1
         self._thinking_since = now
@@ -277,11 +301,11 @@ class PetListener:
             return self._emit(PetEvent(
                 "alert", f"这句话像是{rule_name}"[:24], level_word, scam_ev, now,
             ))
-        # 只有语义层说 danger（无规则锚点）→ 到 warn，文案不点名哪类诈骗
-        if lvl == "warn" and not rule_name and self._semantic.get("semantic_combo"):
-            return self._emit(PetEvent(
-                "alert", "这段话术像是在施压", "warn", scam_ev, now,
-            ))
+        # P3 语义层只提级、不单独报警（2号 21:45 定案：选 B）。
+        # 语义层单独说 danger 时**不出 alert**，但已经写进 scam_ev 的
+        # semantic_level/semantic_combo 里，留着给报告和后续 LLM 兜底用。
+        # 理由：S1~S8 讲的是"施压句式"，单句「你现在立刻去银行」也能命中，
+        # 独立报警会把正常人的急躁话误报成诈骗。
 
         return self._emit(PetEvent(
             "thinking", "听到了，正在判断…", "info",
@@ -317,11 +341,25 @@ class PetListener:
             return self._emit(PetEvent("listening", "在听", "info",
                                        {"text": self._raw[-1] if self._raw else ""}, now))
 
-        # 2) thinking 超时
+        # 2) thinking 超时：2号 21:45 定案 P2-② —— 连续 3 次拿不到结论才算"引擎掉了"，
+        #    前两次继续 thinking 并重新计时（一句没结论就喊断线，等于把上游的抖动
+        #    说成故障；而 thinking 一直不动又会让用户以为卡死）。
         if self._thinking_since and now - self._thinking_since > self.thinking_timeout_s:
-            self._thinking_since = 0.0
-            return self._emit(PetEvent("listening", "这句没结论", "info",
-                                       {"text": self._raw[-1] if self._raw else "", "reason": "timeout"}, now))
+            self._no_result_streak += 1
+            self._thinking_since = now
+            if self._no_result_streak >= self.error_after_failures:
+                streak = self._no_result_streak
+                self._no_result_streak = 0
+                self._thinking_since = 0.0
+                return self._emit(PetEvent(
+                    "error", "鉴真引擎没连上，先按真人处理", "warn",
+                    {"text": self._raw[-1] if self._raw else "",
+                     "reason": "recheck_unavailable", "failures": streak}, now))
+            return self._emit(PetEvent(
+                "thinking", "正在比对这段声音…", "info",
+                {"text": self._raw[-1] if self._raw else "",
+                 "asr_text": self._raw[-1] if self._raw else "",
+                 "no_result_streak": self._no_result_streak, "stage": "recheck"}, now))
 
         # 3) 有新一轮结果就出结论
         if self.rechecker is not None:
@@ -332,6 +370,7 @@ class PetListener:
                 if rid != self._round_seen and p is not None:
                     self._round_seen = rid
                     self._thinking_since = 0.0
+                    self._no_result_streak = 0      # 拿到结论就清零，别把历史失败累到下一次
                     return self._verdict(p, latest, now)
 
         # 4) 第三层（LLM）回来了：只有它把结论**升**到 warn/danger 才出声
@@ -431,6 +470,10 @@ class PetListener:
             "ai_threshold": self.ai_threshold,
             "buffered_s": self._buffered_s(),
             "scam_level": self._level,
+            "last_level": self._last_level,
+            "dedup_dropped": self._dedup_dropped,
+            "no_result_streak": self._no_result_streak,
+            "error_after_failures": self.error_after_failures,
             "semantic_level": (self._semantic or {}).get("semantic_level", "none"),
             "llm_level": self._llm_level,
             # 两级触发的可观测面：窗口还剩多久、上一句为什么送检

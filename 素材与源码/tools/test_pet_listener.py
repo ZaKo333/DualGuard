@@ -116,12 +116,23 @@ def main() -> int:
     back = pl.poll(now=211.0)
     check("6 秒后回 listening", back is not None and back.status == "listening", str(back))
 
-    print("\n== thinking 超时 ==")
+    print("\n== thinking 超时（P2-②：连续 3 次才报 error）==")
     pl2 = PetListener(FakeRechecker(), thinking_timeout_s=8.0)
     pl2.note_utterance(FakeUtt(pcm, "没有结论的一句"), now=300.0)
     check("未超时无事件", pl2.poll(now=305.0) is None)
-    t = pl2.poll(now=309.0)
-    check("超时 → listening + 说明", t is not None and t.status == "listening" and t.evidence.get("reason") == "timeout")
+    t1 = pl2.poll(now=309.0)
+    check("第 1 次超时 → 仍 thinking（不喊断线）",
+          t1 is not None and t1.status == "thinking" and t1.evidence.get("no_result_streak") == 1,
+          str(t1 and (t1.status, t1.evidence)))
+    t2 = pl2.poll(now=318.0)
+    check("第 2 次超时 → 仍 thinking 且计数到 2",
+          t2 is not None and t2.status == "thinking" and t2.evidence.get("no_result_streak") == 2)
+    t3 = pl2.poll(now=327.0)
+    check("第 3 次超时 → error + 说明",
+          t3 is not None and t3.status == "error"
+          and t3.evidence.get("reason") == "recheck_unavailable"
+          and t3.message_level == "warn", str(t3 and (t3.status, t3.evidence)))
+    check("报完 error 计数归零，不连喷", pl2.snapshot()["no_result_streak"] == 0)
 
     print("\n== 没有复核器也不能崩 ==")
     pl3 = PetListener(None)
