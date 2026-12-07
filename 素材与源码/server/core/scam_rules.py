@@ -63,6 +63,10 @@ class RuleHit:
     combo_ok: bool = False
     strong_ok: bool = False        # 强信号（要素 ≥2）成立
     elements: list[str] = field(default_factory=list)   # 命中的要素名，诊断用
+    # 这条规则**本身**是不是强信号（配置里 `strong: true`）。
+    # 和 strong_ok 是两件事：strong 说的是规则的属性，strong_ok 说的是这次够不够要素。
+    # 上层要靠它决定"要不要给 60 秒累积留锚点"。
+    strong: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -72,6 +76,7 @@ class RuleHit:
             "combo_ok": self.combo_ok,
             "strong_ok": self.strong_ok,
             "elements": list(self.elements),
+            "strong": self.strong,
         }
 
 
@@ -163,7 +168,8 @@ def match(text: str, rules: list[Rule] | None = None) -> list[RuleHit]:
             and len(present & set(rule.strong_requires)) >= 2
         )
         hits.append(RuleHit(rule.rule_id, rule.name, matched, combo_ok,
-                            strong_ok, sorted(present & set(rule.strong_requires))))
+                            strong_ok, sorted(present & set(rule.strong_requires)),
+                            bool(rule.strong)))
     hits.sort(key=lambda h: (h.combo_ok, h.strong_ok, len(h.matched)), reverse=True)
     return hits
 

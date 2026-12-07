@@ -249,6 +249,76 @@ def main() -> int:
     check("两条计数各自记录", snap["streak_5xx"] == 0 and snap["streak_timeout"] == 2,
           f"5xx={snap['streak_5xx']} timeout={snap['streak_timeout']}")
 
+    print("\n== R1 的 60 秒累积兜底（2026-12-07 23:05 后半） ==")
+    # 真实话术是分句推进的：单看每句都不够三个要素，组合门永远开不了。
+    pl12 = PetListener(FakeRechecker(), accumulate_window_s=60.0)
+
+    s1 = pl12.note_utterance(Utt("我是市公安局的"), now=1300.0)
+    check("只有身份要素 → warn（不是 danger）",
+          s1 is not None and s1.evidence.get("scam_level") == "warn",
+          str(s1 and s1.evidence.get("scam_level")))
+    check("留了 R1 锚点", pl12._anchor_rule == "R1", pl12._anchor_rule)
+
+    s2 = pl12.note_utterance(Utt("你涉嫌洗钱"), now=1312.0)
+    check("12 秒后补上案件要素 → 升 danger",
+          s2 is not None and s2.evidence.get("scam_level") == "danger",
+          str(s2 and s2.evidence.get("scam_level")))
+    acc = (s2.evidence.get("accumulated") if s2 else None) or {}
+    # second 记的是"第二个信号是什么"。这里两句都是 R1，靠的是**要素推进**
+    # （身份先到、案件后到），所以 second 形如 "R1:case_claim"。
+    check("留痕：锚点规则/间隔/第二个信号",
+          acc.get("anchor_rule") == "R1"
+          and str(acc.get("second") or "").startswith("R1:")
+          and isinstance(acc.get("anchor_age_s"), float),
+          str(acc))
+
+    # 真正合格的"第二个信号"：另一条规则
+    pl13 = PetListener(FakeRechecker(), accumulate_window_s=60.0)
+    pl13.note_utterance(Utt("我是市公安局的"), now=1400.0)
+    s3 = pl13.note_utterance(Utt("您的快递异常，我们帮您理赔"), now=1420.0)
+    check("R1 锚点 + R2 客服 → danger",
+          s3 is not None and s3.evidence.get("scam_level") == "danger",
+          str(s3 and s3.evidence.get("scam_level")))
+    acc3 = (s3.evidence.get("accumulated") if s3 else None) or {}
+    check("second 记的是 R2", acc3.get("second") == "R2", str(acc3))
+
+    # 语义层也能当第二个信号（有规则锚点时才允许，仍符合 P3-B"语义不单独报警"）
+    pl14 = PetListener(FakeRechecker(), accumulate_window_s=60.0)
+    pl14.note_utterance(Utt("我是市公安局的"), now=1500.0)
+    s4 = pl14.note_utterance(Utt("不要告诉任何人，你点开这个链接"), now=1510.0)
+    check("R1 锚点 + 语义施压 → danger",
+          s4 is not None and s4.evidence.get("scam_level") == "danger",
+          str(s4 and s4.evidence.get("scam_level")))
+    check("second 记的是语义", str(((s4.evidence.get("accumulated") or {}).get("second"))
+                              ).startswith("semantic:"),
+          str((s4.evidence.get("accumulated") or {}).get("second")))
+
+    # 超出 60 秒 → 不升
+    pl15 = PetListener(FakeRechecker(), accumulate_window_s=60.0)
+    pl15.note_utterance(Utt("我是市公安局的"), now=1600.0)
+    s5 = pl15.note_utterance(Utt("您的快递异常，我们帮您理赔"), now=1662.0)
+    check("隔了 62 秒 → 不升（仍是 warn）",
+          s5 is not None and s5.evidence.get("scam_level") == "warn",
+          str(s5 and s5.evidence.get("scam_level")))
+
+    # 同一条 R1 反复说、没有别的信号 → 不升
+    pl16 = PetListener(FakeRechecker(), accumulate_window_s=60.0)
+    pl16.note_utterance(Utt("我是市公安局的"), now=1700.0)
+    s6 = pl16.note_utterance(Utt("我是市公安局的，你是哪位"), now=1705.0)
+    check("同一锚点重复（还只有身份）→ 不升",
+          s6 is not None and s6.evidence.get("scam_level") == "warn",
+          str(s6 and s6.evidence.get("scam_level")))
+
+    # 锚点不该被无限续命：同一规则重复命中不刷新时间戳
+    pl17 = PetListener(FakeRechecker(), accumulate_window_s=10.0)
+    pl17.note_utterance(Utt("我是市公安局的"), now=1800.0)
+    pl17.note_utterance(Utt("我是市公安局的"), now=1806.0)
+    check("重复命中不刷新锚点时间", pl17._anchor_ts == 1800.0, str(pl17._anchor_ts))
+    s7 = pl17.note_utterance(Utt("您的快递异常，我们帮您理赔"), now=1812.0)
+    check("窗口从第一次说起算（12s > 10s）→ 不升",
+          s7 is not None and s7.evidence.get("scam_level") == "warn",
+          str(s7 and s7.evidence.get("scam_level")))
+
     print()
     print(f"结果：{PASS} 通过 / {FAIL} 失败")
     return 0 if FAIL == 0 else 1

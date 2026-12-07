@@ -89,7 +89,8 @@ class PetListener:
                  llm: Any = None, use_semantic: bool = True,
                  prefilter: bool = False, recheck_window_s: float = 60.0,
                  error_after_failures: int = 3, dedup_ratio: float = 0.85,
-                 error_after_5xx: int = 3, error_after_timeout: int = 5) -> None:
+                 error_after_5xx: int = 3, error_after_timeout: int = 5,
+                 accumulate_window_s: float = 60.0) -> None:
         self.rechecker = rechecker
         self.dedup_s = float(dedup_s)
         # 「同文本」的判定阈值：0.85 ≈ 允许一两个字不同（ASR 断句/语气词），
@@ -116,6 +117,16 @@ class PetListener:
         # 因为"这句话是真人说的还是合成的"要听完一整段才有意义。
         self.prefilter = bool(prefilter)
         self.recheck_window_s = float(recheck_window_s)
+        # R1 的 60 秒累积兜底（2026-12-07 23:05）：强信号规则"要素不够"时留锚点，
+        # 窗口内出现第二个信号（别的规则 / 语义层）就升 danger。
+        # 真实话术是分句推进的：「我是市公安局的」→「你涉嫌洗钱」→「转到安全账户」，
+        # 单看每句都不够三个要素，只看组合门永远抓不到。
+        self.accumulate_window_s = float(accumulate_window_s)
+        self._anchor_rule: str = ""
+        self._anchor_ts: float = 0.0
+        # 布锚点那一刻已经见过的要素。后面同一规则再命中、但带来**新要素**时，
+        # 说明话术在往前推进（身份 → 案件 → 资金），这才是要抓的东西。
+        self._anchor_elements: set[str] = set()
         if self.llm is not None:
             try:
                 self.llm.start()
@@ -171,6 +182,68 @@ class PetListener:
         if groups:
             return "semantic:" + ",".join(groups)
         return "semantic:unknown"
+
+    def _accumulate(self, rule_id: str, lvl: str, now: float) -> dict:
+        """R1 的 60 秒累积兜底。返回 {}（没发生）或 {upgraded, anchor_rule, anchor_age_s, second}。
+
+        两个动作，顺序不能反：
+          1) **先判**当前这句能不能借锚点升级（此时锚点必须是"之前留下的"，
+             不能是这句刚建的——否则「我是市公安局的」自己就把自己升成 danger）；
+          2) **再布/续**锚点：强信号规则命中但要素不够时记下来。
+
+        "第二个信号"必须与锚点**不同源**：别的规则命中，或语义层命中。
+        同一条 R1 反复说（还是只有身份）不算——那只是一个人重复自我介绍。
+        """
+        win = max(1.0, self.accumulate_window_s)
+        alive = bool(self._anchor_rule) and (now - self._anchor_ts) <= win
+        hits = list(self._scam.get("hits") or [])
+
+        second = ""
+        if alive:
+            for h in hits:
+                rid = str(h.get("rule_id") or "")
+                if rid and rid != self._anchor_rule:
+                    second = rid
+                    break
+            if not second:
+                # 同一句强信号规则**要素变多**也算第二个信号。
+                # 这是真实话术的形态：「我是市公安局的」（身份）→「你涉嫌洗钱」（案件），
+                # 两句都只命中 R1，但要素在往前推。只看"规则 id 不同"会漏掉这种推进。
+                for h in hits:
+                    if str(h.get("rule_id") or "") != self._anchor_rule:
+                        continue
+                    cur = set(str(x) for x in (h.get("elements") or []))
+                    grew = cur - self._anchor_elements
+                    if grew:
+                        second = f"{self._anchor_rule}:" + "+".join(sorted(grew))
+                    break
+            if not second:
+                sem_lvl = str(self._semantic.get("semantic_level") or "none")
+                if sem_lvl in ("warn", "danger"):
+                    feats = [str(x) for x in (self._semantic.get("semantic_combo")
+                                              or self._semantic.get("semantic_groups")
+                                              or [])]
+                    second = "semantic:" + ("+".join(feats[:2]) if feats else "hit")
+
+        out: dict = {}
+        if alive and second and lvl != "danger":
+            out = {
+                "upgraded": True,
+                "anchor_rule": self._anchor_rule,
+                "anchor_age_s": round(now - self._anchor_ts, 1),
+                "second": second,
+            }
+
+        # 布/续锚点。同一规则重复命中**不刷新时间戳**——窗口应该从第一次说起算，
+        # 否则一个人慢慢说上五分钟，锚点会被无限续命。
+        for h in hits:
+            if h.get("strong") and not h.get("strong_ok"):
+                rid = str(h.get("rule_id") or "")
+                if not alive or rid != self._anchor_rule:
+                    self._anchor_rule, self._anchor_ts = rid, now
+                    self._anchor_elements = set(str(x) for x in (h.get("elements") or []))
+                break
+        return out
 
     def _judge(self, raw: str) -> tuple[dict, dict, str, list[str]]:
         """一次判级，返回 (规则结论, 语义结论, 合成级, 依据)。
@@ -287,6 +360,15 @@ class PetListener:
         lvl = self._level
         rule_id = str(self._scam.get("scam_rule") or "")
         rule_name = str(self._scam.get("scam_name") or "")
+        # R1 的 60 秒累积兜底（2号 2026-12-07 23:05 建议里的另一半）。
+        # 要素组合门解决的是"一句话里三要素齐不齐"，但真实话术是**分句推进**的：
+        # 「我是市公安局的」（只有身份）→ 隔两句 →「你涉嫌洗钱」（只有案件）→
+        # 「转到安全账户」。单看每句都只有 1~2 个要素，组合门永远开不了。
+        # 所以再加一条时间窗：强信号规则**没够要素**时留一个锚点，60 秒内出现
+        # 任何一个"第二个信号"（别的规则命中，或语义层命中），就升 danger。
+        accum = self._accumulate(rule_id, lvl, now)
+        if accum.get("upgraded"):
+            lvl = "danger"
         scam_ev = {
             "text": raw,
             "asr_text": raw,
@@ -305,6 +387,12 @@ class PetListener:
             "recheck_armed": self._feed.get("armed_before", False),
             "recheck_fed": self._feed.get("fed", False),
         }
+        if accum:                                  # 只有真发生了才写，别污染常规路径
+            scam_ev["accumulated"] = accum
+            if accum.get("upgraded"):
+                scam_ev["level_why"] = list(scam_ev.get("level_why") or []) + [
+                    f"{accum['anchor_rule']} 锚点 + {accum['second']} → danger（60 秒内累积）"
+                ]
         # 前两层没到 danger 才问 LLM（第三层只兜底，不抢活）
         if lvl != "danger" and self.llm is not None and getattr(self.llm, "available", False):
             try:
