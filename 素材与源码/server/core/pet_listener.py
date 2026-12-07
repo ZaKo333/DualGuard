@@ -122,9 +122,32 @@ class PetListener:
         self._rounds: int = 0
         self._recheck_until: float = 0.0   # 危险词触发后的鉴真窗口（prefilter 模式用）
         self._judge_cache: tuple[str, dict, dict, str, list] | None = None
+        self._feed: dict[str, Any] = {}    # 本句的送检留痕（fed / armed_before / in_window_s / trigger_rule）
 
     # ------------------------------------------------------------------ 输入
     # ---- 文本判级（规则 + 语义） -------------------------------------
+    def _trigger_rule(self, judg: tuple[dict, dict, str, list[str]] | None) -> str:
+        """这一句"为什么"打开鉴真：规则 id 优先，其次语义组。
+
+        返回空串表示"没命中，只是恰好还在窗口里"——录屏时这两种要能分开，
+        否则看不出"是这一句触发的"还是"还在上一句开的窗口里"。
+        """
+        if judg is None:
+            return ""
+        scam, semantic, level, _why = judg
+        if level == "none":
+            return ""
+        rid = str(scam.get("scam_rule") or "")
+        if rid:
+            return rid
+        combo = [str(x) for x in (semantic.get("semantic_combo") or [])]
+        if combo:
+            return "semantic:" + "+".join(combo)
+        groups = [str(x) for x in (semantic.get("semantic_groups") or [])]
+        if groups:
+            return "semantic:" + ",".join(groups)
+        return "semantic:unknown"
+
     def _judge(self, raw: str) -> tuple[dict, dict, str, list[str]]:
         """一次判级，返回 (规则结论, 语义结论, 合成级, 依据)。
 
@@ -171,6 +194,10 @@ class PetListener:
 
         # 先判文本（毫秒级、纯本地），再决定要不要开鉴真。
         judg = self._judge_cached(raw) if norm else None
+        # 「为什么送检」要留痕：2号 20:40 要求每句带 trigger_rule + in_window_s，
+        # 否则录屏只看得到"球变红了"，说不清是哪条规则触发的。
+        trigger_rule = self._trigger_rule(judg)
+        armed_before = now < self._recheck_until
 
         pcm = getattr(utterance, "pcm", None)
         if self.prefilter:
@@ -181,6 +208,12 @@ class PetListener:
             feed = bool(norm) and now < self._recheck_until
         else:
             feed = True          # 旧行为：每句都喂，复核器自己攒缓冲
+        self._feed = {
+            "fed": bool(feed),
+            "armed_before": bool(armed_before),
+            "in_window_s": round(max(0.0, self._recheck_until - now), 1),
+            "trigger_rule": trigger_rule,
+        }
         if feed and self.rechecker is not None and pcm is not None and getattr(pcm, "size", 0):
             try:
                 self.rechecker.feed(pcm.tobytes())
@@ -221,6 +254,11 @@ class PetListener:
             "semantic_combo": self._semantic.get("semantic_combo", []),
             "level_why": list(self._level_why),
             "rounds": self._rounds,
+            # 送检留痕（2号 20:40 要求）：这一句为什么进了第二级、当时窗口还剩多久
+            "trigger_rule": self._feed.get("trigger_rule", ""),
+            "in_window_s": self._feed.get("in_window_s", 0.0),
+            "recheck_armed": self._feed.get("armed_before", False),
+            "recheck_fed": self._feed.get("fed", False),
         }
         # 前两层没到 danger 才问 LLM（第三层只兜底，不抢活）
         if lvl != "danger" and self.llm is not None and getattr(self.llm, "available", False):
@@ -395,6 +433,10 @@ class PetListener:
             "scam_level": self._level,
             "semantic_level": (self._semantic or {}).get("semantic_level", "none"),
             "llm_level": self._llm_level,
+            # 两级触发的可观测面：窗口还剩多久、上一句为什么送检
+            "prefilter": self.prefilter,
+            "recheck_until": round(self._recheck_until, 3),
+            "feed": dict(self._feed),
             "llm": (self.llm.snapshot() if self.llm is not None and hasattr(self.llm, "snapshot")
                     else (self.llm.judge.snapshot() if self.llm is not None and getattr(self.llm, "judge", None) else None)),
         }

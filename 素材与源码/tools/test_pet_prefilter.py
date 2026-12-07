@@ -108,6 +108,33 @@ def main() -> int:
     pl2.note_utterance(FakeUtt(), text=NORMAL + "x", now=t + 1)
     check(rk2.feeds == 2, "每句都喂")
 
+    # ---- 送检留痕（2号 20:40 要求 trigger_rule + in_window_s）---------
+    print("evidence 留痕：命中句要有 trigger_rule 与窗口剩余")
+    pl3, rk3 = listener(True)
+    ev0 = pl3.note_utterance(FakeUtt(), text=NORMAL, now=t)
+    check(ev0.evidence.get("recheck_fed") is False, "普通句标记未送检")
+    check(ev0.evidence.get("trigger_rule") == "", "普通句 trigger_rule 为空")
+    ev1 = pl3.note_utterance(FakeUtt(), text=DANGER, now=t + 1)
+    check(ev1.evidence.get("trigger_rule") == "R1", "命中句带规则 id（R1 冒充公检法）")
+    check(ev1.evidence.get("recheck_fed") is True, "命中句标记已送检")
+    check(ev1.evidence.get("in_window_s") == 60.0, "命中句窗口刚开（60s）")
+    check(ev1.evidence.get("recheck_armed") is False, "命中句之前不在窗口内")
+
+    print("evidence 留痕：窗口内的普通句要有剩余秒数但不能有 trigger_rule")
+    ev2 = pl3.note_utterance(FakeUtt(), text="外面下雨了记得带伞", now=t + 20)
+    check(ev2.evidence.get("recheck_fed") is True, "窗口内普通句仍送检")
+    check(ev2.evidence.get("trigger_rule") == "", "普通句不带触发规则（区分被这句触发/还在窗口里）")
+    check(39.0 <= float(ev2.evidence.get("in_window_s", 0)) <= 41.0,
+          f"窗口剩余约 40s（实际 {ev2.evidence.get('in_window_s')}）")
+    check(ev2.evidence.get("recheck_armed") is True, "窗口内普通句 armed=True")
+
+    print("evidence 留痕：窗口外普通句四个字段都要干净")
+    ev3 = pl3.note_utterance(FakeUtt(), text="外面下雨了记得带伞x", now=t + 61)
+    check(ev3.evidence.get("recheck_fed") is False, "窗口外不送检")
+    check(ev3.evidence.get("trigger_rule") == "", "窗口外无触发规则")
+    check(ev3.evidence.get("in_window_s") == 0.0, "窗口外剩余 0")
+    check(ev3.evidence.get("recheck_armed") is False, "窗口外 armed=False")
+
     print()
     if _fails:
         print(f"❌ {len(_fails)}/{_checks} 失败：{_fails}")
