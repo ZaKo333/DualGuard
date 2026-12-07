@@ -155,7 +155,7 @@ class Svc:
         assert self.proc and self.proc.stdout
         for raw in iter(self.proc.stdout.readline, b""):
             # 上游/uvicorn 都写 UTF-8；某些 Windows 库会吐 GBK。先按 UTF-8 解，
-            # 解不动再退 GBK——顺序反了中文日志会变成"鈫� 閴存潈澶辫触"这种乱码。
+            # 解不动再退 GBK——顺序反了中文日志会变成"鎵 閴存潈澶辫触"这种乱码。
             try:
                 line = raw.decode("utf-8").rstrip("\r\n")
             except UnicodeDecodeError:
