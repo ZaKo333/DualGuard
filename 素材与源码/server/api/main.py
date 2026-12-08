@@ -362,7 +362,8 @@ async def _require_token(request: Request, call_next):
     # 只放 GET，且限定这两个精确路径——不给 /api/* 整体开口子。
     # 2号 2026-12-08 19:25 补：/api/qa/* 是防骗知识库门面（固定答案 + 公开法条，
     # 不调模型、不含任何密钥），页面首屏就要读；要令牌等于演示时必然 401。
-    # 只放这三个精确路径，POST 也只放 agent。
+    # 白名单是**精确路径**：GET 五个（stats / kb / pet-settings / qa-health / qa-suggestions），
+    # POST 只放 agent；其余 /api/* 一律要令牌。
     if request.method == "GET" and path in (
             "/api/stats", "/api/kb", "/api/pet/settings",
             "/api/qa/health", "/api/qa/suggestions"):
