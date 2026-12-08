@@ -117,30 +117,43 @@ class Report:
 # ── 单个文件 ────────────────────────────────────────────────────────────
 
 def scan_bytes(raw: bytes, path: str) -> list[Finding]:
-    """按字节找控制字符，再按文本找替换符与吃字。"""
+    """按字节找控制字符，再按文本找替换符与吃字。
+
+    带 BOM 的 UTF-16/UTF-8 文件要先按 BOM 解码：UTF-16 的每个 ASCII 字符后跟一个
+    NUL 字节，若按 UTF-8 逐字节扫，会把整篇正文误报成控制字符。
+    """
     out: list[Finding] = []
 
+    # 0) BOM 判定：UTF-16 走解码后扫，其余按字节扫
+    encoding = None
+    if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
+        encoding = "utf-16"
+    elif raw.startswith(b"\xef\xbb\xbf"):
+        encoding = "utf-8-sig"
+
     # 1) 控制字符：逐字节定位（不依赖解码是否成功）
-    line, col = 1, 1
-    for i, b in enumerate(raw):
-        if b == 0x0A:
-            line, col = line + 1, 1
-            continue
-        if b in CTRL_CHARS:
-            name = CTRL_NAMES.get(b, f"0x{b:02x}")
-            ctx = raw[max(0, i - 24): i + 24].decode("utf-8", "replace")
-            ctx = ctx.replace("\n", "\\n").replace("\r", "\\r")
-            out.append(Finding("FAIL", "ctrl", path, line, col,
-                               f"{name}(0x{b:02x}) 偏移 {i}  上下文: {ctx!r}"))
-        col += 1
+    if encoding is None:
+        line, col = 1, 1
+        for i, b in enumerate(raw):
+            if b == 0x0A:
+                line, col = line + 1, 1
+                continue
+            if b in CTRL_CHARS:
+                name = CTRL_NAMES.get(b, f"0x{b:02x}")
+                ctx = raw[max(0, i - 24): i + 24].decode("utf-8", "replace")
+                ctx = ctx.replace("\n", "\\n").replace("\r", "\\r")
+                out.append(Finding("FAIL", "ctrl", path, line, col,
+                                   f"{name}(0x{b:02x}) 偏移 {i}  上下文: {ctx!r}"))
+            col += 1
 
     # 2) 文本层：替换符 / 乱码串 / 吃字
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode(encoding or "utf-8")
     except UnicodeDecodeError as e:
-        out.append(Finding("FAIL", "decode", path, 0, 0,
-                           f"不是合法 UTF-8：{e}（可能被 GBK 写过）"))
-        text = raw.decode("utf-8", "replace")
+        if encoding is None:
+            out.append(Finding("FAIL", "decode", path, 0, 0,
+                               f"不是合法 UTF-8：{e}（可能被 GBK 写过）"))
+        text = raw.decode(encoding or "utf-8", "replace")
 
     for m in re.finditer("\ufffd", text):
         ln, cl = _pos(text, m.start())
@@ -207,6 +220,19 @@ def run(paths: list[str], exts: set[str], max_mb: float, report: Report) -> None
 
 # ── 输出 ────────────────────────────────────────────────────────────────
 
+def _p(text: str) -> None:
+    """按控制台编码安全打印。
+
+    Windows 控制台常见 GBK（cp936），里面没有 ✘ / ✔ / … 这些符号，直接 print
+    会抛 UnicodeEncodeError 把整次扫描打断——2026-12-08 19:20 就踩过一次。
+    """
+    enc = (sys.stdout.encoding or "utf-8")
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        print(text.encode(enc, "replace").decode(enc, "replace"))
+
+
 def print_human(report: Report, quiet: bool, per_file: int = 8) -> None:
     """按文件分组输出。一个文件命中几百处时不刷屏，只列前 per_file 条。"""
     by_path: dict[str, list[Finding]] = {}
@@ -219,16 +245,16 @@ def print_human(report: Report, quiet: bool, per_file: int = 8) -> None:
         items = by_path[path]
         fails = sum(1 for f in items if f.level == "FAIL")
         warns = len(items) - fails
-        print(f"\n{path}  （FAIL {fails}，WARN {warns}）")
+        _p(f"\n{path}  （FAIL {fails}，WARN {warns}）")
         for f in items[:per_file]:
             loc = f":{f.line}:{f.column}" if f.line else ""
             mark = "✘" if f.level == "FAIL" else "!"
-            print(f"  {mark} {loc}  {f.detail}")
+            _p(f"  {mark} {loc}  {f.detail}")
         if len(items) > per_file:
-            print(f"  … 还有 {len(items) - per_file} 处（看全量加 --json）")
+            _p(f"  … 还有 {len(items) - per_file} 处（看全量加 --json）")
 
-    print()
-    print(f"扫描 {report.scanned} 个文件，跳过 {report.skipped} 个；"
+    _p('')
+    _p(f"扫描 {report.scanned} 个文件，跳过 {report.skipped} 个；"
           f"FAIL {len(report.fails)}，WARN {len(report.warns)}")
     if not report.fails:
         print("结论：没有控制字符、没有编码替换符。" +
