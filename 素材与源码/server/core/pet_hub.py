@@ -26,7 +26,11 @@ import time
 from collections import deque
 from typing import Any, Callable
 
-STALE_S = 30.0
+# 2026-12-08 11:05 2号 拍板：30 → 60 秒。
+# 理由（他的原话）：演示时"球自己变灰"比"回包晚 30 秒"更难解释。
+# 代价：桌宠真的死掉时，球会红/黄多挂 30 秒才回待机 —— 演示场景里这个代价可以接受，
+# 生产场景要改回来（那时"及时回落"比"少闪一下"重要）。
+STALE_S = 60.0
 HISTORY = 50
 
 VALID_STATUS = ("idle", "listening", "thinking", "alert", "educate", "error")
