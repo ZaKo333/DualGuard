@@ -345,7 +345,9 @@ $manifest = [ordered]@{
     assets  = $assets
 }
 $manifestPath = Join-Path $OutDir 'MANIFEST.json'
-$manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+# PS 5.1 的 Set-Content -Encoding UTF8 会写 BOM，JSON 带 BOM 会让严格解析器报错
+# （3号 解析 MANIFEST 时踩过），这里显式用无 BOM 的 UTF8
+[System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
 Say "MANIFEST.json" 'ok'
 
 # SHA256SUMS.txt：和 sha256sum 同格式，别人也能用 certutil/git bash 自校验
