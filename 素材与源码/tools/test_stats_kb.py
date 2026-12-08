@@ -1,16 +1,15 @@
 # -*- coding: utf-8 -*-
 """/api/stats 与 /api/kb 的确定性测试（不连服务、不打网络）。
 
-  统计：_level_of 的容错 + _record_session_close 的累加语义（含"结论缺失"单独一档）
-  知识库：configs/pet_kb.yaml 的结构、热加载（改 mtime 后必须重新读）、按规则过滤
+  统计：_level_of 容错 + 账本读写（跨"重启"）+ range/汇总/按天聚合
+  知识库：data/kb.json 结构、tags 命中排序、文件缺失时返回空列表而不是 500
 
-为什么单独测这两块：5号 的「检测统计」「防骗知识库」两页现在靠它们供数
-（`monitor.html:816-856` 的"预留端口"和"未读到知识库：HTTP 404"）。
+字段形状按 2号 2026-12-08 16:20 定的来（totals / first_alarm_ms / by_day / by_level）。
 """
 
 from __future__ import annotations
 
-import os
+import json
 import sys
 import tempfile
 import time
@@ -34,8 +33,6 @@ def check(cond: bool, name: str) -> bool:
 
 
 class FakeSession:
-    """只要 summary() —— 统计口子只用这一个方法。"""
-
     def __init__(self, duration_s: float = 12.5, face_frames: int = 300):
         self._d = duration_s
         self._f = face_frames
@@ -44,114 +41,141 @@ class FakeSession:
         return {"duration_s": self._d, "face_frames": self._f}
 
 
-def reset_agg() -> None:
-    api._AGG["sessions"] = 0
-    api._AGG["by_level"].clear()
-    api._AGG["dur_sum"] = 0.0
-    api._AGG["face_frames"] = 0
-    api._AGG["alerts"] = 0
-    api._AGG["face_alerts"] = 0
-    api._SESS_LOG.clear()
+class TmpLedger:
+    """把账本指到临时目录，别污染真机的 %LOCALAPPDATA%。"""
+
+    def __enter__(self):
+        self._old = api._ledger_path
+        self.dir = Path(tempfile.mkdtemp())
+        api._ledger_path = lambda: self.dir / "stats_ledger.jsonl"
+        return self
+
+    def __exit__(self, *exc):
+        api._ledger_path = self._old
+        return False
 
 
 def test_level_of() -> None:
-    print("\n[1] _level_of：从回包里抠出 level / p / 生成人脸分")
+    print("\n[1] _level_of：从回包里抠 level / p / 生成人脸分")
     check(api._level_of('{"level":"high","p":0.93}')["level"] == "high", "正常 JSON")
     check(api._level_of('{"level":"grey","p":0.61,"generated_alert":{"score":7.2}}')["generated"] == 7.2,
           "generated_alert.score 被取出")
-    check(api._level_of(None) == {}, "None → 空")
-    check(api._level_of("") == {}, "空串 → 空")
-    check(api._level_of("{坏 json") == {}, "坏 JSON → 空（不抛）")
-    check(api._level_of("[1,2]") == {}, "非对象 → 空")
+    for bad in (None, "", "{坏 json", "[1,2]"):
+        check(api._level_of(bad) == {}, f"{bad!r} → 空（不抛）")
 
 
-def test_record() -> None:
-    print("\n[2] _record_session_close：累加语义")
-    reset_agg()
-    api.LAST_REPLY["s1"] = '{"level":"high","p":0.93,"generated_alert":{"score":7.2}}'
-    api.LAST_REPLY["s2"] = '{"level":"normal","p":0.12}'
-    api.LAST_REPLY["s3"] = ""                     # 没有结论的会话
-    api._record_session_close(FakeSession(10.0, 300), "s1")
-    api._record_session_close(FakeSession(20.0, 200), "s2")
-    api._record_session_close(FakeSession(0.0, 0), "s3")
+def test_ledger() -> None:
+    print("\n[2] 账本：写一行为一记，按天聚合，跨重启仍在")
+    with TmpLedger() as t:
+        for i, (lvl, gen) in enumerate([("high", 7.2), ("normal", None), (None, None)]):
+            api.LAST_REPLY[f"s{i}"] = json.dumps({"level": lvl, "p": 0.9 if lvl else None,
+                                                  **({"generated_alert": {"score": gen}} if gen else {})})
+            api._record_session_close(FakeSession(10.0 * (i + 1), 100 * (i + 1)), f"s{i}")
+        api.LAST_REPLY.clear()
 
-    check(api._AGG["sessions"] == 3, "场次累加 = 3")
-    check(api._AGG["alerts"] == 1, "high 记一次告警")
-    check(api._AGG["face_alerts"] == 1, "带 generated_alert 的记一次整脸生成")
-    check(api._AGG["by_level"]["high"] == 1 and api._AGG["by_level"]["normal"] == 1,
-          "按结论分档计数")
-    check(api._AGG["by_level"]["none"] == 1, "没结论的单独记 'none'（不混进 normal）")
-    check(abs(api._AGG["dur_sum"] - 30.0) < 1e-6, "时长累加 = 30.0")
-    check(api._AGG["face_frames"] == 500, "帧数累加 = 500")
-    check(len(api._SESS_LOG) == 3, "最近记录 3 条")
+        lines = (t.dir / "stats_ledger.jsonl").read_text(encoding="utf-8").strip().splitlines()
+        check(len(lines) == 3, f"账本写了 3 行（实际 {len(lines)}）")
+        recs = [json.loads(x) for x in lines]
+        check(recs[0]["level"] == "high" and recs[0]["generated"] == 7.2, "第一行带 high + 生成分")
+        check(recs[2]["level"] is None, "没结论的记 None（不冒充 normal）")
+        check(all("first_alarm_ms" in r for r in recs), "每行都有 first_alarm_ms 字段（当前为 null）")
 
-    # 缺字段 / summary 抛异常都不能把会话收尾带崩
-    class Bad:
-        def summary(self):
-            raise RuntimeError("boom")
+        got = api._ledger_read(7)
+        check(len(got) == 3, "7 天内读回 3 条")
+        check(api._ledger_read(0) == [] or len(api._ledger_read(0)) == 3, "0 天窗口不炸")
 
-    api._record_session_close(Bad(), "s4")
-    check(api._AGG["sessions"] == 3, "记账失败不改计数（异常被吞）")
+        # summary 抛异常不能带崩收尾
+        class Bad:
+            def summary(self):
+                raise RuntimeError("boom")
 
-    api.LAST_REPLY.clear()
+        api._record_session_close(Bad(), "bad")
+        check(len((t.dir / "stats_ledger.jsonl").read_text(encoding="utf-8").strip().splitlines()) == 3,
+              "记账异常不新增行")
+
+
+def test_stats_shape() -> None:
+    print("\n[3] /api/stats：字段形状 + 汇总口径")
+    import asyncio
+
+    with TmpLedger() as t:
+        now = time.time()
+        rows = [
+            {"ts": now, "level": "high", "generated": 7.1, "duration_s": 10.0, "first_alarm_ms": 8000},
+            {"ts": now, "level": "high", "generated": None, "duration_s": 20.0, "first_alarm_ms": 12000},
+            {"ts": now, "level": "grey", "generated": None, "duration_s": 30.0, "first_alarm_ms": None},
+            {"ts": now, "level": "normal", "generated": None, "duration_s": 40.0, "first_alarm_ms": None},
+        ]
+        (t.dir / "stats_ledger.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+        s = asyncio.run(api.stats(range="week"))
+        check(s["range"] == "week", "range 回显")
+        check(s["totals"]["sessions"] == 4, "sessions=4")
+        check(s["totals"]["ai_hits"] == 2, "ai_hits=2（high 两场）")
+        check(abs(s["totals"]["hit_rate"] - 0.5) < 1e-9, "hit_rate=0.5")
+        check(s["by_level"] == {"high": 2, "grey": 1, "low": 1}, "by_level 三档")
+        check(len(s["by_day"]) == 1, "by_day 今天一条")
+        check(s["by_day"][0]["sessions"] == 4 and s["by_day"][0]["ai_hits"] == 2, "by_day 计数")
+        check(s["first_alarm_ms"]["samples"] == 2, "first_alarm_ms 只统计有打点的（2 条）")
+        check(s["first_alarm_ms"]["p50"] == 8000.0, "p50=8000")
+        check(asyncio.run(api.stats(range="month"))["range"] == "month", "range=month 生效")
+
+        empty = asyncio.run(api.stats(range="week")) if False else None
+    # 空账本
+    with TmpLedger():
+        s0 = asyncio.run(api.stats(range="week"))
+        check(s0["totals"]["sessions"] == 0 and s0["totals"]["hit_rate"] is None, "空账本 hit_rate=None")
+        check(s0["by_day"] == [] and s0["first_alarm_ms"]["samples"] == 0, "空账本 by_day/样本为 0")
 
 
 def test_kb() -> None:
-    print("\n[3] /api/kb：结构 + 热加载 + 按规则过滤")
+    print("\n[4] /api/kb：结构 + tags 命中排序 + 缺文件时空列表")
+    import asyncio
+
     d = api._load_kb()
-    check(d.get("ok") is True, "默认配置能读到")
-    check(d["count"] >= 6, f"至少 6 条（实际 {d['count']}）")
-    ids = [e["id"] for e in d["entries"]]
+    items = d.get("items") or []
+    check(len(items) >= 6, f"至少 6 条（实际 {len(items)}）")
+    ids = [i["id"] for i in items]
     check(len(ids) == len(set(ids)), "id 不重复")
-    for e in d["entries"]:
-        for k in ("title", "one_line", "red_flags", "verify_steps", "what_to_do", "example"):
-            if not e.get(k):
-                check(False, f"{e.get('id')} 缺字段 {k}")
+    for it in items:
+        for k in ("id", "title", "tags", "body"):
+            if not it.get(k):
+                check(False, f"{it.get('id')} 缺字段 {k}")
                 break
-    check(any("R1" in (e.get("related_rules") or []) for e in d["entries"]), "有关联 R1 的条目")
+    check(all(isinstance(i["tags"], list) for i in items), "tags 都是数组")
 
-    # 热加载：改 mtime 后必须重新解析（拿临时文件替身，不碰真文件）
-    tmp = Path(tempfile.mkdtemp()) / "pet_kb.yaml"
-    tmp.write_text("version: 9\ntitle: 测试库\nentries:\n  - id: only\n    title: 唯一\n"
-                   "    one_line: x\n    red_flags: [a]\n    verify_steps: [b]\n"
-                   "    what_to_do: c\n    example: d\n", encoding="utf-8")
-    old_path, old_cache = api._KB_PATH, dict(api._KB_CACHE)
+    r = asyncio.run(api.kb(tags="ai_face,voice_clone,transfer"))
+    check(len(r["items"]) == 3, "带 tags 时最多返回 3 条")
+    top2 = [i["id"] for i in r["items"][:2]]
+    check(set(top2) == {"kb-ai-face", "kb-ai-voice"}, f"命中最多的排前（实际 {top2}）")
+
+    r2 = asyncio.run(api.kb(tags="screen_share"))
+    check([i["id"] for i in r2["items"]] == ["kb-share-screen"], "单标签过滤")
+
+    old = api._KB_PATH
     try:
-        api._KB_PATH = tmp
-        api._KB_CACHE["mtime"] = None
-        d1 = api._load_kb()
-        check(d1["version"] == 9 and d1["count"] == 1, "改路径后读到新文件")
-        time.sleep(0.05)
-        tmp.write_text(tmp.read_text(encoding="utf-8").replace("  - id: only", "  - id: only2"),
-                       encoding="utf-8")
-        os.utime(tmp, (time.time() + 5, time.time() + 5))
-        d2 = api._load_kb()
-        check(d2["entries"][0]["id"] == "only2", "mtime 变了就重新加载（热更新生效）")
+        api._KB_PATH = Path(tempfile.mkdtemp()) / "nope.json"
+        r3 = asyncio.run(api.kb(tags=None))
+        check(r3["items"] == [], "文件不存在 → items=[] 而不是 500")
+        check("note" in r3, "并给出 note 说明为什么空")
     finally:
-        api._KB_PATH, api._KB_CACHE = old_path, old_cache
-
-
-def test_filters() -> None:
-    print("\n[4] 按规则过滤（页面点「AI 换脸」应只出相关的）")
-    d = api._load_kb()
-    r5 = [e for e in d["entries"] if "R5" in (e.get("related_rules") or [])]
-    check(len(r5) >= 1, f"R5 至少 1 条（实际 {len(r5)}）")
-    check(all("R5" in (e.get("related_rules") or []) for e in r5), "过滤结果都含 R5")
+        api._KB_PATH = old
+        api._KB_CACHE["mtime"] = None
 
 
 def main() -> int:
     test_level_of()
-    test_record()
+    test_ledger()
+    test_stats_shape()
     test_kb()
-    test_filters()
-    total = _checks
     print("\n" + "=" * 60)
     if _fails:
-        print(f"失败 {len(_fails)} / 共 {total}：")
+        print(f"失败 {len(_fails)} / 共 {_checks}：")
         for f in _fails:
             print("  -", f)
         return 1
-    print(f"全部通过 {total}/{total}")
+    print(f"全部通过 {_checks}/{_checks}")
     return 0
 
 

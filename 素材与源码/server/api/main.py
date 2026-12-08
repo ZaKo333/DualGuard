@@ -346,6 +346,10 @@ async def _require_token(request: Request, call_next):
     # 预检本身不含数据、也不执行任何逻辑，放行没有风险。
     if request.method == "OPTIONS":
         return await call_next(request)
+    # 2号 2026-12-08 16:20 拍板：/api/stats 与 /api/kb 是**只读、免 token**。
+    # 只放 GET，且限定这两个精确路径——不给 /api/* 整体开口子。
+    if request.method == "GET" and path in ("/api/stats", "/api/kb"):
+        return await call_next(request)
     if path.startswith("/api/") and _token_of(request.headers) != TOKEN:
         return JSONResponse(
             {"ok": False, "code": "UNAUTHORIZED", "msg": "缺少或错误的令牌",
@@ -546,17 +550,6 @@ async def sessions() -> dict:
 # 统计口子的取法（老实说）：会话结束时从最后一条 reply 里取 level/p 累加，
 # 进程重启即归零——所以返回里带 `since`，页面写「自服务启动以来」就不会说假话。
 # 不落盘是有意的：这是演示指标，不是账本；要 7 天趋势得另开账本（见 doc 46 的"未做"）。
-_AGG = {
-    "sessions": 0,
-    "by_level": defaultdict(int),   # normal / grey / high / None(未出结论)
-    "dur_sum": 0.0,
-    "face_frames": 0,
-    "alerts": 0,                    # level == high 的场次
-    "face_alerts": 0,               # 命中整脸生成的场次
-}
-_SESS_LOG: deque[dict] = deque(maxlen=200)   # 最近 200 场，给"最近记录"用
-
-
 def _level_of(text: str | None) -> dict:
     """从一条 score 回包里取 level / p / generated_alert。坏数据一律当空。"""
     try:
@@ -577,96 +570,167 @@ def _level_of(text: str | None) -> dict:
 
 
 def _record_session_close(ses, sid: str) -> None:
-    """会话关闭时记一笔（统计 + 最近记录）。失败不能影响收尾。"""
+    """会话关闭时往账本写一行（只写账本，不攒内存计数）。失败不能影响收尾。"""
     try:
         snap = dict(ses.summary())
         last = _level_of(LAST_REPLY.get(sid))
-        level = last.get("level")
-        p = last.get("p")
-        dur = float(snap.get("duration_s") or 0.0)
-
-        _AGG["sessions"] += 1
-        _AGG["by_level"][level or "none"] += 1
-        _AGG["dur_sum"] += dur
-        _AGG["face_frames"] += int(snap.get("face_frames") or 0)
-        if level == "high":
-            _AGG["alerts"] += 1
-        if last.get("generated") is not None:
-            _AGG["face_alerts"] += 1
-
-        _SESS_LOG.append({
-            "t": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        _ledger_append({
+            "ts": round(time.time(), 3),
             "sid": sid,
-            "level": level,
-            "p": p,
-            "duration_s": round(dur, 1),
+            "level": last.get("level"),
+            "p": last.get("p"),
+            "duration_s": round(float(snap.get("duration_s") or 0.0), 1),
             "face_frames": int(snap.get("face_frames") or 0),
             "generated": last.get("generated"),
+            # 会话内打点才能算"从开始到首个 high 结论"；当前没打，留 None
+            "first_alarm_ms": None,
         })
     except Exception as e:  # noqa: BLE001
         print(f"[stats] 记账失败（不影响会话收尾）：{type(e).__name__}: {e}")
 
 
-_KB_PATH = Path(__file__).resolve().parents[2] / "configs" / "pet_kb.yaml"
+_KB_PATH = Path(__file__).resolve().parents[2] / "data" / "kb.json"
 _KB_CACHE: dict = {"mtime": None, "data": None}
 
 
 def _load_kb() -> dict:
-    """按 mtime 热加载 configs/pet_kb.yaml。改文件不用重启服务。"""
+    """按 mtime 热加载 data/kb.json（2号 2026-12-08 16:20 指定的数据源）。
+
+    文件不存在时返回**空列表**而不是 500——前端要能优雅空态（他明确要求的）。
+    """
     if not _KB_PATH.is_file():
-        return {"ok": False, "error": "知识库文件不存在", "path": str(_KB_PATH)}
+        return {"items": [], "updated_at": None,
+                "note": f"知识库文件还不存在：{_KB_PATH}"}
     mtime = _KB_PATH.stat().st_mtime
     if _KB_CACHE["mtime"] != mtime:
-        data = yaml.safe_load(_KB_PATH.read_text(encoding="utf-8")) or {}
-        entries = data.get("entries") or []
-        for e in entries:
-            e.setdefault("red_flags", [])
-            e.setdefault("verify_steps", [])
-            e.setdefault("related_rules", [])
-        _KB_CACHE["data"] = {
-            "version": data.get("version"),
-            "title": data.get("title", "防骗知识库"),
-            "updated": str(data.get("updated", "")),
-            "count": len(entries),
-            "entries": entries,
-        }
+        raw = json.loads(_KB_PATH.read_text(encoding="utf-8") or "{}")
+        items = raw.get("items") if isinstance(raw, dict) else raw
+        items = items or []
+        for it in items:
+            it.setdefault("tags", [])
+            it.setdefault("body", "")
+        _KB_CACHE["data"] = {"items": items,
+                             "updated_at": raw.get("updated_at") if isinstance(raw, dict) else None}
         _KB_CACHE["mtime"] = mtime
-    return {"ok": True, **_KB_CACHE["data"]}
+    return dict(_KB_CACHE["data"])
+
+
+# ---- 统计账本：会话关闭时 append 一行 JSONL（2号 要 range=week|month，光靠内存不够）
+def _ledger_path() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    d = Path(base) / "ShenYingGuard"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / "stats_ledger.jsonl"
+
+
+def _ledger_append(rec: dict) -> None:
+    try:
+        with _ledger_path().open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception as e:  # noqa: BLE001
+        print(f"[stats] 写账本失败（不影响会话收尾）：{type(e).__name__}: {e}")
+
+
+def _ledger_read(days: int) -> list[dict]:
+    p = _ledger_path()
+    if not p.is_file():
+        return []
+    cutoff = time.time() - days * 86400
+    out: list[dict] = []
+    try:
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:  # noqa: BLE001
+                continue
+            ts = rec.get("ts")
+            if isinstance(ts, (int, float)) and ts >= cutoff:
+                out.append(rec)
+    except Exception as e:  # noqa: BLE001
+        print(f"[stats] 读账本失败：{type(e).__name__}: {e}")
+    return out
+
+
+def _pct(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    s = sorted(values)
+    k = max(0, min(len(s) - 1, int(round(q * (len(s) - 1)))))
+    return round(s[k], 1)
 
 
 @app.get("/api/stats")
-async def stats() -> dict:
-    """检测统计：自服务启动以来的场次、结论分布、耗时、最近记录。"""
-    n = _AGG["sessions"]
-    by_level = {k: int(v) for k, v in _AGG["by_level"].items()}
+async def stats(range: str = Query(default="week")) -> dict:
+    """检测统计（只读、免 token）。字段按 2号 2026-12-08 16:20 定的形状。
+
+    range=week|month。数据来自 stats_ledger.jsonl（会话关闭时写一行），
+    所以跨重启也有历史；`sessions` 只算已结束的会话。
+    """
+    days = 30 if range == "month" else 7
+    recs = _ledger_read(days)
+
+    sessions = len(recs)
+    ai_hits = sum(1 for r in recs if r.get("level") == "high")
+    by_level = {"high": 0, "grey": 0, "low": 0}
+    for r in recs:
+        lv = r.get("level")
+        if lv == "high":
+            by_level["high"] += 1
+        elif lv == "grey":
+            by_level["grey"] += 1
+        elif lv in ("normal", "low"):
+            by_level["low"] += 1
+
+    by_day_map: dict[str, dict] = {}
+    for r in recs:
+        day = time.strftime("%Y-%m-%d", time.localtime(r.get("ts") or 0))
+        d = by_day_map.setdefault(day, {"date": day, "sessions": 0, "ai_hits": 0})
+        d["sessions"] += 1
+        if r.get("level") == "high":
+            d["ai_hits"] += 1
+
+    firsts = [r["first_alarm_ms"] for r in recs if isinstance(r.get("first_alarm_ms"), (int, float))]
     return {
-        "since": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(STARTED)),
-        "uptime_s": round(time.time() - STARTED, 1),
-        "live": len(LIVE),
-        "sessions": n,
-        "alerts": _AGG["alerts"],
-        "face_alerts": _AGG["face_alerts"],
-        "avg_duration_s": round(_AGG["dur_sum"] / n, 1) if n else None,
-        "face_frames": _AGG["face_frames"],
+        "range": "month" if days == 30 else "week",
+        "totals": {
+            "sessions": sessions,
+            "ai_hits": ai_hits,
+            "hit_rate": round(ai_hits / sessions, 3) if sessions else None,
+        },
+        "first_alarm_ms": {
+            "p50": _pct(firsts, 0.50),
+            "p95": _pct(firsts, 0.95),
+            "samples": len(firsts),
+        },
+        "by_day": [by_day_map[k] for k in sorted(by_day_map)],
         "by_level": by_level,
-        "recent": list(_SESS_LOG)[-20:][::-1],
-        "note": "统计自服务启动以来累计；重启归零，不落盘",
+        "live": len(LIVE),
+        "note": "由 stats_ledger.jsonl 聚合；first_alarm_ms 需要会话内打点，当前 samples 可能为 0",
     }
 
 
 @app.get("/api/kb")
-async def kb(category: str | None = Query(default=None)) -> dict:
-    """防骗知识库（数据源 configs/pet_kb.yaml，按 mtime 热加载）。"""
+async def kb(tags: str | None = Query(default=None)) -> dict:
+    """防骗知识库（只读、免 token）。tags=a,b 按标签过滤，取交集。"""
     data = _load_kb()
-    if not data.get("ok"):
-        return data
-    if category:
-        data = dict(data)
-        data["entries"] = [e for e in data["entries"]
-                           if category in (e.get("related_rules") or [])]
-        data["count"] = len(data["entries"])
-        data["filtered_by"] = category
-    return data
+    items = data.get("items") or []
+    if tags:
+        want = {t.strip().lower() for t in tags.split(",") if t.strip()}
+        scored = []
+        for it in items:
+            have = {str(t).lower() for t in (it.get("tags") or [])}
+            hit = want & have
+            if hit:
+                scored.append((len(hit), it))
+        # 命中标签多的排前面；同分保持文件顺序（稳定排序）
+        scored.sort(key=lambda x: -x[0])
+        items = [it for _n, it in scored][:3]   # 2号：折叠区最多三条
+    return {"items": items, "updated_at": data.get("updated_at"),
+            **({"note": data["note"]} if data.get("note") else {})}
+
 
 
 # ------------------------------------------------------------------ 桌宠事件

@@ -26,6 +26,7 @@ entries:
     what_to_do: 已经转过钱立刻拨 110 并联系银行止付；保留通话记录和转账凭证。
     example: 我们是市局刑侦的，你的身份证被人冒用开了卡，现在需要你配合做资金清查。
     related_rules: [R1]
+    tags: [public_security, transfer]
 
   - id: kb-kefu
     title: 冒充客服：说"你的订单/快递出问题"的
@@ -41,6 +42,7 @@ entries:
     what_to_do: 已提供验证码立即冻结银行卡、改支付密码，并联系平台官方客服。
     example: 您买的这件衣服检测出质量问题，我们给您三倍赔付，您先加一下理赔专员。
     related_rules: [R2]
+    tags: [customer_service, code, transfer]
 
   - id: kb-shuadan
     title: 刷单返利：先给你小钱的
@@ -55,6 +57,7 @@ entries:
     what_to_do: 停止转账，截图保存聊天与转账记录，拨 110 或到"国家反诈中心"App 举报。
     example: 这个任务很简单，你先垫 500 拍下，完成后连本带佣一起返你。
     related_rules: [R3]
+    tags: [part_time_job, transfer]
 
   - id: kb-zhuzipan
     title: 交友投资：网上认识又带你赚钱的
@@ -69,6 +72,7 @@ entries:
     what_to_do: 立即停止充值，保存转账记录与平台截图，报警。
     example: 我表哥在做这个项目，稳的，你跟着我买就行，我给你开个内部账户。
     related_rules: [R4]
+    tags: [investment, transfer]
 
   - id: kb-ai-face
     title: AI 换脸视频：视频里的"本人"不一定是本人
@@ -84,6 +88,7 @@ entries:
     what_to_do: 已转账立刻报警；把视频保存下来作为证据。
     example: 是我啊，我这边出了点事，你先转我两万，回头就还你。
     related_rules: [R5]
+    tags: [ai_face, transfer]
 
   - id: kb-ai-voice
     title: AI 克隆声音："亲人"打电话来救急
@@ -98,6 +103,7 @@ entries:
     what_to_do: 已转账立刻报警并联系银行；提醒家里老人这类骗局。
     example: 妈，我出车祸了，急需五万块，你别告诉我爸。
     related_rules: [R5]
+    tags: [voice_clone, transfer]
 
   - id: kb-share-screen
     title: 让你共享屏幕 / 远程控制的
@@ -112,6 +118,7 @@ entries:
     what_to_do: 关闭共享后立刻改银行与支付密码，检查是否有陌生转账。
     example: 你先下载这个会议软件，把屏幕共享给我，我教你怎么操作。
     related_rules: [R1, R2]
+    tags: [screen_share, code]
 
   - id: kb-code
     title: 验证码 / 转账口令：任何人要都不能给
@@ -126,3 +133,4 @@ entries:
     what_to_do: 已给出验证码，马上冻结账户、改密码、报警。
     example: 你把手机收到的验证码报给我，我这边帮你解除风控。
     related_rules: [R2, R6]
+    tags: [code, transfer]
