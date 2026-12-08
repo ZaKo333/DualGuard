@@ -27,8 +27,10 @@ def _collect(src: Path, dest: str) -> list[tuple[str, str]]:
 
 
 datas = [
-    *_collect(PROJ / "前端整合V3" / "web", "web"),
-    *_collect(PROJ / "前端整合V3" / "ui", "ui"),
+    # 2号 2026-12-08 20:35：不再把 前端整合V3\web、ui 打进服务端。
+    # 理由：main.py 的静态托管要求 `not sys.frozen`（frozen 下 _SERVE_WEB 恒 False），
+    # 打包进 _internal\web 的 1.9MB 页面永远走不到，还带着三个 _qa_before_*.html
+    # 备份页——一旦有人从 8000 上翻出来就是"看错版本"。前端由 Electron 壳以 file:// 加载。
     (str(ROOT / "models" / "yunet.onnx"), "models"),
     (str(ROOT / "configs" / "genlike_baseline.json"), "configs"),
     (str(ROOT / "configs" / "spsl_baseline.json"), "configs"),
