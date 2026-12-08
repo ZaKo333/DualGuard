@@ -178,10 +178,44 @@ def spawn(name: str, cmd: list, cwd: Path, env_extra: dict) -> subprocess.Popen:
     return subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
 
 
+def http_json(url: str, timeout: float = 6.0) -> dict | None:
+    """直接取 JSON（不用 http_ok 的可读串：里面 bytes repr 的 \\xNN 会让 json 解析失败）。"""
+    try:
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", errors="replace"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def stale_hint(url: str, name: str) -> None:
+    """端口已在跑时提醒一句：跳过的是"起"，不是"版本对"。
+
+    今晚的坑：8000 上跑的是改代码之前的旧进程，接口全 401，代码却是新的。
+    用 /healthz 的 uptime_s 反推启动时刻，让人一眼看出"它比我的提交老"。
+    """
+    data = http_json(url)
+    if not data:
+        ok, msg = http_ok(url, timeout=6.0)
+        print(f"         └ {name} 未通过健康检查：{msg}")
+        return
+    try:
+        up = float(data.get("uptime_s") or 0)
+    except Exception:  # noqa: BLE001
+        up = 0.0
+    if up <= 0:
+        print(f"         └ 若刚改过代码，先停掉再起：跳过不等于版本对")
+        return
+    started = time.strftime("%H:%M:%S", time.localtime(time.time() - up))
+    print(f"         └ 它起于 {started}（已跑 {up/60:.0f} 分钟）；"
+          f"若最后一次提交晚于这个时间，先停掉再起 —— 跳过不等于版本对")
+
+
 def start_upstream(c: dict, wait: float) -> subprocess.Popen | None:
     port = int(c.get("PORT_FACE") or 20091)
     if port_listening(port):
         print(f"[skip] 上游已在 :{port} LISTEN（不是我起的，退出时不动它）")
+        stale_hint(f"http://127.0.0.1:{port}/api/health", "上游")
         return None
     py = c.get("PY_RHAI") or ""
     suite = c.get("SUITE") or ""
@@ -207,6 +241,7 @@ def start_server(c: dict, wait: float) -> subprocess.Popen | None:
     port = int(c.get("PORT_OURS") or 8000)
     if port_listening(port):
         print(f"[skip] 服务端已在 :{port} LISTEN（不是我起的，退出时不动它）")
+        stale_hint(f"http://127.0.0.1:{port}/healthz", "服务端")
         return None
     up = c.get("PORT_FACE") or "20091"
     env = {
