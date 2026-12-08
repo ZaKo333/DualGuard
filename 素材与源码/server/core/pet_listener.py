@@ -90,8 +90,14 @@ class PetListener:
                  prefilter: bool = False, recheck_window_s: float = 60.0,
                  error_after_failures: int = 3, dedup_ratio: float = 0.85,
                  error_after_5xx: int = 3, error_after_timeout: int = 5,
-                 accumulate_window_s: float = 60.0) -> None:
+                 accumulate_window_s: float = 60.0,
+                 meeting_only: bool = False) -> None:
         self.rechecker = rechecker
+        # 会议门控：True 时只有在会议里才处理（不在会议连判级都不做）。
+        # "不跑 ASR"由采集侧负责（tools/mic_cue.py）；这里是第二道闸，
+        # 防止别处误把 utterance 喂进来时白跑规则/语义/送检。
+        self.meeting_only = bool(meeting_only)
+        self._meeting_active: Callable[[], bool] | None = None
         self.dedup_s = float(dedup_s)
         # 「同文本」的判定阈值：0.85 ≈ 允许一两个字不同（ASR 断句/语气词），
         # 但"你的账户涉嫌洗钱"和"请转到安全账户"这种完全不同的句子不会被吞。
@@ -279,8 +285,22 @@ class PetListener:
         self._judge_cache = (raw, res[0], res[1], res[2], res[3])
         return res
 
+    def set_meeting_active(self, getter: Callable[[], bool] | None) -> None:
+        """注入现在在不在会议里的判定函数（None = 不门控）。"""
+        self._meeting_active = getter
+
+    def _in_meeting(self) -> bool:
+        if not self.meeting_only or self._meeting_active is None:
+            return True
+        try:
+            return bool(self._meeting_active())
+        except Exception:  # noqa: BLE001 判定失败按在会议里处理，宁可多跑不漏报
+            return True
+
     def note_utterance(self, utterance: Any, text: str | None = None,
                        now: float | None = None) -> PetEvent | None:
+        if not self._in_meeting():
+            return None
         """VAD 切出一句后调用。`text` 为 None 时用 `utterance.text`（ASR 结果）。
 
         返回事件；重复文本返回 None（不产事件，但音频照喂）。

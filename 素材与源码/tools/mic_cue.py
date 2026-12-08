@@ -78,7 +78,8 @@ class MicCue(QWidget):
     def __init__(self, device: str | None, threshold: float, min_silence: float,
                  recheck: bool = False, llm: bool = False,
                  publish: str | None = "http://127.0.0.1:8000",
-                 always_recheck: bool = False) -> None:
+                 always_recheck: bool = False,
+                 source: str = "auto", meeting_only: bool = True) -> None:
         super().__init__()
         self.setWindowTitle("麦克风采集 · 实时")
         self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
@@ -131,6 +132,10 @@ class MicCue(QWidget):
         self._device = device
         self._threshold = threshold
         self._min_silence = min_silence
+        self._source = source
+        self._meeting_only = bool(meeting_only)
+        self._src_label = "回环" if source in ("auto", "loopback") else "麦克风"
+        self._switch_to_mic = False
         self._recheck = recheck
         self._llm = llm
         self._listener = None
@@ -205,11 +210,49 @@ class MicCue(QWidget):
             except Exception as exc:  # noqa: BLE001 接不上也不该让探针起不来
                 self._q.put(("verdict", (f"语音鉴真：接入失败 {exc}", "#e0575b")))
 
-        cfg = MicConfig(device=self._device, threshold=self._threshold, min_silence_s=self._min_silence)
+        cfg = MicConfig(device=self._device, threshold=self._threshold,
+                        min_silence_s=self._min_silence, source=self._source)
         vad = MicVad(cfg)
+
+        # 会议门控：不在会议里就不跑识别（也不喂鉴真），避免平时一直转写。
+        watcher = None
+        if self._meeting_only:
+            try:
+                from server.core.meeting_watch import MeetingWatcher
+
+                watcher = MeetingWatcher()
+                self._q.put(("sub", f"会议门控：开（当前 {watcher.current().app or '无会议'}）"))
+            except Exception as exc:  # noqa: BLE001
+                self._q.put(("sub", f"会议门控不可用（{exc}），按一直识别处理"))
+                watcher = None
+
+        def in_meeting() -> bool:
+            if watcher is None:
+                return True
+            try:
+                return bool(watcher.current().active)
+            except Exception:  # noqa: BLE001
+                return True
+
+        # 回环静音 6 秒 → 切麦克风（演示时对方没开麦也能听到现场说话）
+        self._voiced_at = time.monotonic()
+        self._silence_switch_s = 6.0
+
+        def on_block(_n: int, _t: float, lvl: float) -> None:
+            self._q.put(("level", lvl))
+            if lvl > cfg.silence_dbfs:
+                self._voiced_at = time.monotonic()
+            elif (self._src_label == "回环"
+                  and time.monotonic() - self._voiced_at > self._silence_switch_s
+                  and not self._switch_to_mic):
+                self._switch_to_mic = True
 
         def on_utt(u) -> None:
             self._q.put(("state", ("识别中…", "#e6c34a")))
+            if not in_meeting():
+                self._q.put(("text", f"（不在会议里，未识别）{u.speech_s:.2f}s / {u.rms_dbfs:.1f}dBFS"))
+                self._q.put(("state", ("不在会议", "#8b96a5")))
+                return
             t0 = time.monotonic()
             if asr is not None:
                 try:
@@ -235,8 +278,9 @@ class MicCue(QWidget):
                 try:
                     vad.stream(
                         on_utterance=on_utt,
-                        stop=lambda: self._stop.is_set() or self._paused.is_set(),
-                        on_block=lambda _n, _t, lvl: self._q.put(("level", lvl)),
+                        stop=lambda: (self._stop.is_set() or self._paused.is_set()
+                                      or self._switch_to_mic),
+                        on_block=on_block,
                     )
                 except Exception as exc:  # noqa: BLE001 设备被占用等
                     self._q.put(("state", (f"采集失败：{exc}", "#e0575b")))
@@ -245,6 +289,14 @@ class MicCue(QWidget):
                         if self._stop.is_set() or self._paused.is_set():
                             break
                         time.sleep(0.1)
+                # 回环 6 秒没声音 → 切麦克风（切完不再切回，避免来回跳）
+                if self._switch_to_mic and not self._stop.is_set():
+                    self._switch_to_mic = False
+                    cfg.source = "mic"
+                    self._src_label = "麦克风"
+                    self._voiced_at = time.monotonic()
+                    self._q.put(("sub", "回环 6 秒没声音，已切到麦克风"))
+                    self._q.put(("state", ("在听…（麦克风）", "#38d39f")))
         except Exception as exc:  # noqa: BLE001
             self._q.put(("state", (f"采集失败：{exc}", "#e0575b")))
 
@@ -384,6 +436,10 @@ def main() -> int:
     ap.add_argument("--no-publish", action="store_true", help="不推事件（调试用）")
     ap.add_argument("--always-recheck", action="store_true",
                     help="每句都送鉴真（默认只在命中危险词后开窗口）")
+    ap.add_argument("--source", choices=["auto", "loopback", "mic"], default="auto",
+                    help="采集源：auto=先回环后麦克风，loopback=系统回环，mic=物理麦克风")
+    ap.add_argument("--no-meeting-gate", action="store_true",
+                    help="不按会议门控（默认：不在会议里不跑识别）")
     ap.add_argument("--i-consent", action="store_true", help="跳过麦克风授权弹窗，直接记为已授权（自动化用）")
     ap.add_argument("--pause-after", type=float, default=0.0,
                     help="测试钩子：N 秒后自动暂停（验证「关设备」而不是静音）")

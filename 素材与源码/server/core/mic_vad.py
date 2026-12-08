@@ -43,6 +43,9 @@ class MicConfig:
     sample_rate: int = SR
     block_ms: int = BLOCK_MS
     device: str | int | None = None        # None = 系统默认麦克风
+    # 采集源：loopback = 系统回环（会议里对方的声音走这条），mic = 物理麦克风，
+    # auto = 先试回环、不可用再退回麦克风（在线切换由调用方负责，见 tools/mic_cue.py）
+    source: str = "auto"
     threshold: float = 0.35                # Silero 语音概率门限（0.5 在本机麦克风上测不到，见文档）
     min_silence_s: float = 0.8             # 句尾静音多久算说完
     min_speech_s: float = 0.25             # 短于这个的 burst 丢掉（咳嗽/敲键盘）
@@ -125,6 +128,48 @@ def _pick_mic(device: str | int | None):
     return sc.get_microphone(id=str(device), include_loopback=False)
 
 
+def _pick_loopback(device: str | int | None = None):
+    """系统回环设备（录"对方在会议里说的话"必须走这条）。
+
+    soundcard 把回环设备当成 microphone 暴露，但只在 include_loopback=True 时才列出来。
+    device 给的是**扬声器**的名字/序号，也可以是回环设备自己的名字。
+    """
+    import soundcard as sc
+
+    if isinstance(device, str) and device:
+        try:
+            return sc.get_microphone(id=str(device), include_loopback=True)
+        except Exception:  # noqa: BLE001 名字不是回环设备时退回默认扬声器
+            pass
+    speakers = sc.all_speakers()
+    if isinstance(device, int) and 0 <= device < len(speakers):
+        spk = speakers[device]
+    else:
+        spk = sc.default_speaker()
+    return sc.get_microphone(id=str(spk.name), include_loopback=True)
+
+
+def resolve_source(cfg: "MicConfig"):
+    """按 cfg.source 选采集设备，返回 (设备, 标签)。标签用于日志与界面显示。"""
+    src = (cfg.source or "auto").lower()
+    if src == "mic":
+        mic = _pick_mic(cfg.device)
+        return mic, "麦克风"
+    if src == "loopback":
+        mic = _pick_loopback(cfg.device)
+        return mic, "回环"
+    # auto：先试回环，失败退回麦克风（回环在部分机器上会抛 RuntimeError）
+    try:
+        mic = _pick_loopback(cfg.device)
+        # 触发一次取属性，能更早发现"设备其实不可用"
+        _ = mic.name
+        return mic, "回环"
+    except Exception as exc:  # noqa: BLE001
+        print(f"[mic] 回环不可用（{exc}），退回麦克风", flush=True)
+        mic = _pick_mic(cfg.device)
+        return mic, "麦克风"
+
+
 class MicVad:
     """常开监听：读麦克风 → Silero VAD → 切句 → 回调。
 
@@ -200,8 +245,9 @@ class MicVad:
         `on_block(序号, 已运行秒数, 本块 RMS dBFS)` —— 回调里给电平，是因为
         可视化探针需要画电平条，而 stream() 不把原始块交出去（避免外部误用）。
         """
-        mic = _pick_mic(self.cfg.device)
-        print(f"[mic] 使用录音设备：{mic.name}", flush=True)
+        mic, label = resolve_source(self.cfg)
+        self.source_label = label
+        print(f"[mic] 使用录音设备（{label}）：{mic.name}", flush=True)
         chunk = int(self.cfg.sample_rate * self.cfg.block_ms / 1000)
         self._t0 = time.monotonic()
         n = 0
