@@ -89,7 +89,8 @@ function Test-FreeSpace([string]$Dir, [long]$NeedBytes, [string]$Why) {
 # 把一堆目录打成 zip，保留 <目录名>/<相对路径> 结构。用 NoCompression：
 # onnx 权重压缩率极低，Deflate 要跑好几分钟换不来 5%；Store 是纯拷贝，快一个量级。
 function New-StoredZip {
-    param([string[]]$Sources, [string]$ZipPath, [switch]$NoBasePrefix)
+    param([string[]]$Sources, [string]$ZipPath, [switch]$NoBasePrefix,
+        [System.IO.Compression.CompressionLevel]$Level = [System.IO.Compression.CompressionLevel]::NoCompression)
 
     $fs = [System.IO.File]::Create($ZipPath)
     $zip = New-Object System.IO.Compression.ZipArchive(
@@ -103,8 +104,7 @@ function New-StoredZip {
             foreach ($f in $files) {
                 $rel = $f.FullName.Substring($baseDir.Length + 1).Replace('\', '/')
                 $entryName = if ($NoBasePrefix) { $rel } else { "$baseName/$rel" }
-                $entry = $zip.CreateEntry(
-                    $entryName, [System.IO.Compression.CompressionLevel]::NoCompression)
+                $entry = $zip.CreateEntry($entryName, $Level)
                 $in = $f.OpenRead()
                 $out = $entry.Open()
                 try { $in.CopyTo($out, 1MB) } finally { $out.Dispose(); $in.Dispose() }
@@ -301,8 +301,11 @@ if (-not $SkipExe) {
     $name = 'DualGuard-client-exe.zip'
     $zipPath = Join-Path $OutDir $name
     if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
-    Write-Host "   打包中（NoCompression）..."
-    New-StoredZip -Sources @($Dist) -ZipPath $zipPath -NoBasePrefix
+    # exe/dll/pyd 的 Deflate 压缩率是 2~3 倍（实测 442.5MB → 约 170MB），
+    # 与 onnx 权重相反；这里花十几秒换掉 270MB 下载量，划算。
+    Write-Host "   打包中（Deflate：exe/dll 压得动）..."
+    New-StoredZip -Sources @($Dist) -ZipPath $zipPath -NoBasePrefix `
+        -Level ([System.IO.Compression.CompressionLevel]::Optimal)
     $item = Get-Item -LiteralPath $zipPath
     Say ("{0}  {1:N1}MB" -f $item.Name, ($item.Length / 1MB)) 'ok'
     $whole = Get-Sha256 $zipPath
