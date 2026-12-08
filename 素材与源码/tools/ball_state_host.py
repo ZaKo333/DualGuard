@@ -256,8 +256,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--token", default=os.environ.get("SHENYING_TOKEN")
                     or os.environ.get("SHENYING_API_KEY") or "dev-token")
     ap.add_argument("--ball-dir", default=str(DEFAULT_BALL_DIR))
-    ap.add_argument("--scale", type=float, default=float(os.environ.get("BALL_SCALE", "0.78")),
-                    help="球体缩放倍数（相对系统 DPI，默认 0.78 ≈ 50px；1.0 = 交付包原始 64px）")
+    ap.add_argument("--scale", type=float, default=float(os.environ.get("BALL_SCALE", "0.875")),
+                    help="球体缩放倍数（相对系统 DPI）。0.875 = 56px（5号 12-08 拍板的默认档），"
+                         "0.75 = 48px，1.0 = 交付包原始 64px")
     ap.add_argument("--no-capture-exclude", action="store_true",
                     help="允许被录屏捕获（默认允许）。交付包用 WDA_EXCLUDEFROMCAPTURE 让球对录屏隐形，"
                          "演示要录像时必须关掉它")
