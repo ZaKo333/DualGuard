@@ -270,7 +270,10 @@ def start_shell(c: dict, base: str, hold: bool) -> subprocess.Popen | None:
     if not exe.exists():
         print(f"[FAIL] 壳不存在：{exe}")
         return None
-    env = {"SHENYING_URL": base}
+    # 方案 A（5号 8bb833a）：壳 loadFile 本地 web/index.html，只把后端地址当接口。
+    # 所以这里给 SHENYING_API，**不能给 SHENYING_URL** —— 那个变量是"回退到从 HTTP 取页面"的开关，
+    # 而 1号 0ab7a12 之后 8000 不再托管页面（/index.html 是 404），设了只会开出 404 页。
+    env = {"SHENYING_API": base.rstrip("/")}
     p = spawn("shell", [str(exe)], exe.parent, env)
     if hold:
         print("[hold] 等壳退出（关掉窗口即收尾；Ctrl+C 也可以）")
@@ -301,8 +304,9 @@ def manual(c: dict) -> None:
     （源码模式：{c.get('PY_SY')} -m uvicorn server.api.main:app --host 127.0.0.1 --port {ours}）
 
 [3] 桌面壳          代码 {SERVICES['shell']['code']}
-    set SHENYING_URL=http://127.0.0.1:{ours}/
+    set SHENYING_API=http://127.0.0.1:{ours}
     "{SRC}\\dist\\ShenYingGuard\\ShenYingGuard.exe"
+    （壳 loadFile 本地 web/index.html；地址只当接口用，别设 SHENYING_URL）
 """)
 
 
