@@ -26,7 +26,7 @@ import os
 import re
 import sys
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from pathlib import Path
 
 import yaml
@@ -539,6 +539,136 @@ async def sessions() -> dict:
     return {"live": [s.summary() for s in LIVE.values()], "recent": RECENT[-10:]}
 
 
+# ---------------------------------------------------------------- 统计与知识库
+# 5号 2026-12-08 16:08：「检测统计」页现在是预留端口（没有任何内容），
+# 「防骗知识库」页报「未读到知识库：HTTP 404」。要真数据得有这两个接口。
+#
+# 统计口子的取法（老实说）：会话结束时从最后一条 reply 里取 level/p 累加，
+# 进程重启即归零——所以返回里带 `since`，页面写「自服务启动以来」就不会说假话。
+# 不落盘是有意的：这是演示指标，不是账本；要 7 天趋势得另开账本（见 doc 46 的"未做"）。
+_AGG = {
+    "sessions": 0,
+    "by_level": defaultdict(int),   # normal / grey / high / None(未出结论)
+    "dur_sum": 0.0,
+    "face_frames": 0,
+    "alerts": 0,                    # level == high 的场次
+    "face_alerts": 0,               # 命中整脸生成的场次
+}
+_SESS_LOG: deque[dict] = deque(maxlen=200)   # 最近 200 场，给"最近记录"用
+
+
+def _level_of(text: str | None) -> dict:
+    """从一条 score 回包里取 level / p / generated_alert。坏数据一律当空。"""
+    try:
+        d = json.loads(text or "{}")
+    except Exception:  # noqa: BLE001
+        return {}
+    if not isinstance(d, dict):
+        return {}
+    out: dict = {}
+    if "level" in d:
+        out["level"] = d.get("level")
+    if "p" in d:
+        out["p"] = d.get("p")
+    ga = d.get("generated_alert")
+    if isinstance(ga, dict):
+        out["generated"] = ga.get("score")
+    return out
+
+
+def _record_session_close(ses, sid: str) -> None:
+    """会话关闭时记一笔（统计 + 最近记录）。失败不能影响收尾。"""
+    try:
+        snap = dict(ses.summary())
+        last = _level_of(LAST_REPLY.get(sid))
+        level = last.get("level")
+        p = last.get("p")
+        dur = float(snap.get("duration_s") or 0.0)
+
+        _AGG["sessions"] += 1
+        _AGG["by_level"][level or "none"] += 1
+        _AGG["dur_sum"] += dur
+        _AGG["face_frames"] += int(snap.get("face_frames") or 0)
+        if level == "high":
+            _AGG["alerts"] += 1
+        if last.get("generated") is not None:
+            _AGG["face_alerts"] += 1
+
+        _SESS_LOG.append({
+            "t": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "sid": sid,
+            "level": level,
+            "p": p,
+            "duration_s": round(dur, 1),
+            "face_frames": int(snap.get("face_frames") or 0),
+            "generated": last.get("generated"),
+        })
+    except Exception as e:  # noqa: BLE001
+        print(f"[stats] 记账失败（不影响会话收尾）：{type(e).__name__}: {e}")
+
+
+_KB_PATH = Path(__file__).resolve().parents[2] / "configs" / "pet_kb.yaml"
+_KB_CACHE: dict = {"mtime": None, "data": None}
+
+
+def _load_kb() -> dict:
+    """按 mtime 热加载 configs/pet_kb.yaml。改文件不用重启服务。"""
+    if not _KB_PATH.is_file():
+        return {"ok": False, "error": "知识库文件不存在", "path": str(_KB_PATH)}
+    mtime = _KB_PATH.stat().st_mtime
+    if _KB_CACHE["mtime"] != mtime:
+        data = yaml.safe_load(_KB_PATH.read_text(encoding="utf-8")) or {}
+        entries = data.get("entries") or []
+        for e in entries:
+            e.setdefault("red_flags", [])
+            e.setdefault("verify_steps", [])
+            e.setdefault("related_rules", [])
+        _KB_CACHE["data"] = {
+            "version": data.get("version"),
+            "title": data.get("title", "防骗知识库"),
+            "updated": str(data.get("updated", "")),
+            "count": len(entries),
+            "entries": entries,
+        }
+        _KB_CACHE["mtime"] = mtime
+    return {"ok": True, **_KB_CACHE["data"]}
+
+
+@app.get("/api/stats")
+async def stats() -> dict:
+    """检测统计：自服务启动以来的场次、结论分布、耗时、最近记录。"""
+    n = _AGG["sessions"]
+    by_level = {k: int(v) for k, v in _AGG["by_level"].items()}
+    return {
+        "since": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(STARTED)),
+        "uptime_s": round(time.time() - STARTED, 1),
+        "live": len(LIVE),
+        "sessions": n,
+        "alerts": _AGG["alerts"],
+        "face_alerts": _AGG["face_alerts"],
+        "avg_duration_s": round(_AGG["dur_sum"] / n, 1) if n else None,
+        "face_frames": _AGG["face_frames"],
+        "by_level": by_level,
+        "recent": list(_SESS_LOG)[-20:][::-1],
+        "note": "统计自服务启动以来累计；重启归零，不落盘",
+    }
+
+
+@app.get("/api/kb")
+async def kb(category: str | None = Query(default=None)) -> dict:
+    """防骗知识库（数据源 configs/pet_kb.yaml，按 mtime 热加载）。"""
+    data = _load_kb()
+    if not data.get("ok"):
+        return data
+    if category:
+        data = dict(data)
+        data["entries"] = [e for e in data["entries"]
+                           if category in (e.get("related_rules") or [])]
+        data["count"] = len(data["entries"])
+        data["filtered_by"] = category
+    return data
+
+
 # ------------------------------------------------------------------ 桌宠事件
 # 桌宠（麦克风 + VAD + ASR + 诈骗三层）跑在用户机器的桌宠进程里。它把 PetEvent
 # POST 到这里，前端只订阅 8000——桌宠重启不影响前端，前端也不用认识两个端口。
@@ -878,6 +1008,7 @@ async def ws_session(ws: WebSocket, token: str = Query(default="")) -> None:
         except Exception:  # noqa: BLE001
             pass
         snap = ses.summary()
+        _record_session_close(ses, sid)   # 先记账：LAST_REPLY 下面就要 pop 掉了
         RECENT.append(snap)
         print(f"[session] close {sid} {json.dumps(snap, ensure_ascii=False)}")
         LAST_REPLY.pop(sid, None)
