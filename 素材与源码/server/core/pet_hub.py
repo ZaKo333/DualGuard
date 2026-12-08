@@ -30,7 +30,7 @@ from typing import Any, Callable
 # 理由（他的原话）：演示时"球自己变灰"比"回包晚 30 秒"更难解释。
 # 代价：桌宠真的死掉时，球会红/黄多挂 30 秒才回待机 —— 演示场景里这个代价可以接受，
 # 生产场景要改回来（那时"及时回落"比"少闪一下"重要）。
-STALE_S = 60.0
+STALE_S = 600.0   # 10 分钟无新事件才算 stale（47 §三 定的；原来是 60s，太容易闪"无新事件"）
 HISTORY = 50
 
 VALID_STATUS = ("idle", "listening", "thinking", "alert", "educate", "error")

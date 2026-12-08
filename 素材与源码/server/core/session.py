@@ -320,6 +320,11 @@ class Session:
                                   "note": "等待复核结论"}
         self._last_alert = False
         self._votes = 0
+        # 首警打点（2号 18:40）：first_alarm_ms 对外（3 票确认后的 high），
+        # first_frame_high_ms 只做内部指标。两个都以会话建立时刻为零点。
+        self._t_open = time.time()
+        self.first_alarm_ms: int | None = None
+        self.first_frame_high_ms: int | None = None
         self.audio = AudioStream(sr=AUDIO_SR)
         self.demo = demo
         # 复核器：每 2s 拿最近 8 帧找重模型要第二意见。不传就是纯轻量模式。
@@ -573,6 +578,18 @@ class Session:
         payload = self.gate.take()
         if payload is None:
             return
+        # 首帧越线（2号 18:40：first_frame_high_ms 只做内部指标，不对外当告警时间）。
+        # 用"人脸这一批的分数 ≥ 告警阈值"当帧级口径——复核本来就是 8 帧一批，
+        # 逐帧分数没有存储，拿批分当"第一帧越线"是这里能拿到的最细粒度。
+        if self.first_frame_high_ms is None:
+            fp = payload.get("face")
+            try:
+                fpv = None if fp is None else float(fp)
+            except (TypeError, ValueError):
+                fpv = None
+            enter_p = float(getattr(self.fuser.cfg, "enter_p", 0.80) or 0.80)
+            if fpv is not None and fpv >= enter_p:
+                self.first_frame_high_ms = int((time.time() - self._t_open) * 1000)
         fused, alert = self.fuser.update(
             payload.get("face"), payload.get("audio"), time.time(),
             quality=payload.get("quality") or quality,
@@ -592,6 +609,10 @@ class Session:
         # L2：两条证据同时出现才把"正常"降成"未定"
         self._apply_static_suspect(fused)
         self._last_fused = fused
+        # 首个"高危"结论的时间（对外口径，2号 18:40：3 票确认后的 high 才算）。
+        # 只在第一次从非 high 变成 high 时记；后面再进出不算，否则 p50 会被稀释。
+        if str(fused.get("level") or "") == "high" and self.first_alarm_ms is None:
+            self.first_alarm_ms = int((time.time() - self._t_open) * 1000)
         self._last_alert = alert
         self._votes += 1
 
@@ -1138,6 +1159,10 @@ class Session:
 
     def summary(self) -> dict:
         snap = self.stats.snapshot()
+        # 首警打点（2号 18:40）：没有发生过就是 None——"没有告警"与"0 毫秒就告警"
+        # 是两件事，压成 0 会让 p50 看起来像系统一开会就报警。
+        snap["first_alarm_ms"] = self.first_alarm_ms
+        snap["first_frame_high_ms"] = self.first_frame_high_ms
         if self.recheck is not None:
             snap["recheck"] = self.recheck.stats.snapshot()
         if self.audio_recheck is not None:

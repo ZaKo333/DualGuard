@@ -299,7 +299,7 @@ if os.getenv("SHENYING_CORS", "1") != "0":
         CORSMiddleware,
         allow_origin_regex=r"^http://(127\.0\.0\.1|localhost):\d+$",
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["*"],
         max_age=600,
     )
@@ -333,6 +333,18 @@ def _token_of(headers) -> str:
     return (headers.get("x-api-key", "") or "").strip()
 
 
+_CORS_ORIGIN_RE = re.compile(r"^http://(127\.0\.0\.1|localhost):\d+$")
+
+
+def _with_cors(resp: JSONResponse, request: Request) -> JSONResponse:
+    """给错误响应补跨域头（47 §六：401/400 不带头，页面只看到"跨域"看不到原因）。"""
+    origin = request.headers.get("origin") or ""
+    if origin and (_CORS_ORIGIN_RE.match(origin) or origin == "null"):
+        resp.headers["access-control-allow-origin"] = origin
+        resp.headers["vary"] = "Origin"
+    return resp
+
+
 @app.middleware("http")
 async def _require_token(request: Request, call_next):
     """全局鉴权：除 /healthz 外的 /api/* 都必须带令牌。
@@ -348,14 +360,14 @@ async def _require_token(request: Request, call_next):
         return await call_next(request)
     # 2号 2026-12-08 16:20 拍板：/api/stats 与 /api/kb 是**只读、免 token**。
     # 只放 GET，且限定这两个精确路径——不给 /api/* 整体开口子。
-    if request.method == "GET" and path in ("/api/stats", "/api/kb"):
+    if request.method == "GET" and path in ("/api/stats", "/api/kb", "/api/pet/settings"):
         return await call_next(request)
     if path.startswith("/api/") and _token_of(request.headers) != TOKEN:
-        return JSONResponse(
+        return _with_cors(JSONResponse(
             {"ok": False, "code": "UNAUTHORIZED", "msg": "缺少或错误的令牌",
              "detail": {"hint": "Authorization: Bearer <token> 或 X-API-Key: <token>"}},
             status_code=401,
-        )
+        ), request)
     return await call_next(request)
 
 
@@ -582,8 +594,9 @@ def _record_session_close(ses, sid: str) -> None:
             "duration_s": round(float(snap.get("duration_s") or 0.0), 1),
             "face_frames": int(snap.get("face_frames") or 0),
             "generated": last.get("generated"),
-            # 会话内打点才能算"从开始到首个 high 结论"；当前没打，留 None
-            "first_alarm_ms": None,
+            # 会话内打点（2号 18:40）：没告警过就是 None，不写 0
+            "first_alarm_ms": snap.get("first_alarm_ms"),
+            "first_frame_high_ms": snap.get("first_frame_high_ms"),
         })
     except Exception as e:  # noqa: BLE001
         print(f"[stats] 记账失败（不影响会话收尾）：{type(e).__name__}: {e}")
@@ -732,6 +745,66 @@ async def kb(tags: str | None = Query(default=None)) -> dict:
             **({"note": data["note"]} if data.get("note") else {})}
 
 
+# ---------------------------------------------------------------- 防骗问答门面
+# 2号 18:40 定案：保留 /api/qa/* 当门面、/api/kb 当数据源；agent 先给固定答案 + 出处
+# id（不接模型，页面标「演示态」）。形状对齐 前端整合V3\web\monitor-live.js:5944 起。
+
+from server.core import qa_faq  # noqa: E402
+
+
+@app.get("/api/qa/health")
+async def qa_health() -> dict:
+    data = _load_kb()
+    items = data.get("items") or []
+    layers: dict[str, dict] = {}
+    for it in items:
+        key, name = qa_faq.layer_of(it)
+        row = layers.setdefault(key, {"layer": key, "name": name, "count": 0})
+        row["count"] += 1
+    return {
+        "ok": True,
+        "kb_items": len(items),
+        "kb_version": data.get("version") or (data.get("updated_at") or "")[:10] or "—",
+        "counts": {"cards": len(items), "laws": 0, "eval_questions": 0},
+        "layers": sorted(layers.values(), key=lambda r: (-r["count"], r["layer"])),
+        "agent": {"mode": "local", "model": "", "demo": True},
+        "llm": {"available": False, "last_error": "演示态：未接大模型，答案全部来自本地知识库"},
+    }
+
+
+@app.get("/api/qa/suggestions")
+async def qa_suggestions(limit: int = 10) -> dict:
+    """常问 chip：优先用卡片里的"骗子原话"（example），比标题更像真人会说的一句。"""
+    data = _load_kb()
+    items = data.get("items") or []
+    out = []
+    for it in items:
+        layer, name = qa_faq.layer_of(it)
+        q = str(it.get("example") or it.get("title") or "").strip()
+        if q:
+            out.append({"question": q, "layer": name, "card_id": it.get("id"), "layer_key": layer})
+    return {"items": out[: max(1, int(limit or 10))], "updated_at": data.get("updated_at")}
+
+
+@app.post("/api/qa/agent")
+async def qa_agent(body: dict = Body(...)) -> dict:
+    """固定答案问答：关键词命中知识卡就回卡片，没命中就如实说"未命中"。"""
+    t0 = time.perf_counter()
+    question = str(body.get("question") or "").strip()
+    data = _load_kb()
+    items = data.get("items") or []
+    if not question:
+        return {"ok": False, "code": "EMPTY_QUESTION", "msg": "问题不能为空",
+                "answer_short": "", "answer_body": "", "risk_flags": ["not_found"],
+                "confidence": 0.0, "sources": [], "steps": [], "related_queries": [],
+                "agent": {"mode": "local", "model": "", "demo": True}}
+    ms = int((time.perf_counter() - t0) * 1000)
+    payload = qa_faq.answer_payload(items, question, ms)
+    payload["ok"] = True
+    payload["question"] = question
+    return payload
+
+
 
 # ------------------------------------------------------------------ 桌宠事件
 # 桌宠（麦克风 + VAD + ASR + 诈骗三层）跑在用户机器的桌宠进程里。它把 PetEvent
@@ -768,6 +841,58 @@ async def pet_state() -> dict:
 @app.get("/api/pet/history")
 async def pet_history(n: int = 20) -> dict:
     return {"items": PET.history(n)}
+
+
+# ------------------------------------------------------------------ 桌宠设置
+# 契约见 设计与开发文档\47-桌宠设置接口.md（5号 16:25 定死字段与鉴权）。
+# 生效链路：服务端只负责"存 + 回真值"，球每 3 秒读同一份文件（5号 16:08 拍板：
+# 球只读不写）。这样球重启、页面刷新、托盘改开关，都落到同一份 JSON 上。
+
+from server.core import pet_settings  # noqa: E402
+
+
+@app.get("/api/pet/settings")
+async def pet_settings_get() -> dict:
+    """免 token：页面首屏就要读。文件不存在时回默认值并顺手落盘。"""
+    return pet_settings.load()
+
+
+@app.put("/api/pet/settings")
+async def pet_settings_put(body: dict = Body(...)) -> dict:
+    """整对象覆盖（页面永远发全量）。越界回 400，不静默吞。"""
+    obj, err = pet_settings.validate_strict(body)
+    if err:
+        return JSONResponse({"ok": False, "code": "BAD_SETTINGS", "msg": err,
+                             "settings": obj}, status_code=400)
+    try:
+        pet_settings.save(obj)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "code": "SAVE_FAILED",
+                             "msg": f"落盘失败：{type(e).__name__}: {e}"}, status_code=500)
+    applied = dict(obj)
+    applied["applied_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    applied["ball_px"] = pet_settings.BALL_PX.get(obj["ball_scale"])
+    return applied
+
+
+@app.get("/api/pet/consent")
+async def pet_consent_get() -> dict:
+    """麦克风授权状态（数据源就是本机 consent.json 里的 mic 段）。"""
+    from client import consent as consent_mod
+
+    return {"granted": consent_mod.is_mic_accepted(),
+            "granted_at": consent_mod.mic_accepted_at() or None,
+            "scope": "mic",
+            "version": consent_mod.MIC_CONSENT_VERSION}
+
+
+@app.delete("/api/pet/consent")
+async def pet_consent_delete() -> dict:
+    """撤回麦克风授权（幂等：本来就没有也回 200）。"""
+    from client import consent as consent_mod
+
+    consent_mod.revoke_mic()
+    return {"granted": False}
 
 
 @app.websocket("/ws/pet")
