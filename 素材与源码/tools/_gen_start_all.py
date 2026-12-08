@@ -1,16 +1,27 @@
 """生成 start_all.bat（GBK 落盘）。
 
+⚠️ 2026-12-08 起 start_all.bat **是手工维护版**：`%~dp0..` 相对根、`configs\backend.bat`
+自动生成、`secrets.bat` 加载、PY_RHAI/PY_SY/TOKEN 默认值等改动都只落在 .bat 里，
+本模板没有同步。直接跑本脚本会把那些修复冲掉（实测 28 insertions / 35 deletions）。
+因此默认**拒绝覆盖**，确需重生成请显式加 `--force`，之后必须人工补回上述四类改动。
+
 改动点（相对上一版）：
 1. 支持"单上游进程"：一个 rh-ai-detector 同时提供视觉与音频（SINGLE_UPSTREAM=1），
    少一个 1.2GB 模型进程、少一个窗口；实测 8 次人脸复核 + 3 次音频复核并发，
    无超时、无跳过（recheck p50 1395ms、audio p50 341ms）。
 2. 四个服务窗口改为**最小化启动 + 输出落盘**（out\\svc_*.log），需要看日志时不用
    同时开着四个黑窗口。
+3. 活体 h5-realhuman 默认不起（2026-12-08）：已判定停用，需要回归时设 WITH_LIVENESS=1。
 """
 
+import sys
 from pathlib import Path
 
 BAT = Path(__file__).resolve().parent.parent / "start_all.bat"
+
+if BAT.exists() and "--force" not in sys.argv:
+    print(f"refused: {BAT} 是手工维护版，直接重生成会丢改动（见文件头注释）；确需覆盖请加 --force")
+    raise SystemExit(2)
 
 CONTENT = r"""@echo off
 chcp 936 >nul
@@ -57,8 +68,10 @@ if not defined SINGLE_UPSTREAM set "SINGLE_UPSTREAM=1"
 rem  合并模式下音频复用视觉进程的端口
 if "%SINGLE_UPSTREAM%"=="1" set "PORT_VOICE=%PORT_FACE%"
 
-rem  等上游时要凑齐几个监听端口：单进程=上游1个+活体1个；双进程=再+音频1个
-if "%SINGLE_UPSTREAM%"=="1" ( set "UPSTREAM_NEED=2" ) else ( set "UPSTREAM_NEED=3" )
+rem  等上游时要凑齐几个监听端口：单进程=上游1个；双进程=再+音频1个；
+rem  活体服务默认不起（已判定停用），需要回归时 set WITH_LIVENESS=1 才多算 1 个
+if "%SINGLE_UPSTREAM%"=="1" ( set "UPSTREAM_NEED=1" ) else ( set "UPSTREAM_NEED=2" )
+if /i "%WITH_LIVENESS%"=="1" set /a UPSTREAM_NEED+=1
 
 rem  默认值用 %USERPROFILE% 而不是写死本机用户名：别人 clone 下来也能双击起来，
 rem  只有 conda 装在非默认位置的人才需要改（或直接在 secrets.bat 里覆盖 PY_RHAI/PY_SY）。
@@ -99,8 +112,12 @@ if "%SINGLE_UPSTREAM%"=="1" (
   start "tropa-%PORT_VOICE%" /MIN /D "%SVC%" cmd /c "%ENV1% set RHAI_PORT=%PORT_VOICE%&& "%PY_RHAI%" app.py > "%LOGDIR%\svc_tropa.log" 2>&1"
 )
 
-echo [2/3] 活体 h5-realhuman:%PORT_LIVE%  （已停用，回归测试用）
-start "liveness-%PORT_LIVE%" /MIN /D "%SUITE%\h5-realhuman" cmd /c "set PYTHONPATH=%SHIM%&& set RH_API_KEY=%RH_KEY%&& set RH_PORT=%PORT_LIVE%&& "%PY_RHAI%" app.py > "%LOGDIR%\svc_live.log" 2>&1"
+rem  活体服务默认不起（2026-12-08 起）：它已判定停用，白占一个进程和 87MB；
+rem  需要回归测试时在 secrets.bat 里 set "WITH_LIVENESS=1"，:wait_upstream 会自动多等 1 个端口。
+if /i "%WITH_LIVENESS%"=="1" (
+  echo [2/3] 活体 h5-realhuman:%PORT_LIVE%
+  start "liveness-%PORT_LIVE%" /MIN /D "%SUITE%\h5-realhuman" cmd /c "set PYTHONPATH=%SHIM%&& set RH_API_KEY=%RH_KEY%&& set RH_PORT=%PORT_LIVE%&& "%PY_RHAI%" app.py > "%LOGDIR%\svc_live.log" 2>&1"
+)
 
 echo.
 echo 等待上游加载完（GenD 1.2GB + tropa 1.2GB，冷启约 30~90 秒）...

@@ -72,7 +72,9 @@ rem  合并模式下音频复用视觉进程的端口
 if "%SINGLE_UPSTREAM%"=="1" set "PORT_VOICE=%PORT_FACE%"
 
 rem  等上游时要凑齐几个监听端口：单进程=上游1个+活体1个；双进程=再+音频1个
-if "%SINGLE_UPSTREAM%"=="1" ( set "UPSTREAM_NEED=2" ) else ( set "UPSTREAM_NEED=3" )
+rem  活体默认不起，需要回归时 set WITH_LIVENESS=1 才多算 1 个端口
+if "%SINGLE_UPSTREAM%"=="1" ( set "UPSTREAM_NEED=1" ) else ( set "UPSTREAM_NEED=2" )
+if /i "%WITH_LIVENESS%"=="1" set /a UPSTREAM_NEED+=1
 
 if /i "%~1"=="stop"   goto :stop
 if /i "%~1"=="status" goto :status
@@ -98,8 +100,8 @@ if "%SINGLE_UPSTREAM%"=="1" (
   start "tropa-%PORT_VOICE%" /MIN /D "%SVC%" cmd /c "%ENV1% set RHAI_PORT=%PORT_VOICE%&& "%PY_RHAI%" app.py > "%LOGDIR%\svc_tropa.log" 2>&1"
 )
 
-echo [2/3] 活体 h5-realhuman:%PORT_LIVE%  （已停用，回归测试用）
-start "liveness-%PORT_LIVE%" /MIN /D "%SUITE%\h5-realhuman" cmd /c "set PYTHONPATH=%SHIM%&& set RH_API_KEY=%RH_KEY%&& set RH_PORT=%PORT_LIVE%&& "%PY_RHAI%" app.py > "%LOGDIR%\svc_live.log" 2>&1"
+echo [2/3] 活体 h5-realhuman:%PORT_LIVE%  （默认不起；set WITH_LIVENESS=1 才启动）
+if /i "%WITH_LIVENESS%"=="1" start "liveness-%PORT_LIVE%" /MIN /D "%SUITE%\h5-realhuman" cmd /c "set PYTHONPATH=%SHIM%&& set RH_API_KEY=%RH_KEY%&& set RH_PORT=%PORT_LIVE%&& "%PY_RHAI%" app.py > "%LOGDIR%\svc_live.log" 2>&1"
 
 echo.
 echo 等待上游加载完（GenD 1.2GB + tropa 1.2GB，冷启约 30~90 秒）...
