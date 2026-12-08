@@ -38,11 +38,16 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALL_DIR = ROOT.parent / "悬浮球_定版" / "01_源码"
 POS_FILE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DualGuard" / "ball_pos.json"
+
+# 前端页面自 2026-12-08 起统一由 5号 的静态服务托管（8011）；
+# 8000 只做 API（/api/*、/ws/*），开 8000 根路径会看到 404 指路页。
+FRONTEND_URL = os.environ.get("SHENYING_FRONTEND", "http://127.0.0.1:8011/index.html")
 
 POLL_S = 0.7          # 轮询间隔，与 Electron 版桌宠保持一致
 STALE_GUARD_S = 60.0  # 后端虽然给 30/60 秒 stale，这里再兜一层
@@ -305,7 +310,12 @@ def main(argv: list[str] | None = None) -> int:
             ball.set_source(new)
             ball.toast("来源：" + ("摄像头" if new == "camera" else "屏幕共享"))
         elif aid == "open":
-            ball.toast("监控台：http://127.0.0.1:8000/api/pet/state")
+            # 开前端（监控台）走 8011；8000 只是 API，不是页面
+            try:
+                webbrowser.open(FRONTEND_URL)
+                ball.toast("已打开监控台")
+            except Exception as exc:
+                ball.toast(f"打不开前端：{exc}")
 
     ball = ball_ui.BallUI(
         ball_scale,
