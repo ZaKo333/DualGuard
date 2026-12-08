@@ -1,0 +1,17 @@
+
+  /* 遮罩：灰<+ 模糊 */
+  #loginMask{ background: rgba(142,147,155,.42) !important;
+              -webkit-backdrop-filter: blur(7px) saturate(90%) !important;
+              backdrop-filter: blur(7px) saturate(90%) !important;
+              align-items: flex-start !important; justify-content: flex-end !important; }
+  /* 卡片改为挂在胶囊下方 */
+  #loginCard{ position: absolute !important; width: 320px !important;
+              padding: 20px 22px 18px !important; border-radius: 16px !important;
+              transform-origin: top right; animation: pop .14s ease-out; }
+  @keyframes pop{ from{ opacity:0; transform: translateY(-4px) scale(.98);} to{ opacity:1; transform:none;} }
+  #loginCard h3{ font-size:17px !important; }
+  
+  #stage { --dl: calc(10vh + 8px); }
+
+  #stage { --content-pad-x: calc(var(--frame,18px) * 2 + 68px + 10.5%); }
+  

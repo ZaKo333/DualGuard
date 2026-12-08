@@ -1,0 +1,307 @@
+
+  :root{
+    --outer: 3px;        /* 窗口比边框大 3px */
+    --radius: 22px;
+    --line: rgba(255,255,255,.88);
+    --ink-2: #6b7079;
+    --accent: #2875ed;
+    --frame: 10px;   /* 边框（亚克力带）宽度 */
+    --edge: 1.8vh;      /* 艳色区四边到窗口边的距离（左<上下<*/
+    --band: 10vh;       /* 拖动区高<= 蓝线位置 */
+    --gap: calc((100vh - 2 * var(--edge)) * 0.025);   /* 艳色区高度的 2.5% */
+  }
+  html, body{
+    margin:0; height:100%;
+    background:transparent !important;
+    overflow:hidden;
+    font:13px/1.5 "Inter","Microsoft YaHei UI",system-ui,sans-serif;
+    user-select:none;
+  }
+
+  /* <透明亚克力边<*/
+  #base{
+    position:fixed;
+    inset:var(--outer);
+    z-index:10;
+    border-radius:var(--radius);
+    background:linear-gradient(158deg,
+      rgba(255,255,255,.34) 0%,
+      rgba(255,255,255,.20) 46%,
+      rgba(255,255,255,.26) 100%);
+    box-shadow:
+      inset 0 0 0 1px var(--line),
+      inset 0 1px 0 rgba(255,255,255,.95),
+      inset 0 -1px 0 rgba(255,255,255,.30),
+      0 0 0 1px rgba(8,12,20,.22);
+    -webkit-app-region:no-drag;
+  }
+
+  /* <艳色区（占位色） */
+  #content{
+    position:absolute;
+    inset:1.8%;
+    border-radius:calc(var(--radius) - 4px);
+    background:#ff2d95;
+    display:flex; align-items:stretch; overflow:visible;   /* 让菜单的悬停标签能出<*/
+    -webkit-app-region:no-drag;
+  }
+
+
+  /* 顶部图标：垂直居中于「艳色区上沿」与「拖动线下沿(10%)」之<*/
+  #logo{
+    position:absolute;
+    left:0; width:7%; min-width:70px;
+    display:grid; justify-items:center; gap:5px;
+    z-index:80; pointer-events:none;
+    transform:translateY(-50%);
+  }
+  #logo .ico{
+    width:30px; height:30px; border-radius:9px;
+    display:grid; place-items:center;
+    background:transparent;
+    box-shadow:none;
+  }
+  #logo .ico{ width:32px; height:32px; border-radius:0; }
+  #logo .logo-png{ width:30px; height:auto; display:block; }
+  #logo .bar{
+    width:22px; height:2px; border-radius:2px;
+    background:linear-gradient(90deg,#39b7e8,#4ea3ff);
+  }
+  /* <菜单列：<7%、四角圆、只放图标、悬停出<*/
+  #menu{ position:relative;
+    position:relative;
+    z-index:70;
+    width:7%;
+    min-width:70px;
+    flex:0 0 auto;
+    background:#fff;
+    border-radius:14px;
+    box-shadow:0 1px 2px rgba(10,16,28,.05), 0 10px 26px -18px rgba(10,16,28,.26);
+    display:flex; flex-direction:column; align-items:center;
+    padding: calc(var(--band) - var(--edge) + var(--gap)) 0 12px;
+    gap:4px;
+    overflow:visible;
+  }
+  .m-logo{
+    width:34px; height:34px; border-radius:10px;
+    display:grid; place-items:center;
+    background:linear-gradient(150deg,#eef6f4,#dfeeea);
+    color:#0f5f58; margin-bottom:14px; flex:0 0 auto;
+  }
+  .m-item{ position:relative;
+    width:38px; height:38px; border-radius:11px;
+    display:grid; place-items:center;
+    color:var(--ink-2); background:transparent; border:0; padding:0;
+    cursor:pointer; transition:background .16s, color .16s;
+    flex:0 0 auto;
+  }
+  .m-item:hover{ background:rgba(40,117,237,.10); color:var(--accent); }
+  .m-item.is-on::before{ content:""; position:absolute; left:50%; transform:translateX(-50%); width:16px; top:-5px; height:3px; border-radius:2px; background:#2875ed; }
+  .m-item.is-on{ background:rgba(40,117,237,.14); color:var(--accent); }
+  .m-item svg{ width:19px; height:19px; display:block; }
+  #menu .m-item[data-label="首页"] svg{ width:24px; height:24px; }
+
+  .m-item::after{
+    content:attr(data-label);
+    position:absolute; left:calc(100% + 8px); top:50%;
+    transform:translateY(-50%) translateX(-4px);
+    padding:5px 10px; border-radius:8px;
+    background:rgba(24,26,30,.92); color:#fff;
+    font-size:12px; white-space:nowrap;
+    opacity:0; pointer-events:none;
+    transition:opacity .14s, transform .14s;
+    z-index:9999;
+  }
+  .m-item:hover::after{ opacity:1; transform:translateY(-50%) translateX(0); }
+
+  .m-gap{ flex:1 1 auto; }
+
+  #stage{
+    flex:1 1 auto; min-width:0;
+    display:grid; place-items:center;
+    color:#fff; letter-spacing:.22em; font-size:12px; font-weight:600;
+  }
+
+  /* <拖动区：上边 10% */
+  .drag{
+    position:fixed; z-index:50;
+    -webkit-app-region:drag;
+    background:rgba(255,255,255,.002);
+  }
+  .drag.n{ left:0; right:0; top:0; height:10%; }
+
+  /* 活动指示线：贴在当前项上方（<CSS，无需 JS<*/
+  #mark{
+    position:absolute; left:6px; right:6px; height:2px; top:0;
+    background:linear-gradient(90deg,rgba(40,117,237,.15),#2875ed,rgba(40,117,237,.15));
+    border-radius:2px; z-index:6; pointer-events:none;
+    transition:top .18s cubic-bezier(.2,.9,.25,1.15), opacity .15s;
+  }
+
+  /* <边缘缩放把手 */
+  .rz{ position:fixed; z-index:60; -webkit-app-region:no-drag; }
+  .rz.n{ left:10px; right:10px; top:0; height:5px; cursor:n-resize; }
+  .rz.s{ left:10px; right:10px; bottom:0; height:5px; cursor:s-resize; }
+  .rz.w{ top:10px; bottom:10px; left:0; width:5px; cursor:w-resize; }
+  .rz.e{ top:10px; bottom:10px; right:0; width:5px; cursor:e-resize; }
+  .rz.nw{ left:0; top:0; width:10px; height:10px; cursor:nw-resize; }
+  .rz.ne{ right:0; top:0; width:10px; height:10px; cursor:ne-resize; }
+  .rz.sw{ left:0; bottom:0; width:10px; height:10px; cursor:sw-resize; }
+  .rz.se{ right:0; bottom:0; width:10px; height:10px; cursor:se-resize; }
+  /* 去掉原子环上方那条小横线 */
+  #logo::before, #logo::after{ display:none !important; }
+  #logo{ border-top:0 !important; }
+  /* ==== 微调 ==== */
+  #logo .bar{ display:none !important; }
+  /* 去掉菜单顶部那条蓝色活动指示<*/
+  #mark{ display:none !important; }
+  #menu::before, #menu::after{ display:none !important; }
+  /* 图标/按钮随窗口高度缩放（1vh = 窗口高的 1%<*/
+  .m-item{ width:clamp(30px,4.9vh,46px) !important; height:clamp(30px,4.9vh,46px) !important; }
+  .m-item svg{ width:clamp(17px,2.75vh,27px) !important; height:clamp(17px,2.75vh,27px) !important; }
+  @media (max-height: 620px){ #menu .m-gap{ display:none !important; } #menu{ padding-top:calc(var(--band) - var(--edge) + var(--gap)) !important; } }
+  /* 菜单右侧占位列（= 边框宽度）与内容<*/
+  .spacer-col{ flex:0 0 var(--frame, 10px); width:var(--frame, 10px); align-self:stretch; background:transparent; }
+  #stage{ flex:1 1 auto; min-width:0; display:flex; align-items:center; justify-content:center;
+    background:#ffffff;   /* 内容区底<*/
+    border-radius:calc(var(--radius) - 6px); }
+  /* 内容区底色（覆盖前面的规则） */
+  #stage{ background:#ffffff !important; border-radius:calc(var(--radius) - 6px); margin:0; }
+  /* 艳色占位底色改白，缝透出白底<无颜< */
+  #content{ background:transparent !important; }   /* 留空：透出下面（壁<亚克力） */
+  /* 窗口控制：内容区右上角，距上/右各 = 边框宽度 */
+  #stage{ position:relative; }
+  #winctl{ position:absolute; top:var(--frame,10px); right:var(--frame,10px); display:flex; gap:6px; z-index:20; }
+  #winctl button{
+    width:30px; height:30px; border:0; border-radius:9px; cursor:pointer;
+    background:transparent; color:#8b8f98; font-size:13px; line-height:1;
+    display:flex; align-items:center; justify-content:center;
+    transition:background .15s, color .15s;
+  }
+  #winctl button:hover{ background:rgba(20,22,26,.07); color:#31343b; }
+  #winctl button.act-close:hover{ background:#e5484d; color:#fff; }  /* 修复①：按钮浮在拖动区之上，且自身可<*/
+  #winctl{ z-index:9999 !important; -webkit-app-region:no-drag !important; }
+  #winctl button{ -webkit-app-region:no-drag !important; position:relative; z-index:10000; }
+  /* 修复②：内容板圆<+ 阴影回来 */
+  #stage{
+    border-radius:18px !important;
+    box-shadow:0 10px 34px -14px rgba(10,14,25,.22), 0 1px 0 rgba(255,255,255,.6) inset !important;
+    overflow:hidden;
+  }
+  /* 菜单板也给同样的圆角与阴影，两块呼应 */
+  #menu{
+    border-radius:18px !important;
+    box-shadow:0 10px 30px -16px rgba(10,14,25,.18) !important;
+  }  /* 拖区让出右上<132px，按钮从此不落在 drag 区内 */
+  .drag.n{ right:132px !important; }
+  /* 两块板底色统一 */
+  #menu{ background:rgb(242,242,242) !important; }
+  #stage{ background:rgb(242,242,242) !important; }  /* 最大化图标略放大（只放图标不放按钮<*/
+  #winctl button[data-act="max"]{ font-size:16px; line-height:1; }
+  #winctl button[data-act="min"]{ font-size:15px; }
+  #winctl button[data-act="close"]{ font-size:14px; }  /* 两键圆角矩形容器 */
+  #winctl{
+    background:rgba(20,22,26,.045);
+    border:1px solid rgba(20,22,26,.06);
+    border-radius:12px;
+    padding:3px;
+    gap:2px;
+  }
+  #winctl button{ width:26px; height:24px; border-radius:9px; }
+  #winctl button[data-act="min"]{ font-size:15px; }
+  #winctl button[data-act="close"]{ font-size:14px; }
+  .drag.n{ right:96px !important; }  /* 胶囊：圆角呼应内容区(18px)，边<边框宽度，按钮垂直居<*/
+  #winctl{
+    top: var(--frame,10px) !important;
+    right: var(--frame,10px) !important;
+    border-radius: 16px !important;
+    align-items: center !important;
+    height: 30px;
+    box-sizing: border-box;
+  }
+  #winctl button{ height: 24px !important; display:flex; align-items:center; justify-content:center; }  /* 胶囊高度 = 2×边框宽，其余等比 */
+  #winctl{
+    height: calc(var(--frame,10px) * 2) !important;
+    padding: 0 calc(var(--frame,10px) * .2) !important;
+    gap: calc(var(--frame,10px) * .2) !important;
+    border-radius: calc(var(--frame,10px) * 1.6) !important;
+    align-items: center !important;
+  }
+  #winctl button{
+    width: calc(var(--frame,10px) * 1.7) !important;
+    height: calc(var(--frame,10px) * 1.4) !important;
+    border-radius: calc(var(--frame,10px) * .9) !important;
+    font-size: calc(var(--frame,10px) * 1.3) !important;
+  }  /* 亚克力边<18px；胶<= 2×18 = 36px 高，<= 内容<5% */
+  :root{ --frame: 18px; }
+  #winctl{
+    width: 5% !important;
+    height: calc(var(--frame) * 2) !important;     /* 36px */
+    padding: 3px !important;
+    gap: 3px !important;
+    border-radius: calc(var(--frame)) !important;  /* 18px */
+    align-items: stretch !important;
+    box-sizing: border-box;
+  }
+  #winctl button{
+    flex: 1 1 0 !important;
+    width: auto !important;
+    height: auto !important;
+    border-radius: calc(var(--frame) * .78) !important;  /* 14px */
+    font-size: 15px !important;
+  }  /* 胶囊<% <+ 拉开间隔 + 亚克力质<*/
+  #winctl{
+    width: 7% !important;
+    gap: 10px !important;
+    padding: 4px 6px !important;
+    background: rgba(255,255,255,.40) !important;
+    -webkit-backdrop-filter: blur(18px) saturate(150%) !important;
+    backdrop-filter: blur(18px) saturate(150%) !important;
+    border: 1px solid rgba(255,255,255,.55) !important;
+    border-radius: 18px !important;
+    box-shadow:
+      0 8px 20px -10px rgba(10,14,25,.38),     /* 底部阴影 */
+      inset 0 1px 0 rgba(255,255,255,.90);     /* 顶部高光 */
+  }  /* 阴影收敛 + 按钮热区与图标对<*/
+  #winctl{
+    justify-content: center !important;
+    box-shadow:
+      0 5px 14px -9px rgba(10,14,25,.20),
+      inset 0 1px 0 rgba(255,255,255,.85) !important;
+  }
+  #winctl button{
+    flex: 0 0 34px !important;
+    width: 34px !important;
+    height: 100% !important;
+    padding: 0 !important;
+    line-height: 1 !important;
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+  }
+  #winctl button[data-act="min"]{ padding-bottom: 2px !important; }  .drag.n{ right: calc(var(--frame,10px) + max(120px, 8%)) !important; }
+  /* 胶囊 2：左侧隔 1 倍边框，高度同胶<，宽 = 1.5× 菜单<7% <10.5%) */
+  #winctl2{
+    position: absolute;
+    top: var(--frame,10px);
+    right: calc(var(--frame,10px) + 7% + var(--frame,10px));
+    width: auto;
+    min-width: calc(var(--frame,10px) * 8);
+    padding: 0 calc(var(--frame,10px) * 1.2);
+    height: calc(var(--frame,10px) * 2);
+    box-sizing: border-box;
+    background: rgba(255,255,255,.40);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    backdrop-filter: blur(18px) saturate(150%);
+    border: 1px solid rgba(255,255,255,.55);
+    border-radius: 18px;
+    box-shadow: 0 5px 14px -9px rgba(10,14,25,.20), inset 0 1px 0 rgba(255,255,255,.85);
+  }  /* 拖动层让位：两个胶囊 + 3 倍边框全避开 */
+  .drag.n{ right: calc(10.5% + 7% + (var(--frame,18px) * 3)) !important; }
+  #winctl, #winctl2, #winctl button, #winctl2 *{ -webkit-app-region: no-drag !important; }
+  /* <内容区铺满整块板 */
+  #topbar > #stage {
+    width: 100% !important;
+    max-width: none !important;
+    flex: 1 1 auto !important;
+  }

@@ -1,0 +1,27 @@
+
+/* ==== 3 号层纵向几何：与 #content 的 inset:1.8% 对齐 ==== */
+#topbar{
+  background: rgba(247,247,246,.92) !important;
+  top: calc(1.8% + 2.5px) !important;
+  bottom: calc(1.8% + 3.5px) !important;
+  height: auto !important;
+  box-sizing: border-box !important;
+  padding-top: calc(100vh * 0.964 * 0.082) !important;  /* stage 上边距 = content 高的 8.2%（content 高 = 视口高 × 0.964） */
+  padding-bottom: 10px !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+#topbar::before{ display: none !important; content: none !important; }
+
+#topbar > #stage{
+  position: static !important;
+  margin: 0 !important; padding: 0 !important;
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  height: auto !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  border-top: 1px solid rgba(17,24,39,.14) !important;
+}

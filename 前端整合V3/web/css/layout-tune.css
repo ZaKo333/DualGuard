@@ -1,0 +1,50 @@
+
+
+/* #pages 加宽 20 个边框距（左右各外扩 100px） */
+#pages{
+  width: 83.72% !important;   /* 纯百分比：左右边距各 ≈8.14%，窗口缩放比例不变 */   /* 原宽度 × 0.8 */
+  margin-left: auto !important;   /* 左右居中 */
+  margin-right: auto !important;
+  box-sizing: border-box !important;
+}
+
+
+/* 两列外移 35px（用 relative 偏移，不被 grid 轨道吃掉） */
+.pgsec .pgcol-a{ position:relative !important; left:-35px !important; }
+.pgsec .pgcol-b{ position:relative !important; right:-35px !important; }
+
+/* 实时监控段：整段单列铺满（监控台自带左右栏，不再套外壳的两列） */
+.pgsec.pgsec-wide{
+  grid-template-columns:1fr !important;
+  gap:0 !important;
+  padding-top:calc(7vh - var(--band) + var(--edge)) !important;
+}
+.pgsec.pgsec-wide .pgcol-live{
+  position:relative;
+  left:-35px;                 /* 补齐其它段的 -35px 光学偏移，左缘与外层文字对齐 */
+  width:calc(100% + 70px);    /* 左右各顶到外壳的光学边 */
+  min-width:0;
+  overflow:visible;
+}
+
+/* 桌宠管理段：轨道交给外壳默认（和首页/其它段完全同一套），只调上边距 */
+.pgsec.pgsec-pet{
+  padding-top:calc(7vh - var(--band) + var(--edge)) !important;
+}
+
+
+
+/* 拖拽热区透明化（它是 topmost 命中层，疑似带半透明底色） */
+div.drag{ background: transparent !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+/* 用户图标：左边距对齐上下边距（图标是 background-image，改 background-position） */
+#uBtn{ padding-right:0 !important; background-position: 0px center !important; }
+
+/* #winctl2 整体右移 7px（transform 只改绘制，不动 right 计算） */
+#topbar #winctl2{ transform: translateX(7px) !important; }
+
+/* 用户图标 (#uAvatar) 左边距 10 → 3px，使左=上下 */
+#winctl2{ padding-left:5px !important; }
+
+/* 用户图标左移 7px：直接负 margin，特异性最高，不受 padding 简写影响 */
+#topbar #winctl2 #uAvatar{ margin-left:0 !important; }

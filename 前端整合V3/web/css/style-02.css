@@ -1,0 +1,33 @@
+
+  /* ===== 胶囊2：用户入<===== */
+  #winctl2{ display:flex; align-items:center; gap:8px; padding:0 10px; cursor:default; }
+  #uAvatar{ width:20px; height:20px; border-radius:50%; flex:0 0 20px;
+            background:rgba(40,117,237,.10); display:flex; align-items:center; justify-content:center; }
+  #uAvatar svg{ width:13px; height:13px; stroke:#6b7280; fill:none; stroke-width:1.8; }
+  #uBtn{ flex:1 1 auto; height:100%; border:0; background:transparent; cursor:pointer;
+         font:500 12px/1 "Segoe UI","Microsoft YaHei",sans-serif; color:#4b5563;
+         text-align:left; padding:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #uBtn:hover{ color:#2875ed; }
+  /* ===== 登录弹窗 ===== */
+  #loginMask{ position:fixed; inset:0; background:rgba(12,16,24,.28);
+              display:none; align-items:center; justify-content:center; z-index:99999; }
+  #loginMask.on{ display:flex; }
+  #loginCard{ width:340px; background:#fff; border-radius:18px; padding:26px 26px 20px;
+              box-shadow:0 24px 60px -24px rgba(10,14,25,.45), 0 0 0 1px rgba(20,22,26,.06); }
+  #loginCard h3{ margin:0 0 4px; font:600 19px/1.3 "Songti SC",serif; color:#1b1e24; }
+  #loginCard p{ margin:0 0 18px; font:12px/1.6 "Segoe UI","Microsoft YaHei",sans-serif; color:#8b8f98; }
+  #loginCard label{ display:block; font:500 12px/1 "Segoe UI","Microsoft YaHei",sans-serif; color:#4b5563; margin:0 0 6px; }
+  #loginCard input{ width:100%; height:38px; border:1px solid #e4e2dc; border-radius:10px;
+                    padding:0 12px; font:13px/1 "Segoe UI","Microsoft YaHei",sans-serif; color:#1b1e24;
+                    box-sizing:border-box; outline:none; margin:0 0 14px; background:#fff; }
+  #loginCard input:focus{ border-color:#2875ed; box-shadow:0 0 0 3px rgba(40,117,237,.12); }
+  #loginCard .row{ display:flex; gap:10px; margin-top:4px; }
+  #loginCard button{ flex:1; height:40px; border-radius:10px; border:0; cursor:pointer;
+                     font:600 13px/1 "Segoe UI","Microsoft YaHei",sans-serif; }
+  #lgOK{ background:#2875ed; color:#fff; }
+  #lgOK:hover{ background:#1f66d6; }
+  #lgCancel{ background:#f3f2ee; color:#4b5563; }
+  #lgMsg{ font:12px/1.5 "Segoe UI","Microsoft YaHei",sans-serif; color:#e5484d; min-height:16px; margin:-4px 0 8px; }
+  /* 拖动层让位：两个胶囊 + 3 倍边框全避开 */
+  .drag.n{ right: calc(10.5% + 7% + (var(--frame,18px) * 3)) !important; }
+  #winctl, #winctl2, #winctl button, #winctl2 *{ -webkit-app-region: no-drag !important; }

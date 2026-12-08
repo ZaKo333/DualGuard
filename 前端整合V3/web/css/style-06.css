@@ -1,0 +1,8 @@
+
+  /* 卡片回到遮罩正中 */
+  #loginMask{ align-items: center !important; justify-content: center !important; }
+  #loginCard{ position: relative !important; top: auto !important; right: auto !important;
+              left: auto !important; bottom: auto !important; transform: none !important; }
+  /* 遮罩只在打开时吃点击 */
+  #loginMask{ pointer-events: none; }
+  #loginMask.on{ pointer-events: auto; }

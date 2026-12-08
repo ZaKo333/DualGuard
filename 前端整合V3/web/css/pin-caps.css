@@ -1,0 +1,13 @@
+
+/* 胶囊归位：距 stage 上沿 1 个边框距(10px)、距右沿 1 个边框距(10px) */
+#topbar > #winctl{
+  top: 98px !important;
+  right: 10px !important;
+  bottom: auto !important;
+  width: auto !important;
+}
+#topbar > #winctl2{
+  top: 98px !important;
+  right: 113px !important;   /* 10 + 窗口按钮约 88 + 8 间隙 + 左移 7 */
+  bottom: auto !important;
+}

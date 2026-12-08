@@ -1,0 +1,4 @@
+
+  /* 卡片<mask 的子节点，会继承 pointer-events:none —<必须显式打开 */
+  #loginMask #loginCard,
+  #loginMask #loginCard *{ pointer-events: auto !important; }

@@ -1,0 +1,241 @@
+
+/* ==========================================================================
+   实时监控段 · 大区块排版
+   原来的 268 | 1fr | 338 三列挤得主区只剩 ~475px，改成两列 + 区块标题，
+   卡片放宽、行距拉大，页面变长但不再密。
+   ========================================================================== */
+[data-monitor]{ --lm-gap:26px; --lm-x:22px; }
+
+/* 顶部标题区放松 */
+[data-monitor] .view-head{ margin:4px 0 26px; align-items:flex-start; }
+[data-monitor] .view-sub{ max-width:64ch; line-height:1.8; }
+
+/* 主网格：两列，清掉原来的命名区域 */
+[data-monitor] .live-grid{
+  display:grid !important;
+  grid-template-columns:minmax(0,1.56fr) minmax(0,1fr) !important;
+  grid-template-areas:none !important;
+  gap:var(--lm-gap) !important;
+  align-items:start !important;
+}
+/* stage / rail 只是分组壳，摊平后由下面的 order + grid-column 摆位 */
+[data-monitor] .live-grid > .stage,
+[data-monitor] .live-grid > .rail{ display:contents !important; }
+
+[data-monitor] .stage,
+[data-monitor] .rail,
+[data-monitor] .verdict,
+[data-monitor] .sessions-card,
+[data-monitor] .chart-card,
+[data-monitor] .live-bottom{ grid-area:auto; }
+
+/* 区块标题 */
+[data-monitor] .lm-head{
+  grid-column:1 / -1;
+  display:flex; align-items:baseline; gap:12px; flex-wrap:wrap;
+  margin:10px 0 -6px; padding:0 2px 12px;
+  border-bottom:1px solid rgba(16,24,40,.09);
+}
+[data-monitor] .lm-head.h1{ margin-top:0; }
+[data-monitor] .lm-head i{
+  font-style:normal; font-family:var(--mono,ui-monospace,Consolas,monospace);
+  font-size:9.5px; letter-spacing:.22em; color:#9aa3ad;
+}
+[data-monitor] .lm-head b{ font-size:16px; font-weight:650; color:#0b1220; letter-spacing:.01em; }
+[data-monitor] .lm-head span{ font-size:11.5px; color:#6b7280; }
+
+/* 布点：先标题、再成对卡片 */
+[data-monitor] .lm-head.h1{ order:1 }
+[data-monitor] #streamCard { order:2;  grid-column:1; align-self:stretch }
+[data-monitor] #verdictCard{ order:3;  grid-column:2; align-self:stretch }
+[data-monitor] .lm-head.h2{ order:4 }
+[data-monitor] .chart-card  { order:5;  grid-column:1 / -1 }
+[data-monitor] .lm-head.h3{ order:6 }
+[data-monitor] #qualityCard { order:7;  grid-column:1 }
+[data-monitor] #audioCard   { order:8;  grid-column:2 }
+[data-monitor] .sessions-card{ order:9;  grid-column:1 }
+[data-monitor] #recheckCard { order:10; grid-column:2 }
+[data-monitor] .lm-head.h4{ order:11 }
+[data-monitor] .live-bottom {
+  order:12; grid-column:1 / -1;
+  display:grid; grid-template-columns:1fr 1fr; gap:var(--lm-gap);
+  align-items:stretch;
+}
+
+/* 会话卡原来是贴边的侧栏，现在回到网格里 */
+[data-monitor] .sessions-card{
+  position:static !important;
+  max-height:none !important;
+  overflow:visible !important;
+}
+[data-monitor] .sessions-body{ overflow:visible; max-height:none; min-height:0; }
+
+/* 卡内留白加大 */
+[data-monitor] .card{ padding-bottom:22px !important; }
+[data-monitor] .card-hd{ padding:20px var(--lm-x) 0 !important; }
+[data-monitor] .card-hd h3{ font-size:15px !important; }
+[data-monitor] .kv-list{ margin:14px var(--lm-x) 0 !important; gap:9px !important; }
+[data-monitor] .kv-list dt{ font-size:10.5px !important; }
+[data-monitor] .kv-list dd{ font-size:11.5px !important; }
+
+/* 判定卡跟画面卡同高：两张卡都在同一行，统一拉伸对齐 */
+[data-monitor] #streamCard,
+[data-monitor] #verdictCard{ align-self:stretch; }
+
+/* 判定卡跟画面卡同高时，把底部「证据来源 / 连接命中」压到底，别留一大块白 */
+[data-monitor] #verdictCard{ display:flex; flex-direction:column; }
+[data-monitor] .verdict-inner{ display:flex; flex-direction:column; flex:1 1 auto; }
+[data-monitor] .verdict-foot{ margin-top:auto; }
+
+/* 监控台原来的 body{min-height:100vh} 跟着作用域落到了容器上，把它压回内容高 */
+[data-monitor]{ min-height:0 !important; }
+/* 同理，监控台自带的 body 底色在外壳里是多出来的一层白，抹掉：
+   让标题区域直接坐在外壳背景上，只保留卡片自己的面 */
+[data-monitor]{ background:transparent !important; }
+
+/* 防骗卫士：不要卡内滚动，直接把对话区撑高，内容多了整页滚 */
+[data-monitor]#monQa{ display:block; height:auto; }
+[data-monitor]#monQa > .view{ display:block; }
+[data-monitor]#monQa .qa-grid{ align-items:start; }
+[data-monitor]#monQa .qa-card{ height:auto; min-height:0; }
+[data-monitor]#monQa .qa-log{ flex:0 0 auto; max-height:none; overflow:visible; min-height:520px; display:flex; flex-direction:column; justify-content:center; }
+[data-monitor]#monQa .qa-side{ height:auto; }
+
+/* 知识库还没接上时，右栏那块空的分层容器会露出一条边框，空的就别占位 */
+[data-monitor]#monQa .qa-layers:empty{ display:none; }
+
+/* 欢迎区块离下面的输入区太挤：留出一行，同时把它整体往上推 */
+[data-monitor]#monQa .qa-hero{ margin:0 auto 30px; }
+
+/* 卡片头（小人 + 防骗卫士 那一行）离下面的对话区太贴，往下让出一行 */
+[data-monitor]#monQa .qa-card > .card-hd{ padding-bottom:6px !important; }
+
+/* 实时画面：按钮行和下面的画面贴在一起，给一行间隔（全屏时例外） */
+[data-monitor] .stream-frame{ margin-top:14px; }
+[data-monitor] .stream-frame:fullscreen{ margin:0; }
+
+/* 内容区底边再收 3px：stage 是 #topbar 的 flex 子项，height/margin 都被 !important 顶着，
+   改父级下内边距才生效（原 10px） */
+#topbar{ padding-bottom:13px !important; }
+
+/* 菜单栏与内容板往 5 点钟方向投影（半透明黑），落在亚克力底板上。
+   注意：内容板不能用 filter，filter 会成为内部 position:fixed 元素的包含块，
+   把提示条（#toasts 在实时监控模板里）钉在卡片上。这里改成在原有卡片阴影后追加。 */
+#menu{
+  filter: drop-shadow(8px 14px 26px rgba(0,0,0,.16)) drop-shadow(2px 4px 8px rgba(0,0,0,.08));
+}
+#topbar{ overflow: visible !important; }   /* 放开裁剪，否则内容板的投影被切掉 */
+#stage{
+  box-shadow:
+    var(--card-hi), var(--card-edge), var(--card-shadow),
+    8px 14px 26px rgba(0,0,0,.16),
+    2px 4px 8px rgba(0,0,0,.08) !important;
+  /* 底边渐隐：最后 20px 淡出，避免和透明的 topbar/亚克力之间出现一道硬缝 */
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 20px), transparent 100%);
+          mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 20px), transparent 100%);
+}
+/* 抽屉（接口设置 / 会话详情 / 调试）是 #stage 的后代，遮罩会把它的底边连同底部按钮一起淡掉，
+   所以打开期间临时撤掉遮罩，关掉后自动恢复。 */
+#stage:has(.drawer.is-open){
+  -webkit-mask-image: none;
+          mask-image: none;
+}
+
+/* 抽屉改成一块浮在右侧的圆角卡片：
+   - 高度只占 topbar 那一段（--drawer-top / --drawer-h 由 fitStage 按 #topbar 实测写入），
+     不再顶到窗口上下沿；
+   - 从右边滑进来（位移量 = 自身宽度 + 与边缘的距离），收起时滑出去；
+   - 自带圆角 + 投影，和内容板分得清是一层浮层而不是贴着窗口的一条。
+   选择器用 #stage 提权，盖住 monitor-live.css 里的 [data-monitor] .drawer。 */
+#stage .drawer{
+  /* 距 topbar 顶沿 70px，高度 = topbar 高度 − 110，
+     右边缘再往里 20px（12 → 32）。窗口缩放时按 --drawer-* 重算。 */
+  top: calc(var(--drawer-top, 16px) + 70px);
+  bottom: auto;
+  height: calc(var(--drawer-h, 760px) - 110px);
+  right: 32px;
+  width: 424px;
+  border: 1px solid rgba(16,24,40,.10);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 26px 64px -26px rgba(16,24,40,.34), 0 2px 10px rgba(16,24,40,.06);
+  transform: translateX(calc(100% + 24px));
+}
+#stage .drawer.drawer-wide{ width: 600px; }
+#stage .drawer.is-open{ transform: none; }
+/* 圆角卡片里，头部和底部不要贴着直角边 */
+#stage .drawer .drawer-hd{ border-radius: 16px 16px 0 0; }
+#stage .drawer .drawer-foot{ border-radius: 0 0 16px 16px; }
+
+/* 底部滚动进度条再抬 5px（原 bottom:19px） */
+#sline{ bottom:24px !important; }
+
+/* 提示条（右下角「已连接 …」）左移 3px、整体再抬 15px */
+#toasts{ bottom:33px; right:21px; }
+body:has(.drawer.is-open) #toasts{ bottom:101px; }
+
+/* 活体核验与上面的大区块断开 */
+[data-monitor] .lx-panel{ margin-top:var(--lm-gap) !important; }
+
+/* ========== 折叠：标题行就是开关，默认只展开第一段 ========== */
+[data-monitor] .lm-head{
+  cursor:pointer; user-select:none;
+  border-radius:8px; transition:background .16s;
+}
+[data-monitor] .lm-head:hover{ background:rgba(16,24,40,.028); }
+[data-monitor] .lm-head:focus-visible{ outline:2px solid rgba(15,95,88,.45); outline-offset:3px; }
+[data-monitor] .lm-head .lm-caret{
+  margin-left:auto; align-self:center; flex:0 0 auto;
+  width:0; height:0; border-left:4.5px solid transparent; border-right:4.5px solid transparent;
+  border-top:5.5px solid rgba(16,24,40,.38);
+  transition:transform .18s ease;
+}
+[data-monitor] .lm-head[aria-expanded="true"] .lm-caret{ transform:rotate(180deg); }
+[data-monitor] .lm-head[aria-expanded="false"] b{ color:#39424e; }
+
+/* ========== 圈问号：详细说明挂在 hover 上，页面上只留一行 ========== */
+.dg-q{
+  display:inline-grid; place-items:center;
+  width:14px; height:14px; margin-left:6px; border-radius:50%;
+  border:1px solid rgba(16,24,40,.26); color:rgba(16,24,40,.52);
+  font:600 9px/1 -apple-system,"Segoe UI",system-ui,sans-serif;
+  letter-spacing:0; text-align:center;
+  cursor:help; vertical-align:1px; position:relative; z-index:2; flex:0 0 auto;
+  -webkit-user-select:none; user-select:none;
+}
+.dg-q:hover, .dg-q:focus-visible{ border-color:rgba(15,95,88,.55); color:#0f5f58; z-index:90; }
+.dg-q::after{
+  content:attr(data-tip);
+  position:absolute; left:calc(100% + 8px); top:50%;
+  transform:translateY(-50%) translateX(-4px);
+  width:max-content; max-width:260px; padding:9px 11px; border-radius:9px;
+  background:#111827; color:#f2f4f7; font-size:11.5px; font-weight:400;
+  line-height:1.6; text-align:left; white-space:normal;
+  opacity:0; visibility:hidden; pointer-events:none; z-index:90;
+  box-shadow:0 8px 22px rgba(0,0,0,.22);
+  transition:opacity .14s ease, transform .14s ease;
+}
+.dg-q:hover::after, .dg-q:focus-visible::after{
+  opacity:1; visibility:visible; transform:translateY(-50%) translateX(0);
+}
+/* 靠右的元素把气泡甩到左边 */
+.dg-q.tip-left::after{ left:auto; right:calc(100% + 8px); transform:translateY(-50%) translateX(4px); }
+.dg-q.tip-left:hover::after, .dg-q.tip-left:focus-visible::after{ transform:translateY(-50%) translateX(0); }
+
+/* 收起时把该段主体藏掉（标题留着当一行摘要） */
+[data-monitor].lm-fold-1 #streamCard,
+[data-monitor].lm-fold-1 #verdictCard,
+[data-monitor].lm-fold-2 .chart-card,
+[data-monitor].lm-fold-3 #qualityCard,
+[data-monitor].lm-fold-3 #audioCard,
+[data-monitor].lm-fold-3 .sessions-card,
+[data-monitor].lm-fold-3 #recheckCard,
+[data-monitor].lm-fold-4 .live-bottom{ display:none !important; }
+[data-monitor].lm-fold-5 #lxPanel > .card-hd ~ *{ display:none !important; }
+[data-monitor].lm-fold-5 #lxPanel .lx-panel-hd{ cursor:pointer; }
+[data-monitor].lm-fold-5 #lxPanel{ background:transparent; box-shadow:none; border-color:rgba(16,24,40,.09); }
+
+/* 收起状态下，行与行之间别撑太开 */
+[data-monitor].lm-fold-2,
+[data-monitor].lm-fold-3,
+[data-monitor].lm-fold-4{ row-gap:18px; }

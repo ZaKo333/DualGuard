@@ -1,0 +1,768 @@
+/* =========================================================
+   frame.css · 外圈亚克力边框 + 左侧图标栏 + 独立窗控胶囊
+   放在 skin.css / lens.css 之后加载，只做"外壳装饰"，
+   不改动原有 .auth-screen 网格。
+   ========================================================= */
+
+body.skin{
+  --frame-inset: 12px;
+  --frame-radius: 24px;
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+/* ---------- 1. 外圈亚克力描边环 ---------- */
+.app-frame{
+  position: fixed;
+  inset: var(--frame-inset);
+  border-radius: var(--frame-radius);
+  pointer-events: none;
+  z-index: 60;
+  /* 环本身 */
+  box-shadow:
+    0 0 0 1px rgba(255,255,255,.55),
+    0 0 0 7px rgba(255,255,255,.10),
+    0 0 0 8px rgba(255,255,255,.20),
+    inset 0 1px 0 rgba(255,255,255,.85),
+    inset 0 -1px 0 rgba(255,255,255,.35),
+    inset 0 0 30px rgba(255,255,255,.10),
+    0 24px 60px -24px rgba(10,16,28,.55);
+  backdrop-filter: blur(0.5px);
+}
+/* 环内一层极淡的雾，让"内容区"和"边框"分层 */
+.app-frame::after{
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border-radius: calc(var(--frame-radius) - 6px);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.18);
+}
+
+/* ---------- 2. 左侧图标栏 ---------- */
+.app-rail{
+  position: fixed;
+  left: calc(var(--frame-inset) + 14px);
+  top: calc(var(--frame-inset) + 14px);
+  bottom: calc(var(--frame-inset) + 14px);
+  width: 56px;
+  border-radius: 20px;
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  background: rgba(255,255,255,.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.55),
+    inset 0 0 0 1px rgba(255,255,255,.22),
+    0 10px 24px -16px rgba(10,16,28,.5);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  backdrop-filter: blur(14px) saturate(1.3);
+}
+.app-rail .rlogo{
+  width: 34px; height: 34px; flex: none;
+  border-radius: 50%;
+  display: grid; place-items: center;
+  background: rgba(255,255,255,.85);
+  box-shadow: 0 2px 6px rgba(10,16,28,.18), inset 0 1px 0 #fff;
+  color: #14161A;
+}
+.app-rail .rlogo svg{ width: 18px; height: 18px; }
+.app-rail .rbtn{
+  width: 34px; height: 34px;
+  border: 0; border-radius: 12px;
+  display: grid; place-items: center;
+  background: transparent;
+  color: rgba(20,22,26,.62);
+  cursor: pointer;
+  transition: background .18s ease, color .18s ease, transform .18s ease;
+}
+.app-rail .rbtn:hover{ background: rgba(255,255,255,.55); color: #14161A; }
+.app-rail .rbtn.is-active{ background: rgba(255,255,255,.8); color: #0A84FF; box-shadow: inset 0 1px 0 #fff; }
+.app-rail .rbtn svg{ width: 17px; height: 17px; }
+.app-rail .rspacer{ flex: 1; }
+
+/* ---------- 3. 右上窗控胶囊 ---------- */
+.winctrls{
+  position: fixed;
+  top: calc(var(--frame-inset) + 14px);
+  right: calc(var(--frame-inset) + 14px);
+  z-index: 62;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px;
+  border-radius: 999px;
+  background: rgba(255,255,255,.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.9),
+    inset 0 0 0 1px rgba(255,255,255,.55),
+    0 8px 20px -12px rgba(10,16,28,.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+}
+.winctrls .wbtn{
+  width: 30px; height: 30px;
+  display: grid; place-items: center;
+  border: 0; border-radius: 50%;
+  background: transparent;
+  color: rgba(20,22,26,.72);
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease;
+}
+.winctrls .wbtn:hover{ background: rgba(20,22,26,.08); color: #14161A; }
+.winctrls .wbtn.close:hover{ background: #FF453A; color: #fff; }
+.winctrls .wbtn svg{ width: 15px; height: 15px; }
+.winctrls .wsep{ width: 1px; height: 16px; background: rgba(20,22,26,.12); margin: 0 3px; }
+
+/* 桌面玻璃模式下，内容区不要贴到环上 */
+body.skin.desktop-glass .auth-screen,
+body.skin:not(.desktop-glass) .auth-screen{
+  padding-top: 44px !important;
+  padding-left: clamp(92px, 8vw, 132px) !important;
+  padding-right: clamp(48px, 6vw, 96px) !important;
+  padding-bottom: 40px !important;
+}
+body.skin .content{
+  padding-left: clamp(92px, 8vw, 132px) !important;
+  padding-top: 56px !important;
+}
+
+/* 小窗口时收起图标栏 */
+@media (max-width: 900px){
+  .app-rail{ display: none; }
+  body.skin .auth-screen{ padding-left: 24px !important; }
+}
+
+/* 旧的 scene.js 窗控条与新的 .winctrls 重复，关掉旧的 */
+.winbar{ display: none !important; }
+
+/* 左内距收一点，标题不要被挤成两行 */
+body.skin.desktop-glass .auth-screen,
+body.skin .auth-screen{
+  padding-left: clamp(76px, 6.4vw, 104px) !important;
+  padding-right: clamp(40px, 5vw, 76px) !important;
+}
+body.skin .brand-stage{ max-width: 620px; }
+
+/* 提到最上层，避免被桌面玻璃薄纱/场景层盖住 */
+.app-frame{ z-index: 2147483000 !important; }
+.app-rail, .winctrls{ z-index: 2147483001 !important; }
+
+/* 图标栏在花哨壁纸上也能看清 */
+.app-rail{ background: rgba(255,255,255,.34) !important; }
+.app-rail .rbtn{ color: rgba(20,24,30,.72) !important; }
+.app-rail .rbtn:hover{ background:#fff !important; }
+
+/* ===== 不透明内容板 + 外圈亚克力框 ===== */
+body.skin{ background: transparent !important; }
+
+.app-plate{
+  position: fixed;
+  inset: 12px;
+  border-radius: 20px;
+  background: #F7F6F3;
+  box-shadow: 0 30px 70px -30px rgba(8,14,26,.55);
+  z-index: 0;
+}
+
+body.skin .auth-screen,
+body.skin .content,
+body.skin .sidebar,
+body.skin .topbar{
+  position: relative;
+  z-index: 1;
+}
+
+.app-frame{ z-index: 6; }
+.app-rail, .winctrls{ z-index: 7; }
+
+/* 监控台：旧的右上角四个图标与新窗控重叠，隐掉 */
+body.skin.skin-monitor .top-actions{ display: none !important; }
+body.skin.skin-monitor .sidebar{
+  border-radius: 0 0 0 20px;
+  background: #FFFFFF !important;
+}
+body.skin.skin-monitor .topbar{
+  background: #FFFFFF !important;
+  border-bottom: 1px solid rgba(20,26,34,.10) !important;
+}
+
+/* 监控台：主容器整体内缩，落在内容板里 */
+body.skin.skin-monitor .app{
+  position: fixed;
+  inset: 12px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: #F7F6F3;
+}
+body.skin.skin-monitor .sidebar{
+  border-radius: 0;
+  background: #FFFFFF !important;
+}
+body.skin.skin-monitor .app-plate{ display: none; }
+
+/* 登录页：同样内缩成圆角内容板 */
+body.skin.skin-login{
+  overflow: hidden;
+}
+body.skin.skin-login .auth-screen{
+  position: fixed;
+  inset: 12px;
+  border-radius: 20px;
+  overflow: auto;
+  background: #F7F6F3 !important;
+  padding-top: 30px !important;
+  padding-bottom: 26px !important;
+  z-index: 1;
+}
+body.skin.skin-login .app-plate{ display: none; }
+/* 内容已不透明，薄纱只留外圈 */
+body.skin.skin-login.desktop-glass::after{
+  display: none !important;
+}
+
+/* 内容板上的卡片要有分离感 */
+body.skin.skin-login .auth-card{
+  background: #FFFFFF !important;
+  border: 1px solid rgba(20,26,34,.10) !important;
+  box-shadow: 0 20px 44px -28px rgba(10,16,28,.42) !important;
+}
+body.skin.skin-login .brand-stage{
+  background: transparent !important;
+}
+
+/* 去掉 12px 外框带：让内容板直接填满窗口，
+   圆角由内容板自己画，窗口四角的方角自然透明 */
+body.skin.skin-login .auth-screen,
+body.skin.skin-monitor .app{
+  inset: 0 !important;
+  border-radius: 18px !important;
+}
+.app-plate{ display: none !important; }
+.app-frame{
+  inset: 0 !important;
+  border-radius: 18px !important;
+  box-shadow:
+    0 0 0 1px rgba(255,255,255,.62),
+    inset 0 1px 0 rgba(255,255,255,.92),
+    inset 0 -1px 0 rgba(255,255,255,.40),
+    inset 0 0 34px rgba(255,255,255,.12) !important;
+}
+body.skin.skin-login .auth-screen{ padding-top: 34px !important; padding-left: clamp(96px,8vw,140px) !important; }
+
+/* 内容板内侧的亚克力边带（圆角干净，不会有方角） */
+.app-frame{
+  box-shadow:
+    inset 0 0 0 10px rgba(255,255,255,.34),
+    inset 0 0 0 1px rgba(255,255,255,.85),
+    inset 0 1px 0 rgba(255,255,255,.95),
+    inset 0 -1px 0 rgba(255,255,255,.55),
+    0 0 0 1px rgba(255,255,255,.55) !important;
+  -webkit-backdrop-filter: blur(2px) saturate(1.2);
+  backdrop-filter: blur(2px) saturate(1.2);
+}
+
+/* app-frame 覆盖在内容之上，不能带 backdrop-filter（会把整页糊掉） */
+.app-frame{
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* 监控台顶栏：整体下移，窗控胶囊与栏内文字垂直居中 */
+body.skin.skin-monitor .topbar{
+  height: 76px !important;
+  padding-top: 13px !important;
+  align-items: center !important;
+}
+body.skin.skin-monitor .winctrls{
+  top: 24px !important;
+  right: 20px !important;
+}
+
+/* 统一圆角：去掉 10px 白带造成的第二层曲率（内边半径 8 与 18 不一致） */
+.app-frame{
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,.88),
+    inset 0 1px 0 rgba(255,255,255,.95),
+    inset 0 0 24px rgba(255,255,255,.34),
+    0 0 0 1px rgba(255,255,255,.55) !important;
+}
+
+/* 所有中间层跟内容板同半径 */
+.app-rail,
+.app-rail .rlogo{ border-radius: 18px !important; }
+body.skin.skin-login .auth-card{ border-radius: 18px !important; }
+body.skin.skin-monitor .sidebar{
+  border-radius: 18px 0 0 18px !important;
+}
+
+/* 图标栏改成贴边整条，与内容板共用圆角（不再是一颗独立胶囊） */
+body.skin.skin-login .app-rail{
+  left: 0 !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  width: 64px !important;
+  padding: 14px 0 !important;
+  border-radius: 18px 0 0 18px !important;
+  background: rgba(255,255,255,.55) !important;
+  box-shadow: inset -1px 0 0 rgba(20,26,34,.06) !important;
+}
+body.skin.skin-login .app-rail .rlogo{ border-radius: 12px !important; }
+body.skin.skin-login .auth-screen{
+  padding-left: clamp(104px,9vw,150px) !important;
+}
+
+/* ===== 透明外圈回归：内容板内缩 12px，外圈不画任何底色 ===== */
+body.skin.skin-login .auth-screen,
+body.skin.skin-monitor .app{
+  inset: 12px !important;
+  border-radius: 20px !important;
+  background: #F7F6F3 !important;
+}
+.app-frame{
+  inset: 12px !important;
+  border-radius: 20px !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,.62),
+    inset 0 1px 0 rgba(255,255,255,.85),
+    0 18px 46px -26px rgba(8,14,26,.55) !important;
+}
+/* 图标栏跟着内缩，与内容板左边缘对齐 */
+body.skin.skin-login .app-rail{
+  left: 12px !important;
+  top: 12px !important;
+  bottom: 12px !important;
+  border-radius: 20px 0 0 20px !important;
+}
+body.skin.skin-login .auth-screen{ padding-left: clamp(96px,8.4vw,142px) !important; }
+body.skin.skin-monitor .sidebar{ border-radius: 20px 0 0 20px !important; }
+body.skin.skin-monitor .winctrls{ top: 26px !important; right: 26px !important; }
+body.skin.skin-login .winctrls{ top: 26px !important; right: 26px !important; }
+
+body.skin.skin-login .auth-screen{
+  padding-left: clamp(88px,7.4vw,120px) !important;
+  padding-right: clamp(36px,4.4vw,72px) !important;
+}
+
+/* 窄一点时标题别折成三行 */
+body.skin.skin-login .brand-stage h1{
+  font-size: clamp(34px, 3.5vw, 58px) !important;
+  line-height: 1.22 !important;
+}
+body.skin.skin-login .brand-stage{ max-width: 600px !important; }
+
+/* 标题按可用宽度自适应，避免折成三行 */
+body.skin.skin-login .brand-stage h1{
+  font-size: clamp(30px, 3vw, 52px) !important;
+  line-height: 1.24 !important;
+  letter-spacing: 0 !important;
+  white-space: nowrap;
+}
+body.skin.skin-login .brand-stage h1 .gradient-line{ display: inline; }
+
+/* 给右上窗控让出垂直空间，登录/注册卡片不再压到按钮 */
+body.skin.skin-login .auth-screen{
+  padding-top: 74px !important;
+  padding-bottom: 34px !important;
+}
+body.skin.skin-login .auth-access-panel{
+  padding-top: 0 !important;
+}
+
+/* 关键：html 默认背景是白的，会在窗口里刷出一整块方角白底 */
+html,
+html body.skin,
+html body.skin.skin-login,
+html body.skin.skin-monitor{
+  background: transparent !important;
+}
+html{ overflow: hidden; }
+
+/* 输入框只保留外层 .input-shell 的焦点环，去掉内部第二层 */
+body.skin .input-shell input:focus,
+body.skin .input-shell input:focus-visible,
+body.skin .input-shell textarea:focus,
+body.skin .input-shell textarea:focus-visible{
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
+}
+body.skin .input-shell:focus-within{
+  outline: none !important;
+}
+
+/* 主按钮 hover / active 保持蓝色，不被通用 .btn:hover 洗白 */
+.skin.skin .btn-primary,
+.skin.skin .btn.primary{
+  background: linear-gradient(180deg, rgba(70,140,255,.96), rgba(34,110,232,.98)) !important;
+  border-color: rgba(255,255,255,.45) !important;
+  color: #fff !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 12px 24px -12px rgba(34,110,232,.65) !important;
+}
+.skin.skin .btn-primary:hover,
+.skin.skin .btn.primary:hover{
+  background: linear-gradient(180deg, rgba(84,152,255,.98), rgba(28,100,220,1)) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 16px 28px -12px rgba(34,110,232,.72) !important;
+  color: #fff !important;
+}
+.skin.skin .btn-primary:active,
+.skin.skin .btn.primary:active{
+  background: linear-gradient(180deg, rgba(58,124,240,1), rgba(24,92,205,1)) !important;
+  box-shadow: inset 0 2px 6px rgba(10,30,70,.35) !important;
+  color: #fff !important;
+}
+.skin.skin .btn-primary:disabled,
+.skin.skin .btn.primary:disabled{
+  background: rgba(120,150,190,.45) !important;
+  box-shadow: none !important;
+  color: rgba(255,255,255,.85) !important;
+}
+
+/* 圆角加大：内容板 28 / 图标栏 28 / 卡片 22 */
+body.skin.skin-login .auth-screen,
+body.skin.skin-monitor .app{
+  border-radius: 28px !important;
+}
+.app-frame{
+  border-radius: 28px !important;
+}
+body.skin.skin-login .app-rail{
+  border-radius: 28px 0 0 28px !important;
+}
+body.skin.skin-monitor .sidebar{
+  border-radius: 28px 0 0 28px !important;
+}
+body.skin.skin-login .auth-card{
+  border-radius: 22px !important;
+}
+body.skin.skin-monitor .card,
+body.skin.skin-monitor .topbar{
+  border-radius: 18px !important;
+}
+
+
+/* 最终：外层永远是透明的，圆角只由内容板与窗口裁切决定 */
+html{
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+body,
+body.skin,
+body.skin.skin-login,
+body.skin.skin-monitor,
+body.skin.desktop-glass{
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+/* 登录页侧栏与监控台同构：文字条目 + 216px */
+body.skin.skin-login .app-rail{
+  width: 216px !important;
+  padding: 12px 10px !important;
+  gap: 4px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  border-radius: 28px 0 0 28px !important;
+  background: #FFFFFF !important;
+  box-shadow: inset -1px 0 0 rgba(20,26,34,.06) !important;
+}
+body.skin.skin-login .app-rail .rail-brand{
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 8px 14px;
+}
+body.skin.skin-login .app-rail .rlogo{
+  width: 38px; height: 38px; border-radius: 12px;
+  background: #EEF7F4; color: #0F8A6B;
+  display: flex; align-items: center; justify-content: center;
+  flex: none;
+}
+body.skin.skin-login .app-rail .rlogo svg{ width: 20px; height: 20px; }
+body.skin.skin-login .app-rail .rail-brand-text{
+  display: flex; flex-direction: column; line-height: 1.25;
+}
+body.skin.skin-login .app-rail .rail-brand-text strong{
+  font-size: 15px; font-weight: 700; color: #14161A; letter-spacing: -.2px;
+}
+body.skin.skin-login .app-rail .rail-brand-text em{
+  font-style: normal; font-size: 10.5px; color: #7A8089; margin-top: 2px;
+}
+body.skin.skin-login .app-rail .rail-label{
+  font-size: 11px; color: #9AA0A8; letter-spacing: .12em;
+  padding: 12px 10px 6px;
+}
+body.skin.skin-login .app-rail .rbtn{
+  width: 100% !important; height: 38px !important;
+  display: flex !important; align-items: center !important; gap: 10px !important;
+  justify-content: flex-start !important;
+  padding: 0 10px !important; border-radius: 10px !important;
+  background: transparent !important; border: 0 !important;
+  color: #47505C !important; font-size: 13px !important;
+}
+body.skin.skin-login .app-rail .rbtn svg{ width: 17px; height: 17px; flex: none; }
+body.skin.skin-login .app-rail .rbtn:hover{ background: #F2F4F6 !important; }
+body.skin.skin-login .app-rail .rbtn.is-active{
+  background: #EEF3FF !important; color: #1B4ED8 !important; font-weight: 600;
+}
+body.skin.skin-login .auth-screen{
+  padding-left: 240px !important;
+}
+
+/* 监控台侧栏与登录页等宽，两栏结构一致 */
+body.skin.skin-monitor .sidebar{
+  width: 216px !important;
+  background: #FFFFFF !important;
+  border-radius: 28px 0 0 28px !important;
+  box-shadow: inset -1px 0 0 rgba(20,26,34,.06) !important;
+}
+
+/* 底部状态条去掉（主人：这下面不该有东西） */
+body.skin.skin-monitor .app-foot,
+body.skin.skin-monitor .side-foot{
+  display: none !important;
+}
+body.skin.skin-monitor .main{
+  padding-bottom: 18px !important;
+}
+
+/* monitor 自带的背景装饰层铺满窗口，会把外圈染色——全部关掉，
+   外圈只露桌面壁纸 */
+body.skin.skin-monitor .bg-fx,
+body.skin.skin-monitor .bg-glow,
+body.skin.skin-monitor .bg-grid,
+body.skin.skin-monitor .bg-noise,
+body.skin.skin-monitor .bg-fx::before,
+body.skin.skin-monitor .bg-fx::after{
+  display: none !important;
+  background: none !important;
+}
+
+/* 外圈玻璃带加宽到 16，并给内容板加一圈亮边与投影，让"浮在玻璃上"的层次明显 */
+body.skin.skin-login .auth-screen,
+body.skin.skin-monitor .app{
+  inset: 16px !important;
+  border-radius: 26px !important;
+  box-shadow:
+    0 0 0 1px rgba(255,255,255,.62),
+    0 10px 30px -14px rgba(6,10,20,.45) !important;
+}
+body.skin.skin-login .app-rail,
+body.skin.skin-monitor .sidebar{
+  border-radius: 26px 0 0 26px !important;
+}
+body.skin.skin-login .app-rail{
+  left: 16px !important;
+  top: 16px !important;
+  bottom: 16px !important;
+}
+
+/* 外圈统一提亮：让上下玻璃带亮度接近（壁纸本身上暗下亮，会显得底边突兀） */
+.app-frame{
+  background: rgba(255,255,255,.22) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,.55),
+    inset 0 1px 0 rgba(255,255,255,.75) !important;
+}
+/* 内容板投影改成四周均匀，去掉向下的厚重感 */
+body.skin.skin-login .auth-screen,
+body.skin.skin-monitor .app{
+  box-shadow:
+    0 0 0 1px rgba(255,255,255,.62),
+    0 0 24px rgba(8,12,20,.22) !important;
+}
+
+/* 监控台的 .app 原本是 position:relative（inset 对它只是位移不改变尺寸）→ 右侧没有玻璃带 */
+body.skin.skin-monitor .app{
+  position: fixed !important;
+  top: 14px !important;
+  left: 14px !important;
+  right: 14px !important;
+  bottom: 14px !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+}
+body.skin.skin-login .auth-screen{
+  position: fixed !important;
+  top: 14px !important;
+  left: 14px !important;
+  right: 14px !important;
+  bottom: 14px !important;
+}
+body.skin.skin-login .app-rail{
+  left: 14px !important;
+  top: 14px !important;
+  bottom: 14px !important;
+}
+/* 玻璃带收窄到 14px，减少"底部那条很粗"的观感 */
+.app-frame{
+  background: rgba(255,255,255,.16) !important;
+}
+
+/* 隐私说明：8.5px 太小，抬到 11px 并加深一档 */
+body.skin .auth-note{
+  font-size: 11px !important;
+  line-height: 1.7 !important;
+  color: rgba(58,70,86,.88) !important;
+  gap: 7px !important;
+  margin-top: 16px !important;
+  max-width: 330px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+body.skin .auth-note .icon{
+  width: 12px !important;
+  height: 12px !important;
+  opacity: .75 !important;
+}
+
+/* 登录卡：减弱悬浮感，让卡片与左侧同属一层 */
+body.skin.skin-login .auth-card{
+  background: #FDFCFA !important;
+  border: 1px solid rgba(20,26,34,.075) !important;
+  box-shadow:
+    0 1px 2px rgba(10,16,28,.05),
+    0 10px 26px -18px rgba(10,16,28,.26) !important;
+}
+body.skin.skin-login .auth-card::before{
+  background: linear-gradient(90deg,transparent,rgba(255,255,255,.9),transparent) !important;
+  opacity: .9 !important;
+}
+
+/* 拖拽窗口：顶部留一条可拖区域 + 玻璃带本身可拖 */
+#dragStrip{
+  position: fixed;
+  top: 14px; left: 250px; right: 210px; height: 34px;
+  z-index: 30;
+  -webkit-app-region: drag;
+  background: transparent;
+}
+.app-frame{ -webkit-app-region: no-drag; }
+.winctrls, .winctrls *, .app-rail, .app-rail *, .sidebar, .sidebar *,
+.wbtn, .rbtn, button, a, input, select, textarea{ -webkit-app-region: no-drag; }
+
+/* 更符合直觉的拖动区域：侧栏品牌 + 监控台顶栏 */
+.sidebar .brand, .brand{ -webkit-app-region: drag; }
+.sidebar .brand *, .brand *{ -webkit-app-region: no-drag; }
+.topbar{ -webkit-app-region: drag; }
+.topbar .top-actions, .topbar .chip, .topbar .crumb, .topbar a, .topbar button{ -webkit-app-region: no-drag; }
+
+/* ---------- 窄窗口（≤1360 CSS）登录页重排：hero 与卡片并排但收紧 ---------- */
+@media (max-width: 1560px){
+  body.skin.skin-login .auth-screen{
+    display: grid !important;
+    grid-template-columns: minmax(0,1fr) 356px !important;
+    column-gap: 28px !important;
+    row-gap: 0 !important;
+    align-items: center !important;
+    padding: 24px 26px 24px 236px !important;
+    overflow: auto !important;
+  }
+  body.skin.skin-login .auth-banner{ display: none !important; }
+  body.skin.skin-login .auth-brand-panel{
+    grid-column: 1 !important; grid-row: 1 !important;
+    padding: 0 !important; align-self: center !important;
+  }
+  body.skin.skin-login .auth-access-panel{
+    grid-column: 2 !important; grid-row: 1 !important;
+    padding: 0 !important; border-left: 0 !important; align-self: center !important;
+  }
+  body.skin.skin-login .auth-access-inner{ max-width: none !important; }
+  body.skin.skin-login .brand-stage{ max-width: none !important; padding: 0 !important; }
+  body.skin.skin-login .brand-stage h1{ font-size: clamp(28px, 3.2vw, 40px) !important; line-height: 1.3 !important; }
+  body.skin.skin-login .lede{ font-size: 13px !important; line-height: 1.85 !important; max-width: 100% !important; }
+  body.skin.skin-login .trust-row{ gap: 10px !important; }
+  body.skin.skin-login .auth-card{ padding: 20px 18px !important; }
+  body.skin.skin-login .auth-card h2{ font-size: 24px !important; }
+  body.skin.skin-login .auth-screen > footer{ display: none !important; }
+}
+
+/* 修正：整窗层也要圆角，避免"圆弧下有直角"；按钮区一律 no-drag */
+html, body.skin{
+  border-radius: 30px !important;
+  overflow: hidden !important;
+}
+body.skin.skin-login .app-frame,
+body.skin.skin-monitor .app-frame{
+  border-radius: 30px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+body.skin .topbar{ -webkit-app-region: drag; }
+body.skin .topbar button, body.skin .topbar .chip, body.skin .topbar .crumb,
+body.skin .topbar a{ -webkit-app-region: no-drag; }
+body.skin .winctrls{
+  box-shadow: 0 4px 14px -8px rgba(10,16,28,.28), inset 0 0 0 1px rgba(255,255,255,.72) !important;
+}
+/* ===== 权威覆盖：删掉多余的一层，只留 OS 圆角 + 内容板 ===== */
+html, body.skin{
+  background: transparent !important;
+  border-radius: 30px !important;
+  overflow: hidden !important;
+}
+.app-frame{
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  -webkit-app-region: no-drag !important;
+}
+.winctrls{
+  box-shadow: 0 2px 10px -6px rgba(10,16,28,.25), inset 0 0 0 1px rgba(255,255,255,.70) !important;
+}
+/* 外圈再收窄：10px 玻璃带 + 内容板 20 圆角（=30-10 视觉更贴） */
+body.skin.skin-login .auth-screen,
+body.skin.skin-monitor .app{
+  top:10px!important; left:10px!important; right:10px!important; bottom:10px!important;
+}
+/* 窄窗：左侧文字紧贴侧栏，去掉二次缩进 */
+@media (max-width:1560px){
+  body.skin.skin-login .auth-screen{ padding-left:252px!important; padding-right:24px!important; }
+  body.skin.skin-login .auth-brand-panel{ padding-left:0!important; padding-right:0!important; }
+  body.skin.skin-login .brand-stage,
+  body.skin.skin-login .hero-copy{ padding-left:0!important; margin-left:0!important; }
+}
+/* 拖动条不吃点击；内容板本身不可拖 */
+#dragStrip{ pointer-events:none!important; height:0!important; }
+body.skin.skin-monitor .app{ -webkit-app-region:no-drag!important; }
+body.skin.skin-monitor .topbar{ -webkit-app-region:drag!important; }
+body.skin.skin-monitor .topbar button,
+body.skin.skin-monitor .topbar .chip,
+body.skin.skin-monitor .topbar .crumb{ -webkit-app-region:no-drag!important; }
+/* ===== 侧栏与内容分成两块独立玻璃板，间隙 = 1.5 倍外圈 ===== */
+body.skin{
+  --frame-band:10px;   /* 外圈 */
+  --frame-gap:15px;    /* 1.5 倍 */
+  --rail-w:216px;
+}
+/* 左栏独立成板 */
+body.skin .sidebar{
+  position:fixed!important;
+  left:var(--frame-band)!important;
+  top:var(--frame-band)!important;
+  bottom:var(--frame-band)!important;
+  width:var(--rail-w)!important;
+  border-radius:20px!important;
+  background:#ffffff!important;
+  box-shadow:0 0 0 1px rgba(255,255,255,.55), 0 10px 26px -18px rgba(10,16,28,.34)!important;
+  z-index:2;
+}
+/* 内容板让出左栏 + 间隙 */
+body.skin.skin-monitor .app{
+  left:calc(var(--frame-band) + var(--rail-w) + var(--frame-gap))!important;
+}
+body.skin.skin-login .auth-screen{
+  left:calc(var(--frame-band) + var(--rail-w) + var(--frame-gap))!important;
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr) minmax(0,356px)!important;
+  padding-left:24px!important;
+  padding-right:24px!important;
+}
+body.skin.skin-login .auth-brand-panel{ grid-column:1!important; padding:0!important; }
+body.skin.skin-login .auth-access-panel{ grid-column:2!important; }

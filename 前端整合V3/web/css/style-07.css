@@ -1,0 +1,7 @@
+
+  /* 卡片回到胶囊下方 */
+  #loginCard{ position: absolute !important; top: auto; right: auto; left: auto; }
+  #loginMask{ justify-content: flex-end !important; align-items: flex-start !important;
+              padding: 0; }
+  /* 遮罩：以窗口为基准，四边各内<(边框+1) px，保证上下左右等<*/
+  #loginMask{ border-radius: 17px !important; }

@@ -1,0 +1,40 @@
+
+/* topbar 必须是纵向 flex，stage 的 flex:1 + min-height:0 才能真正限制高度并产生滚动 */
+#topbar{
+  box-sizing: border-box !important;
+  display: flex !important;
+  flex-direction: column !important;
+  padding-top: calc(100vh * 0.964 * 0.082) !important;  /* stage 上边距 = content 高的 8.2%（content 高 = 视口高 × 0.964） */
+  padding-bottom: 10px !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+/* stage：占据剩余高度、内部滚动；上边框即装饰线 */
+#topbar > #stage{
+  position: static !important;   /* 让胶囊的 absolute 以 topbar 为定位祖先 */
+  margin: 0 !important; padding: 0 !important;
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  height: auto !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  border-top: 1px solid rgba(17,24,39,.14) !important;
+}
+/* 只隐藏原来的上装饰线；#sline(底部进度条) 保留 */
+#dline{ display: none !important; }
+/* ===== 最终收口：胶囊定位 / 菜单小高度 / tooltip ===== */
+#topbar #winctl, #topbar #winctl2 {
+  position: absolute !important;
+  top: var(--frame, 10px) !important;
+  pointer-events: auto !important;
+  z-index: 9999 !important;
+}
+#topbar #winctl { right: var(--frame, 10px) !important; }
+#topbar #winctl2 { right: calc(var(--frame, 10px) * 2 + 93px) !important; }
+/* 菜单在矮窗口下压缩，避免按钮溢出被截断 */
+@media (max-height: 700px) {
+  .m-logo{ width:28px; height:28px; margin-bottom:8px !important; }
+  #menu .m-gap{ display:none !important; }
+  #menu{ gap:2px !important; padding-top:10px !important; }
+  .m-item{ width:34px !important; height:34px !important; }
+}

@@ -1,0 +1,29 @@
+
+  /* 3 号层：唯一权威规则（上/下沿随内容区，左右各 1 边框距） */
+  #topbar {
+    position: fixed !important;
+    top: 0 !important; bottom: 0 !important;
+    left: 120px !important; right: var(--frame, 10px) !important;
+    display: flex !important; flex-direction: column !important;
+    border-radius: 14px !important;
+    overflow: hidden !important;
+    background: transparent !important;
+    z-index: 60 !important;
+    pointer-events: none !important;
+  }
+  #topbar > #stage {
+    position: static !important;
+    flex: 1 1 auto !important;
+    width: 100% !important; max-width: none !important;
+    min-height: 0 !important; height: auto !important;
+    margin: 48px 0 0 0 !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    background: rgba(247,247,246,.92) !important;
+    box-shadow: none !important;
+    overflow-y: auto !important;
+    pointer-events: auto !important;
+  }
+  #topbar > #stage::-webkit-scrollbar { width: 0 !important; height: 0 !important; }
+  #topbar > #stage .pgsec:first-child { padding-top: 20px !important; }
+  #topbar #winctl, #topbar #winctl2 { z-index: 4 !important; }

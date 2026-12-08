@@ -1,0 +1,7 @@
+
+  #loginMask{ background: rgba(120,124,132,.38) !important;
+              -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  #loginCard{ width: 280px !important; padding: 18px 20px 16px !important; }
+  #loginCard #lgRegRow{ margin-top: 10px; text-align: center; font: 12px/1.5 "Segoe UI","Microsoft YaHei",sans-serif; color:#8b8f98; }
+  #loginCard #lgRegRow a{ color:#2875ed; text-decoration:none; cursor:pointer; }
+  #loginCard #lgRegRow a:hover{ text-decoration:underline; }

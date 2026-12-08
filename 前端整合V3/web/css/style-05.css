@@ -1,0 +1,8 @@
+
+  /* 遮罩贴着内容区，比亚克力内沿再小 1px，四角同圆度 */
+  #loginMask{
+    inset: auto !important;
+    border-radius: 17px !important;
+    overflow: hidden;
+    background: rgba(120,124,132,.38) !important;
+  }

@@ -1,0 +1,5 @@
+
+  /* 卡片浮在灰板之上 */
+  #loginCard{ z-index: 100000 !important; }
+  #loginMask .lgPanel{ z-index: 1 !important; }
+  #loginMask{ z-index: 99999 !important; }

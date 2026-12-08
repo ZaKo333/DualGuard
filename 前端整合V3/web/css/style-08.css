@@ -1,0 +1,9 @@
+
+  /* 外层永不接事件；只有灰板<*/
+  #loginMask{ background: transparent !important; pointer-events: none !important; }
+  #loginMask.on{ pointer-events: auto !important; }
+  #loginMask .lgPanel{
+    position: fixed; pointer-events: auto;
+    background: rgba(120,124,132,.38);
+    border-radius: 23px;
+  }
