@@ -902,5 +902,35 @@ def _webui_dirs() -> tuple[Path, Path]:
 _WEB_DIR, _UI_DIR = _webui_dirs()
 if _UI_DIR.is_dir():
     app.mount("/ui", StaticFiles(directory=str(_UI_DIR), html=True), name="webui-ui")
-if _WEB_DIR.is_dir():
+
+# **默认不托管页面，8000 只做 API（/api/*、/ws/*）。**
+# 5号 2026-12-08 13:45 声明：前端统一由他的 8011 预览服务提供；
+# 8000 上再开一份页面（不管是 exe 里 265KB 的早期登录页，还是源码模式读到的
+# 前端整合V3\web）只会让人看错版本。要临时在源码模式下看页面，
+# 显式 set SHENYING_SERVE_WEB=1 再起服务。
+_SERVE_WEB = os.environ.get("SHENYING_SERVE_WEB", "") not in ("", "0", "false", "False")
+if _SERVE_WEB and not getattr(sys, "frozen", False) and _WEB_DIR.is_dir():
     app.mount("/", StaticFiles(directory=str(_WEB_DIR), html=True), name="webui")
+else:
+
+    @app.get("/", include_in_schema=False)
+    def _root_hint() -> JSONResponse:
+        return JSONResponse({
+            "ok": True,
+            "service": "声影鉴真 · 后端 API（本端口只提供 /api/* 与 /ws/*）",
+            "frontend": "http://127.0.0.1:8011/index.html",
+            "note": "前端页面由 5号 的静态预览服务托管（8011），本进程不提供页面",
+        })
+
+    @app.get("/index.html", include_in_schema=False)
+    async def _no_page() -> JSONResponse:  # noqa: D401
+        return JSONResponse(
+            {"ok": False, "error": "本端口不再提供页面",
+             "frontend": "http://127.0.0.1:8011/index.html"}, status_code=404)
+
+    @app.get("/monitor.html", include_in_schema=False)
+    async def _no_page2() -> JSONResponse:
+        return JSONResponse(
+            {"ok": False, "error": "本端口不再提供页面",
+             "frontend": "http://127.0.0.1:8011/index.html"}, status_code=404)
+
