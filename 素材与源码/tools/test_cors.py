@@ -74,6 +74,25 @@ def main() -> int:
     check("access-control-allow-origin" not in {k.lower() for k in r2.headers},
           "无 Origin 无 allow-origin")
 
+    # 2号 2026-12-08 19:26 口径：/api/sessions 对外只给"3 票确认后的 high"首警，
+    # `first_frame_high_ms`（第一帧过 enter_p）是内部观测，不许漏给前端——
+    # 露出去页面会把它当告警时刻，和 ledger 的口径打架。
+    print("会话公开字段（对外不泄漏内部首帧打点）")
+    import server.api.main as api
+    from server.core.session import Session
+
+    fake = Session.__new__(Session)
+    fake.summary = lambda: {"sid": "test-public-1", "first_alarm_ms": 1234,
+                            "first_frame_high_ms": 700, "face_frames": 0}
+    api.LIVE["test-public-1"] = fake
+    try:
+        rs = c.get("/api/sessions", headers={"X-API-Key": api.TOKEN})
+        row = rs.json()["live"][0]
+        check("first_frame_high_ms" not in row, "不泄漏 first_frame_high_ms", f"实际字段 {sorted(row)}")
+        check(row.get("first_alarm_ms") == 1234, "保留 first_alarm_ms")
+    finally:
+        api.LIVE.pop("test-public-1", None)
+
     print(f"\n{_OK}/{_OK + _BAD} 通过")
     return 0 if _BAD == 0 else 1
 

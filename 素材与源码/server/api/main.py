@@ -560,7 +560,16 @@ async def model_info() -> dict:
 
 @app.get("/api/sessions")
 async def sessions() -> dict:
-    return {"live": [s.summary() for s in LIVE.values()], "recent": RECENT[-10:]}
+    # 2号 2026-12-08 19:26：`first_alarm_ms` 对外只认"3 票确认后的 high"；
+    # `first_frame_high_ms`（第一帧过 enter_p）是内部观测，**不能漏给前端**，
+    # 否则页面会把它当成"告警时刻"，和 ledger 里的口径对不上。
+    return {"live": [_public_session(s) for s in LIVE.values()], "recent": RECENT[-10:]}
+
+
+def _public_session(ses) -> dict:
+    snap = ses.summary()
+    snap.pop("first_frame_high_ms", None)
+    return snap
 
 
 # ---------------------------------------------------------------- 统计与知识库
@@ -1144,7 +1153,7 @@ async def ws_session(ws: WebSocket, token: str = Query(default="")) -> None:
     LIVE[sid] = ses
     IP_COUNT[client_ip] += 1
     print(f"[session] open {sid}")
-    await _broadcast_session("open", sid, ses.summary())
+    await _broadcast_session("open", sid, _public_session(ses))
 
     await ws.send_text(
         json.dumps(
