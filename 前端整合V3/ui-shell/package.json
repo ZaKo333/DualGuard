@@ -2,11 +2,13 @@
   "name": "shenying-guard-shell",
   "productName": "ShenYingGuard",
   "version": "1.0.0",
-  "description": "声影鉴真 · 桌面玻璃外壳（Electron acrylic 窗口 + 同源 web 控制台）",
+  "description": "声影鉴真 · 桌面玻璃外壳（Electron acrylic 窗口 + 本地 file:// 控制台页面）",
   "main": "main.js",
   "scripts": {
-    "start": "electron .",
-    "pack": "electron-packager . ShenYingGuard --platform=win32 --arch=x64 --out=dist --overwrite --ignore=\"dist|node_modules/electron/dist\""
+    "start": "node tools/copy-web.js && electron .",
+    "prepack": "node tools/copy-web.js",
+    "pack": "electron-packager . ShenYingGuard --platform=win32 --arch=x64 --out=dist --overwrite --ignore=\"dist|node_modules/electron/dist\"",
+    "pack:full": "npm run prepack && npm run pack"
   },
   "devDependencies": {
     "electron": "^33.2.0",

@@ -95,3 +95,9 @@ desktop.ini
 release/
 release_test/
 release_zip_backup/
+
+# ---- ���⽻�����������ƣ�����⣩----
+������/
+
+# ---- 壳打包时由 tools/copy-web.js 生成，不入库 ----
+前端整合V3/ui-shell/web/

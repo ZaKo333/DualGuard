@@ -15,6 +15,20 @@
     try { localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) {}
   }
 
+  // 壳（Electron）用 file:// 加载页面时没有"同源后端"，main.js 会把后端地址
+  // 通过 ?api= 带进来。这里第一时间落成 dg_cfg.svc，后面所有读 cfg().svc 的地方
+  // （监控台 base 注入、设置面板、连通性探测）第一帧就是对的，不需要二次注入或 reload。
+  (function seedApiFromQuery() {
+    try {
+      var q = new URLSearchParams(location.search).get('api');
+      if (!q) return;
+      var url = String(q).trim().replace(/\/+$/, '');
+      if (!/^https?:\/\//i.test(url)) return;
+      var c = cfg();
+      if (String(c.svc || '').trim() !== url) { c.svc = url; saveCfg(c); }
+    } catch (e) {}
+  })();
+
   // ---------- 设置面板 ----------
   var style = document.createElement('style');
   style.textContent = [
