@@ -262,6 +262,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="允许被录屏捕获（默认允许）。交付包用 WDA_EXCLUDEFROMCAPTURE 让球对录屏隐形，"
                          "演示要录像时必须关掉它")
     ap.add_argument("--dry-run", action="store_true", help="只打印状态映射，不弹窗")
+    ap.add_argument("--own-toast", action="store_true",
+                    help="用宿主的自绘提示条代替交付包的 ball.toast()（默认不用，仅在球包气泡又坏时兜底）")
     args = ap.parse_args(argv)
 
     ball_dir = Path(args.ball_dir)
@@ -372,14 +374,18 @@ def main(argv: list[str] | None = None) -> int:
                     ball.trigger_alert(6.0)
                 last["risk"] = risk
             if message and message != last["message"]:
-                # 交付包的 ball.toast() 在本机不显示（窗口属性都对、就是没像素），
-                # 改用我们自己的分层窗口贴同一张图。
-                if allow_capture:
-                    _set_capture_affinity(layered, ball.toast_win)
+                # 13:36 起气泡用交付包自带的 ball.toast()：
+                # 之前判它"不显示"，其实是被 WDA_EXCLUDEFROMCAPTURE 排除在截图外
+                # （见提交 597f473 与文档 36 §7.3 第 4 条）。用 set_qa_capture(True)
+                # 拿到"冻结背景 + 捕获可见"之后，这条路径在实拍里是正常的。
+                # 自绘 OwnToast（DGBallToastX）留作兜底，默认不再走。
                 try:
-                    toast.show(str(message)[:40], ball.center())
+                    if args.own_toast:
+                        toast.show(str(message)[:40], ball.center())
+                    else:
+                        ball.toast(str(message)[:40])
                 except Exception as exc:  # noqa: BLE001
-                    sys.stderr.write(f"[warn] 自绘提示条失败：{exc!r}\n")
+                    sys.stderr.write(f"[warn] 提示条失败：{exc!r}\n")
                     sys.stderr.flush()
                 last["message"] = message
         # 状态改完强制重绘一帧：交付包的 worker 线程偶尔会停在旧帧上
