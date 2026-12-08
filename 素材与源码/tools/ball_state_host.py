@@ -1,0 +1,405 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""悬浮球状态宿主：把第三方交付的「悬浮球_定版」接到本项目后端的状态源上。
+
+设计要点
+--------
+第三方包里 `ball_ui.py` / `glass.py` / `layered.py` 只依赖 ctypes + PIL + numpy，
+不碰 WebView2，也不碰 pythonnet —— 所以**不必重新打包它的 DualGuard.exe**，
+用本项目环境直接跑这三个模块即可，我们把状态灌进去。
+
+它原本的状态来自自己的检测后端（占 8000、自己起 gui_backend）；那个形态与本项目
+（后端已在 8000 跑、桌宠只做显示）冲突。本脚本只取"球"这一层：
+
+    本后端 /api/pet/state  →  risk(level)  →  球色
+
+球色语义（沿用交付包的约定，不改）：
+    灰 = 未监测（无事件或事件已过期）
+    绿 = 正常（low）
+    黄 = 中风险（grey）
+    红 = 疑似 AI（high，且触发一次 alert 抖动）
+
+用法
+----
+    python tools/ball_state_host.py                # 用默认后端与默认 token
+    python tools/ball_state_host.py --api http://127.0.0.1:8000 --token dev-token
+    python tools/ball_state_host.py --dry-run      # 只打印状态映射，不弹窗
+
+退出：右键球 → 隐藏悬浮球；或 Ctrl+C。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_BALL_DIR = ROOT.parent / "悬浮球_定版" / "01_源码"
+POS_FILE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DualGuard" / "ball_pos.json"
+
+POLL_S = 0.7          # 轮询间隔，与 Electron 版桌宠保持一致
+STALE_GUARD_S = 60.0  # 后端虽然给 30/60 秒 stale，这里再兜一层
+
+
+def _configure_stdout() -> None:
+    """中文控制台（GBK/936）下打印 UTF-8 译文会花，按当前代码页转码。"""
+    if os.environ.get("PYTHONIOENCODING"):
+        return
+    try:
+        import ctypes
+        cp = ctypes.windll.kernel32.GetConsoleOutputCP()
+        enc = {936: "gbk", 65001: "utf-8"}.get(cp, "utf-8")
+        sys.stdout.reconfigure(encoding=enc, errors="replace")
+        sys.stderr.reconfigure(encoding=enc, errors="replace")
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------- 状态映射
+def map_state(state: dict) -> tuple[bool, str, str | None]:
+    """把 /api/pet/state 映射成 (是否监测中, 球色, 要弹的气泡文案)。
+
+    球色只有 low / grey / high 三档（第三方包的限制），所以：
+      alert+danger → high（红）
+      alert+其余   → grey（黄）
+      error        → grey（黄，引擎不可用不是"正常"）
+      其余         → low（绿）
+    未监测（无事件 / 已过期）→ 灰，由 monitoring=False 表达。
+    """
+    if not state:
+        return False, "low", None
+
+    stale = bool(state.get("stale"))
+    age = state.get("age_s")
+    try:
+        age = float(age) if age is not None else None
+    except (TypeError, ValueError):
+        age = None
+
+    if stale or (age is not None and age > STALE_GUARD_S):
+        return False, "low", None
+
+    status = str(state.get("status") or "idle")
+    level = str(state.get("message_level") or "info")
+    message = state.get("message")
+
+    if status == "idle":
+        return False, "low", None
+
+    if status == "alert":
+        return True, ("high" if level == "danger" else "grey"), message
+
+    if status == "error":
+        return True, "grey", message
+
+    # listening / thinking / educate
+    return True, "low", message
+
+
+# ---------------------------------------------------------------- 录屏可见性
+def _set_capture_affinity(layered_mod, window) -> None:
+    """把窗口的显示亲和度设回 WDA_NONE（允许被录屏/截图捕获）。"""
+    hwnd = getattr(window, "hwnd", None) if window is not None else None
+    if not hwnd:
+        return
+    try:
+        layered_mod.user32.SetWindowDisplayAffinity(hwnd, 0)  # WDA_NONE
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------- 自绘提示条
+class OwnToast:
+    """自己开一个分层窗口显示提示条。
+
+    交付包的 `BallUI.toast()` 在本机实测**窗口属性全部正常（rect/visible/layered 都对）
+    但屏幕上什么都不出现**，所以这里不再依赖它：改用同一个 `layered.LayerWindow`
+    自己建窗口、自己贴 `glass.render_toast()` 画出来的图。球的窗口是好的，说明
+    底层没问题，只是 toast_win 那条路径在这台机器上不显示。
+    """
+
+    def __init__(self, layered_mod, glass_mod, scale: float):
+        self.layered = layered_mod
+        self.glass = glass_mod
+        self.scale = scale
+        self.win = None
+        self.hide_at = 0.0
+
+    def _ensure(self, w: int, h: int):
+        if self.win is not None:
+            return
+        self.win = self.layered.LayerWindow("DGBallToastX", w, h, click_through=True)
+        self.layered.user32.SetWindowDisplayAffinity(self.win.hwnd, 0)  # 允许录屏
+
+        orig = self.win.on_message
+
+        def _msg(hwnd, msg, wp, lp):
+            if msg == 0x0113:  # WM_TIMER
+                if self.hide_at and time.monotonic() >= self.hide_at:
+                    self.win.hide()
+                    self.hide_at = 0.0
+                    self.layered.user32.KillTimer(self.win.hwnd, 1)
+                return 0
+            return orig(hwnd, msg, wp, lp) if orig else None
+
+        self.win.on_message = _msg
+
+    def show(self, text: str, anchor: tuple[int, int], seconds: float = 3.0) -> None:
+        img = self.glass.render_toast(text, self.scale)
+        w, h = img.size
+        self._ensure(w, h)
+        l, t, r, b = self.layered.work_area()
+        x = max(l + 8, min(r - w - 8, anchor[0] - w // 2))
+        y = max(t + 8, anchor[1] - h - round(8 * self.scale))
+        self.win.resize(w, h)
+        self.win.move(x, y)
+        self.win.set_image(img)
+        self.win.show()
+        # 球自己在 show() 之后会显式 SetWindowPos(HWND_TOPMOST)，toast 也照做一次：
+        # WS_EX_TOPMOST 只在创建时给不够，DWM 需要这次调用才会把它合成到上层。
+        try:
+            self.layered.user32.SetWindowPos(
+                self.win.hwnd, self.layered.HWND_TOPMOST, 0, 0, 0, 0,
+                self.layered.SWP_NOMOVE | self.layered.SWP_NOSIZE | self.layered.SWP_NOACTIVATE)
+        except Exception:
+            pass
+        # 只贴一次图时 DWM 有时不合成（球的窗口是每 8ms 刷新才稳的），
+        # 这里补几次，代价可忽略。
+        for _ in range(3):
+            time.sleep(0.04)
+            try:
+                self.win.set_image(img)
+            except Exception:
+                break
+        self.hide_at = time.monotonic() + seconds
+        self.layered.user32.SetTimer(self.win.hwnd, 1, 120, None)
+
+
+# ---------------------------------------------------------------- 后端轮询
+class StatePoller(threading.Thread):
+    def __init__(self, api: str, token: str, on_state):
+        super().__init__(daemon=True)
+        self.api = api.rstrip("/")
+        self.token = token
+        self.on_state = on_state
+        self.stop_flag = threading.Event()
+        self.last_message = None
+        self.last_status = None
+
+    def _get(self) -> dict | None:
+        req = urllib.request.Request(self.api + "/api/pet/state")
+        if self.token:
+            req.add_header("Authorization", "Bearer " + self.token)
+        try:
+            with urllib.request.urlopen(req, timeout=max(1.0, POLL_S * 2)) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except (urllib.error.URLError, urllib.error.HTTPError, OSError, ValueError):
+            # 后端不在（或鉴权失败）就当"未监测"，不弹窗、不报警——球自己变灰即可
+            return None
+
+    def run(self) -> None:
+        while not self.stop_flag.is_set():
+            state = self._get()
+            monitoring, risk, message = map_state(state or {})
+            status = (state or {}).get("status")
+            changed = (monitoring, risk, status) != getattr(self, "_last", None)
+            self._last = (monitoring, risk, status)
+            try:
+                self.on_state(monitoring, risk, message, changed, state or {})
+            except Exception as exc:  # UI 已销毁等情况，不要让轮询线程炸掉
+                # 但也不能静默：第一次出错必须喊出来，否则会变成"看不出为什么没反应"
+                if not getattr(self, "_warned", False):
+                    self._warned = True
+                    sys.stderr.write(f"[warn] on_state 出错（只报一次）：{exc!r}\n")
+                    sys.stderr.flush()
+            self.stop_flag.wait(POLL_S)
+
+    def stop(self) -> None:
+        self.stop_flag.set()
+
+
+# ---------------------------------------------------------------- 主程序
+def load_pos() -> tuple[int, int] | None:
+    try:
+        # 交付包与 PowerShell 写出来的文件都可能带 UTF-8 BOM，用 utf-8-sig 一起吃
+        d = json.loads(POS_FILE.read_text(encoding="utf-8-sig"))
+        return int(d["x"]), int(d["y"])
+    except Exception:
+        return None
+
+
+def save_pos(x: int, y: int) -> None:
+    try:
+        POS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        POS_FILE.write_text(json.dumps({"x": int(x), "y": int(y)}, ensure_ascii=False),
+                            encoding="utf-8")
+    except Exception:
+        pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    _configure_stdout()
+    ap = argparse.ArgumentParser(description="悬浮球状态宿主（接本项目 /api/pet/state）")
+    ap.add_argument("--api", default=os.environ.get("SHENYING_API", "http://127.0.0.1:8000"))
+    ap.add_argument("--token", default=os.environ.get("SHENYING_TOKEN")
+                    or os.environ.get("SHENYING_API_KEY") or "dev-token")
+    ap.add_argument("--ball-dir", default=str(DEFAULT_BALL_DIR))
+    ap.add_argument("--scale", type=float, default=float(os.environ.get("BALL_SCALE", "0.78")),
+                    help="球体缩放倍数（相对系统 DPI，默认 0.78 ≈ 50px；1.0 = 交付包原始 64px）")
+    ap.add_argument("--no-capture-exclude", action="store_true",
+                    help="允许被录屏捕获（默认允许）。交付包用 WDA_EXCLUDEFROMCAPTURE 让球对录屏隐形，"
+                         "演示要录像时必须关掉它")
+    ap.add_argument("--dry-run", action="store_true", help="只打印状态映射，不弹窗")
+    args = ap.parse_args(argv)
+
+    ball_dir = Path(args.ball_dir)
+    if not (ball_dir / "ball_ui.py").exists():
+        print(f"[FAIL] 找不到悬浮球源码：{ball_dir}", file=sys.stderr)
+        return 2
+    sys.path.insert(0, str(ball_dir))
+
+    if args.dry_run:
+        poller = StatePoller(args.api, args.token, lambda *a: None)
+        state = poller._get()
+        monitoring, risk, message = map_state(state or {})
+        print(f"state      = {json.dumps(state, ensure_ascii=False)[:300]}")
+        print(f"monitoring = {monitoring}")
+        print(f"risk       = {risk}")
+        print(f"message    = {message}")
+        return 0
+
+    import ball_ui  # noqa: E402  第三方模块，必须在 sys.path 之后导入
+    import layered  # noqa: E402
+
+    try:
+        layered.set_environment(layered.dpi_scale())
+    except Exception:
+        pass
+
+    # 球体尺寸：交付包是 round(64 * scale)，scale 传系统 DPI。这里再乘一个倍数，
+    # 让球可以比交付包更小（用户反馈"太大"），同时保留 DPI 跟着缩放。
+    ball_scale = max(0.4, min(2.0, float(args.scale))) * layered.dpi_scale()
+
+    app_state = {"running": True}
+    ball_holder: dict = {}
+
+    def on_action(aid: str) -> None:
+        ball = ball_holder.get("ball")
+        if ball is None:
+            return
+        if aid == "hide":
+            ball.hide()
+        elif aid == "toggle":
+            # 本项目的"监测"由后端与会议检测决定，球侧只做视觉开关，避免与后端打架
+            ball.set_monitoring(not ball.monitoring)
+            ball.toast("监测已开启" if ball.monitoring else "监测已关闭")
+        elif aid == "source":
+            new = "camera" if ball.source == "screen" else "screen"
+            ball.set_source(new)
+            ball.toast("来源：" + ("摄像头" if new == "camera" else "屏幕共享"))
+        elif aid == "open":
+            ball.toast("监控台：http://127.0.0.1:8000/api/pet/state")
+
+    ball = ball_ui.BallUI(
+        ball_scale,
+        on_action,
+        initial_pos=load_pos(),
+        on_pos_changed=save_pos,
+    )
+    ball_holder["saved_pos"] = load_pos()
+    ball_holder["ball"] = ball
+    # 注意：交付包 BallUI.show() 在 visible=False 时会无条件调 _default_pos()，
+    # 把构造时传的 initial_pos 覆盖掉 —— 所以想恢复上次位置必须显式传给 show()。
+    saved = ball_holder.pop("saved_pos", None)
+    if saved:
+        ball.show(saved[0], saved[1])
+    else:
+        ball.show()
+
+    # 交付包的四个分层窗口都调了 SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)，
+    # 人类看得见、录屏/截图看不见（这也是我一开始以为"球没渲染出来"的原因）。
+    # 演示要录像，所以默认把它关掉。
+    if not args.no_capture_exclude:
+        for attr in ("ball", "shadow", "menu", "toast_win"):
+            _set_capture_affinity(layered, getattr(ball, attr, None))
+    allow_capture = not args.no_capture_exclude
+
+    # 轮询线程不是 UI 线程：跨线程直接调 UpdateLayeredWindow 会静默失败
+    # （实测球色能变、气泡永远不出来）。所以状态先入队，再 PostMessage 交回
+    # 球窗口自己的消息循环去应用。
+    WM_APP_APPLY = 0x8000 + 1
+    pending: list = []
+    pending_lock = threading.Lock()
+    last = {"message": None, "risk": None}
+    import glass  # noqa: E402  第三方模块
+    toast = OwnToast(layered, glass, ball_scale)
+
+    def _apply_pending() -> None:
+        with pending_lock:
+            items = pending[:]
+            pending.clear()
+        for monitoring, risk, message in items:
+            ball.set_monitoring(monitoring)
+            if risk != last["risk"]:
+                ball.set_risk(risk)
+                if risk == "high":
+                    ball.trigger_alert(6.0)
+                last["risk"] = risk
+            if message and message != last["message"]:
+                # 交付包的 ball.toast() 在本机不显示（窗口属性都对、就是没像素），
+                # 改用我们自己的分层窗口贴同一张图。
+                if allow_capture:
+                    _set_capture_affinity(layered, ball.toast_win)
+                try:
+                    toast.show(str(message)[:40], ball.center())
+                except Exception as exc:  # noqa: BLE001
+                    sys.stderr.write(f"[warn] 自绘提示条失败：{exc!r}\n")
+                    sys.stderr.flush()
+                last["message"] = message
+
+    _orig_ball_msg = ball.ball.on_message
+
+    def _ball_msg(hwnd, msg, wp, lp):
+        if msg == WM_APP_APPLY:
+            try:
+                _apply_pending()
+            except Exception as exc:  # noqa: BLE001
+                sys.stderr.write(f"[warn] 应用状态失败：{exc!r}\n")
+                sys.stderr.flush()
+            return 0
+        return _orig_ball_msg(hwnd, msg, wp, lp) if _orig_ball_msg else None
+
+    ball.ball.on_message = _ball_msg
+
+    def on_state(monitoring: bool, risk: str, message: str | None,
+                 changed: bool, state: dict) -> None:
+        with pending_lock:
+            pending.append((monitoring, risk, message))
+        try:
+            layered.user32.PostMessageW(ball.ball.hwnd, WM_APP_APPLY, 0, 0)
+        except Exception:
+            pass
+
+    poller = StatePoller(args.api, args.token, on_state)
+    poller.start()
+
+    print(f"[ball] 已启动：api={args.api}  ball_dir={ball_dir}")
+    print("[ball] 右键球可隐藏；Ctrl+C 退出")
+    try:
+        layered.run_message_loop(lambda: app_state["running"])
+    except KeyboardInterrupt:
+        pass
+    finally:
+        poller.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
