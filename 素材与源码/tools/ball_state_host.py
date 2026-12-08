@@ -331,6 +331,15 @@ def main(argv: list[str] | None = None) -> int:
             _set_capture_affinity(layered, getattr(ball, attr, None))
     allow_capture = not args.no_capture_exclude
 
+    # ↓ 关键：把"允许被捕获"和"背景冻结"绑在一起。
+    # 球是玻璃球，每帧都会抓它身后的屏幕来折射。一旦允许捕获，它就会把**自己**
+    # 也抓进背景 → 越折射越亮 → 球整体发白（用户看到的"球会发白"）。
+    # 交付包自己留了 QA 入口 set_qa_capture(True)：冻结背景 + 打开捕获可见，
+    # 正好是演示要的组合（能录像、也不再自我折射）。
+    if allow_capture and hasattr(ball, "set_qa_capture"):
+        ball.set_qa_capture(True)
+        print("[ball] 已启用录屏可见 + 背景冻结（避免球把自己折射成白色）")
+
     # 轮询线程不是 UI 线程：跨线程直接调 UpdateLayeredWindow 会静默失败
     # （实测球色能变、气泡永远不出来）。所以状态先入队，再 PostMessage 交回
     # 球窗口自己的消息循环去应用。
@@ -363,6 +372,13 @@ def main(argv: list[str] | None = None) -> int:
                     sys.stderr.write(f"[warn] 自绘提示条失败：{exc!r}\n")
                     sys.stderr.flush()
                 last["message"] = message
+        # 状态改完强制重绘一帧：交付包的 worker 线程偶尔会停在旧帧上
+        # （表现为"窗口还在、球不见了"），这里补一次同步重绘兜底。
+        try:
+            ball._refresh_bg(fast=False)
+            ball._render()
+        except Exception:
+            pass
 
     _orig_ball_msg = ball.ball.on_message
 
