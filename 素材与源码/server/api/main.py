@@ -287,6 +287,23 @@ def make_chain() -> FaceChain:
 
 app = FastAPI(title="ShenYing Authenticity Service", version=PROTOCOL_VERSION)
 
+# 跨源：前端壳子（5号）要能离开 8000 单独预览（比如 5号 把静态服务挪到 8010），
+# 浏览器就会把它对 /api/* 的调用当跨源请求拦下来。
+# 只放行**本机回环**的源，别的源一律不放——服务本身也只绑 127.0.0.1，
+# 加这一段不会把口子开到网络上去。
+# 要关掉：环境变量 SHENYING_CORS=0（排错时用来确认"是不是 CORS 挡的"）。
+if os.getenv("SHENYING_CORS", "1") != "0":
+    from fastapi.middleware.cors import CORSMiddleware
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=r"^http://(127\.0\.0\.1|localhost):\d+$",
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["*"],
+        max_age=600,
+    )
+
 LIVE: dict[str, Session] = {}
 RECENT: list[dict] = []
 IP_COUNT: dict[str, int] = defaultdict(int)
@@ -324,6 +341,11 @@ async def _require_token(request: Request, call_next):
     才没出事；一旦为了演示改成 0.0.0.0，判定与会话统计就全公开了。
     """
     path = request.url.path
+    # CORS 预检（浏览器自动发的 OPTIONS）**不能要令牌**：浏览器不会在预检里带
+    # 自定义头（X-API-Key），要了就永远是 401，前端只看到"跨源被挡"。
+    # 预检本身不含数据、也不执行任何逻辑，放行没有风险。
+    if request.method == "OPTIONS":
+        return await call_next(request)
     if path.startswith("/api/") and _token_of(request.headers) != TOKEN:
         return JSONResponse(
             {"ok": False, "code": "UNAUTHORIZED", "msg": "缺少或错误的令牌",
