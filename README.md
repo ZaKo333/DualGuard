@@ -14,7 +14,7 @@
 |---|---|---|---|
 | 上游鉴真服务（rh-ai-detector） | 20091 | `rhai` | 模型推理：GenD 视觉 + tropa 音频 + YuNet 检脸 |
 | 服务端适配层（uvicorn） | 8000 | `shenying` | 会话管理、双通道判定、复核调度、退化估计 |
-| 客户端（ShenYingGuard.exe） | — | 打包 exe | WGC 抓屏 + WASAPI 回环音频 + 检脸/ROI + UI |
+| 采集（capture_host.py） | 8770 | Python 后台 | WGC 抓屏 + WASAPI 回环音频 + 检脸/ROI，界面在网页里 |
 
 数据流：
 
@@ -92,7 +92,7 @@ REST 端点：`GET /healthz`（免鉴权）、`GET /api/sessions`、`GET /api/mo
 
 `一键启动.bat`：起上游 + 服务端，轮询 8000 就绪（上限 120 秒），再拉起客户端。上游冷启动加载 2.4GB 权重约 60–90 秒。
 
-手工分步：`自检环境.bat` / `启动服务.bat` / `启动客户端.bat` / `查看状态.bat` / `停止服务.bat`。
+手工分步：`自检环境.bat` / `启动服务.bat` / `查看状态.bat` / `停止服务.bat`。
 
 演示模式（无上游套件时）：`set SHENYING_FACE_BACKEND=plugin` + `set SHENYING_FACE_PLUGIN=server.core.face.mock:analyze`，分数为哈希假值，界面标「演示数据」水印。
 

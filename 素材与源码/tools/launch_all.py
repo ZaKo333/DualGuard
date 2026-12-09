@@ -1,4 +1,4 @@
-"""一键启动：上游鉴真(20091) + 服务端(8000) + 桌面壳(ShenYingGuard.exe)。
+"""一键启动：上游鉴真(20091) + 服务端(8000) + 采集控制口(8770) + 桌宠 + 球 + Electron 桌面壳。
 
 设计原则
 --------
@@ -86,8 +86,8 @@ SERVICES = {
     },
     "client": {
         "label": "采集客户端（PySide6：选窗口抓帧 + 人脸 ROI + 上行）",
-        "code": r"素材与源码\client\app.py",
-        "launched_by": r"dist\ShenYingGuard\ShenYingGuard.exe（或本脚本 start_client()）",
+        "code": r"素材与源码\tools\capture_host.py",
+        "launched_by": r"本脚本 start_capture_host()（无界面，网页当遥控器）",
     },
     "pet": {
         "label": "桌宠监听（会议门控 + 回环采集 + ASR + 诈骗规则 + 鉴真）",
@@ -380,24 +380,6 @@ def start_capture_host(c: dict, base: str) -> subprocess.Popen | None:
     return p
 
 
-def start_client(c: dict, base: str) -> subprocess.Popen | None:
-    """采集客户端（带界面）：选窗口 → WGC 抓帧 → 人脸 ROI → 上行 /ws/session。
-
-    默认**不**起它——演示只要一个交互窗口，采集走 capture_host。`--with-client` 才起这个窗口。
-    """
-    exe = SRC / "dist" / "ShenYingGuard" / "ShenYingGuard.exe"
-    if not exe.exists():
-        print(f"[FAIL] 采集客户端不存在：{exe}")
-        return None
-    p = spawn("client", [str(exe)], exe.parent, {"SHENYING_TOKEN": c.get("SHENYING_TOKEN")})
-    time.sleep(1.0)
-    if p.poll() is not None:
-        print(f"[WARN] 采集客户端一起来就退了，看 {LOGDIR}\\launcher_client.log")
-    else:
-        print("[ok] 采集客户端已起（在里面选目标窗口再点开始监测）")
-    return p
-
-
 def start_pet(c: dict, base: str) -> subprocess.Popen | None:
     """桌宠监听：会议门控 → 回环/麦克风 → SenseVoice → 规则 → 命中才喂鉴真。
 
@@ -480,7 +462,7 @@ def manual(c: dict) -> None:
 [4] 采集（无窗口，网页当遥控器）  代码 {SERVICES['client']['code']}
     "{c.get('PY_SY')}" -m tools.capture_host
     （监听 127.0.0.1:8770；网页里选窗口 → 开始采集。演示只留一个交互窗口，所以默认不起界面）
-    （要带界面的选窗口窗口："{SRC}\\dist\\ShenYingGuard\\ShenYingGuard.exe"）
+    （无界面，网页里选窗口）
 
 [5] 桌宠监听        代码 {SERVICES['pet']['code']}
     "{c.get('PY_SY')}" "{SRC}\\tools\\mic_cue.py" --recheck --source auto --publish http://127.0.0.1:{ours} --i-consent --quiet
@@ -572,9 +554,9 @@ def check(c: dict) -> int:
         v = c.get(key) or ""
         print(f"{key:24s} {'已设' if v and 'change-me' not in v else '缺/仍是模板值'}")
     exe_s = SRC / "dist" / "ShenYingServer" / "ShenYingServer.exe"
-    exe_g = SRC / "dist" / "ShenYingGuard" / "ShenYingGuard.exe"
+    exe_g = SRC / "dist" / "DualGuard.exe"
     print(f"ShenYingServer.exe : {'有' if exe_s.exists() else '缺'}")
-    print(f"ShenYingGuard.exe  : {'有' if exe_g.exists() else '缺'}")
+    print(f"DualGuard.exe      : {'有' if exe_g.exists() else '缺'}")
     # 桌宠链：脚本 + ASR 三件模型（缺了监听还能起，但只打关键词、不出人话）
     for name, rel in (("mic_cue.py", r"tools\mic_cue.py"),
                       ("ball_state_host.py", r"tools\ball_state_host.py")):
@@ -618,8 +600,6 @@ def main() -> int:
     ap.add_argument("--keep", action="store_true", help="壳退出后不杀后台服务")
     ap.add_argument("--no-shell", action="store_true", help="不起桌面壳（Electron 控制台）")
     ap.add_argument("--no-client", action="store_true", help="不起采集（只看前端时用）")
-    ap.add_argument("--with-client", action="store_true",
-                    help="额外起带界面的采集客户端窗口（默认只起无界面的采集控制口，保证只有一个交互窗口）")
     ap.add_argument("--no-pet", action="store_true", help="不起桌宠监听（联调前端时不听音频）")
     ap.add_argument("--no-ball", action="store_true", help="不起悬浮球")
     ap.add_argument("--timeout", type=float, default=180.0, help="每个进程的等待上限（秒）")
@@ -661,17 +641,13 @@ def main() -> int:
 
         # 桌宠与球放在壳之前：壳一起来就占住主线程等退出，
         # 这两件必须在它之前起好，否则演示时"壳开着但没人听"。
-        # 采集客户端要在壳之前起：它才是把画面送进鉴真的那一段，
+        # 采集控制口要在壳之前起：它才是把画面送进鉴真的那一段，
         # 壳只是给人看的控制台；壳一起来就 hold 住主线程等退出。
         if args.only in (None, "client") and not args.no_client:
             if port_listening(ours):
                 p = start_capture_host(c, api_base)
                 if p:
                     started.append(p)
-                if args.with_client:                 # 带界面的选窗口窗口（默认不开，只留一个交互窗口）
-                    p2 = start_client(c, api_base)
-                    if p2:
-                        started.append(p2)
             else:
                 print("[skip] 服务端没起，采集送不出帧")
         if args.only in (None, "pet") and not args.no_pet:

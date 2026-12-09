@@ -17,7 +17,7 @@ install_env.py           安装环境.bat 调用的 Python 脚本（中文路径
   configs\server.yaml      判定阈值、复核地址、融合权重
   secrets.bat              各种 key（模板 secrets.sample.bat，不入 git）
   dist\ShenYingServer\     后端 exe（打包版，启动器优先用它）
-  dist\ShenYingGuard\      旧版 PySide6 采集窗口（默认不起，见下文）
+  dist\ShenYingGuard\      旧版 PySide6 采集窗口（已停用，产品不再使用；留着给老脚本跑回归）
   models\                  YuNet + 整脸生成轴模型
 鉴真模型2\               上游鉴真引擎 2.3GB（GenD 视觉 1.1GB + tropa 音频 1.2GB）
 前端整合V3\ui-shell\     桌面壳（Electron），页面在 ui-shell\web\
@@ -44,7 +44,6 @@ README.md / LICENSE      项目说明与许可
 三、DualGuard.exe 的几种用法
 ------------------------------------------------------------
 DualGuard.exe                起全套，关掉桌面窗口时自动收尾
-DualGuard.exe --with-client  额外起旧版 PySide6 采集窗口（会出现第二个窗口）
 DualGuard.exe --manual       只打印各组件的启动命令，不真起（演示逐个讲进程时用）
 DualGuard.exe --check        只体检
 DualGuard.exe --only server  只起某一个（upstream / server / shell / capture / pet / ball）
