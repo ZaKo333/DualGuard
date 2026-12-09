@@ -297,12 +297,19 @@ def main(argv: list[str] | None = None) -> int:
 
     app_state = {"running": True}
     ball_holder: dict = {}
+    # 球被"隐藏悬浮球"藏起来之后，得有条路把它召回：监控台的「召唤桌宠」会 POST 一条
+    # /api/pet/event，轮询看到 received_at 变新就重新 show 一次（见 _apply_pending）。
+    ui = {"hidden": False, "last_rx": None, "pos": None}
 
     def on_action(aid: str) -> None:
         ball = ball_holder.get("ball")
         if ball is None:
             return
         if aid == "hide":
+            # 交付包的菜单只有"隐藏"，没有"显示"入口：藏了之后球就没有任何可点的东西，
+            # 只能靠外部事件召回。记下位置与标记，等下一次事件或召唤把它捞回来。
+            ui["pos"] = load_pos() or ball.center()
+            ui["hidden"] = True
             ball.hide()
         elif aid == "toggle":
             # 本项目的"监测"由后端与会议检测决定，球侧只做视觉开关，避免与后端打架
@@ -367,7 +374,20 @@ def main(argv: list[str] | None = None) -> int:
         with pending_lock:
             items = pending[:]
             pending.clear()
-        for monitoring, risk, message in items:
+        for monitoring, risk, message, summon in items:
+            if summon and ui["hidden"]:
+                # 先 show 再改状态：否则 set_risk/trigger_alert 打在隐藏窗口上，召回后是旧颜色
+                try:
+                    pos = ui["pos"] or load_pos()
+                    if pos:
+                        ball.show(int(pos[0]), int(pos[1]))
+                    else:
+                        ball.show()
+                    ui["hidden"] = False
+                    print("[ball] 已召回（收到新事件）")
+                except Exception as exc:  # noqa: BLE001
+                    sys.stderr.write(f"[warn] 召回失败：{exc!r}\n")
+                    sys.stderr.flush()
             ball.set_monitoring(monitoring)
             if risk != last["risk"]:
                 ball.set_risk(risk)
@@ -413,8 +433,15 @@ def main(argv: list[str] | None = None) -> int:
 
     def on_state(monitoring: bool, risk: str, message: str | None,
                  changed: bool, state: dict) -> None:
+        # received_at 变新 = 后端收到了一条新事件（桌宠页的「召唤桌宠」就是发这个）。
+        # 球被藏起来时，只要有事发生就自己回来，不用人记住去重启它。
+        rx = (state or {}).get("received_at") or (state or {}).get("ts")
+        summon = False
+        if rx and rx != ui["last_rx"]:
+            ui["last_rx"] = rx
+            summon = bool(ui["hidden"])
         with pending_lock:
-            pending.append((monitoring, risk, message))
+            pending.append((monitoring, risk, message, summon))
         try:
             layered.user32.PostMessageW(ball.ball.hwnd, WM_APP_APPLY, 0, 0)
         except Exception:
