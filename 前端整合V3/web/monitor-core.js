@@ -1362,14 +1362,14 @@ function insufficientReason(frame, summary) {
     const map = {
       no_frames: '还没有收到画面帧 —— 采集端没连上只读通道。',
       face_too_small: `已接入画面，但人脸太小${patch !== null ? `（补丁中位数 ${patch} 像素）` : ''}，整段被判降级。把会议窗口放大，或让人靠近镜头 —— 目标是人脸短边 ≥139 像素（补丁 ≥200 像素）才判得动，≥208 像素才是满档。`,
-      no_result: '这一段人脸复核大多没拿到结论（上游拒收 / 超时，无结论率过半），当前不给判定。',
+      no_result: '上游这段没给结论（多半是上游没检到人脸，或拒收 / 超时，无结论率过半），当前不给判定。',
       too_few_frames: '刚开会话，有效帧还不够 3 帧，正在累计。',
       recheck_failed: '复核服务连不上（有调用但一次都没成功），本帧只走本地判据。',
-      patch_no_face: '画面里没找到人脸（框选或采集可能错位），这一段不计入判定 —— 换一张能看清正脸的画面，或重开采集。',
+      patch_no_face: '判定头连续在补丁里检不到脸（不是上游 2102）—— 多半是框选错位或手挡住脸，这一段不计入判定。',
       // 旧口径/兜底，保留以免历史会话读着是空白
-      // no_face 和 patch_no_face 不是一回事（2号 17:55 点过）：前者是上游 2102
-      // 「这一帧没检到人脸」，后者是补丁/框选自己没切到脸。文案不能混。
-      no_face: '上游没检到人脸（这一帧画面里没有可判定的人脸），换一张能看清正脸的画面再试。',
+      // 1号 17:5x 明确：后端不发 no_face，上游 2102 走 no_result；
+      // 真正的「补丁里没脸」是 patch_no_face。所以这里只做别名。
+      no_face: '上游这段没给结论（多半是上游没检到人脸，或拒收 / 超时，无结论率过半），当前不给判定。',
       no_usable_score: '已接入画面，但这一帧两路都没给出可用分数，暂不下结论。',
       degraded: `已接入画面，本段 ${deg !== null ? Math.round(deg * 100) + '% ' : ''}的帧被降级（画质/尺寸不足），结论仅供参考。`,
       recheck_unavailable: '复核服务暂不可用，本帧只走本地判据。',
@@ -2656,7 +2656,29 @@ function openSessionDrawer(sid) {
     ['contract_errors', '契约错误', fmtInt(s.contract_errors)],
     ['heavy_ratio', '重降级占比（grade2）', fmtPct(heavyFromGrades(s.grades, s.heavy_ratio), 1)],
     ['degraded_ratio', '退化帧占比（grade1+2，旧口径）', fmtPct(s.degraded_ratio, 1)],
+    ['gen_calls', '判定头调用', fmtInt(s.gen_calls)],
+    ['gen_gate_noface', '补丁无脸次数', fmtInt(s.gen_gate_noface)],
+    ['patch_px_median', '补丁中位边长', s.patch_px_median == null ? DASH : `${fmtInt(s.patch_px_median)} px`],
   ];
+
+  // 1号 17:5x 起把 reason 落进账本，这里给一句话解释「为什么是这条结论」，
+  // 3号 复盘 BUG-7 时不用再翻日志。
+  const REASON_LABEL = {
+    no_frames: '一帧都没收到（采集端没连上）',
+    face_too_small: '人脸太小，整段被判降级',
+    patch_no_face: '判定头连续在补丁里检不到脸',
+    no_result: '上游没给结论（没人脸 / 拒收 / 超时）',
+    too_few_frames: '有效帧还不够 3 帧',
+    recheck_failed: '复核服务连不上',
+    ok: '正常出结论',
+  };
+  const reason = s.reason || null;
+  const reasonBlock = reason
+    ? `<div class="reason-line">
+         <span class="badge ${reason === 'ok' ? 'badge-safe' : 'badge-warn'}">${esc(reason)}</span>
+         <b>${esc(REASON_LABEL[reason] || reason)}</b>
+       </div>`
+    : '<div class="cell-mute">这条会话没有 reason（18:10 之前关闭的老行）。</div>';
 
   const recheckObj = s.recheck && typeof s.recheck === 'object' ? s.recheck : null;
   const audioRecheck = s.audio_recheck && typeof s.audio_recheck === 'object' ? s.audio_recheck : null;
@@ -2672,6 +2694,10 @@ function openSessionDrawer(sid) {
       <div class="detail-grid">
         ${fields.map(([k, label, v]) => detailCell(`${label} · ${k}`, v, v === DASH)).join('')}
       </div>
+    </section>
+    <section class="session-section">
+      <h4>为什么是这个结论 <span>reason</span></h4>
+      ${reasonBlock}
     </section>
     <section class="session-section">
       <h4>退化档位分布 <span>grades · 共 ${total} 帧</span></h4>
