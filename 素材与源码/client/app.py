@@ -80,6 +80,10 @@ class App:
             min_face_px=int(get(self.cfg, "capture.min_face_px", 90)),
             tiny_face_px=int(get(self.cfg, "capture.tiny_face_px", 160)),
             detect_every=int(get(self.cfg, "capture.detect_every", 3)),
+            # 手动框选：归一化 x,y,w,h（0~1）。给了就等于锁定，不再自动定位。
+            roi_norm=(
+                tuple(float(v) for v in _rn) if (_rn := get(self.cfg, "capture.roi_norm")) else None
+            ),
         )
         if str(get(self.cfg, "audio.backend", "loopback")).lower() != "none":
             self.audio = AudioSource(device_hint=str(get(self.cfg, "audio.device", "") or ""))
@@ -191,12 +195,26 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=0, help="运行时长，0=一直跑")
     ap.add_argument("--fps", type=float, default=0)
     ap.add_argument("--max-width", type=int, default=0)
+    ap.add_argument(
+        "--roi",
+        default="",
+        help="手动框选人脸区域，归一化 x,y,w,h（0~1），例：0.30,0.10,0.40,0.70",
+    )
     ap.add_argument("--headless", action="store_true", help="不启界面（当前唯一模式）")
     args = ap.parse_args()
 
     cfg = load_client()
     if args.fps:
         cfg.setdefault("capture", {})["fps"] = args.fps
+    if args.roi:
+        try:
+            rect = tuple(float(v) for v in args.roi.replace(" ", "").split(","))
+            if len(rect) != 4 or not all(0.0 <= v <= 1.0 for v in rect):
+                raise ValueError(rect)
+            cfg.setdefault("capture", {})["roi_norm"] = list(rect)
+            print(f"       手动框选 roi_norm={rect}")
+        except ValueError:
+            print(f"       [!] --roi 需要 4 个 0~1 的数，收到 {args.roi!r}，已忽略")
     if args.max_width:
         cfg.setdefault("capture", {})["max_width"] = args.max_width
 

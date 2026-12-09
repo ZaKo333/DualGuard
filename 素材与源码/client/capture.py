@@ -62,6 +62,9 @@ class VideoSource:
     fps: float = 12.0
     roi: tuple[int, int, int, int] | None = None
     auto_roi: bool = True
+    # 人工框选的归一化框（x, y, w, h，0~1）。给 CLI / 服务端用：窗口尺寸一变，
+    # 归一化坐标按比例重算就不会漂（像素框来回拖窗口 6 次会偏 6px，实测）。
+    roi_norm: tuple[float, float, float, float] | None = None
     max_width: int = 960
     quality: int = 80
     no_face_frames: int = 8
@@ -474,6 +477,15 @@ class VideoSource:
                 self._rescale_roi(W, H)
                 if self._reanchor:
                     self._reanchor_roi(np.ascontiguousarray(buf[:, :, :3]), W, H)
+
+                # 人工框选（归一化 0~1）：首帧按当前画面尺寸落成像素框，之后
+                # 交给 _rescale_roi 按比例跟随窗口缩放。
+                if not self.auto_roi and self.roi is None and self._roi_norm is not None:
+                    nx, ny, nw, nh = self._roi_norm
+                    self.roi = self._fit_roi(
+                        (int(nx * W), int(ny * H), int(nw * W), int(nh * H)), W, H
+                    )
+                    self.roi_note = f"手动框选 {self.roi[2]}x{self.roi[3]}"
 
                 # 自动定位：只要没被人工框选锁住，就一直跟（而不是找到就停）。
                 # 停下来的代价很实在：演讲者布局⇄宫格切换后框会一直停在老位置，

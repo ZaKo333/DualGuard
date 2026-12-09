@@ -184,6 +184,7 @@ class Capture:
         self.log_path: Path | None = None
         # 页面里那块「实时画面」到底接上没有：由 capture-preview.js 回报
         self.preview: dict = {}
+        self.roi_norm: tuple | None = None
         # WGC 预览（拿被采窗口本身，而不是浏览器那套屏幕捕获）
         self.tap: subprocess.Popen | None = None
 
@@ -202,6 +203,7 @@ class Capture:
                  "pid": (self.proc.pid if alive else 0),
                  "since_s": round(time.time() - self.started, 1) if alive else 0.0,
                  "returncode": (None if alive or self.proc is None else self.proc.returncode)}
+            d["roi_norm"] = list(self.roi_norm) if self.roi_norm else None
         tail = []
         if self.log_path and self.log_path.exists():
             try:
@@ -258,7 +260,7 @@ class Capture:
         except OSError:
             return None
 
-    def start(self, hwnd: int, title: str) -> dict:
+    def start(self, hwnd: int, title: str, roi_norm: tuple | None = None) -> dict:
         if self.running():
             return {"ok": False, "error": "已经在采了，先停再起", **self.state()}
         if not hwnd:
@@ -267,6 +269,9 @@ class Capture:
         self.log_path = OUT / f"capture_{ts}.log"
         # 注意：--i-consent 是 ui.py 的参数，app.py（headless）不认；headless 没有界面也不需要弹窗
         cmd = [_python(), "-m", "client.app", "--headless", "--hwnd", str(hwnd)]
+        if roi_norm:
+            # 手动框选：归一化坐标（0~1）交给采集端，窗口缩放不会漂。
+            cmd += ["--roi", ",".join(f"{float(v):.4f}" for v in roi_norm)]
         env = dict(os.environ)
         env["PYTHONPATH"] = str(SRC) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         # 采集端会往 stdout 打中文和符号；GBK 控制台编不出就抛 UnicodeEncodeError 整个进程退出
@@ -391,13 +396,23 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/capture/start":
             hwnd = int(body.get("hwnd") or 0)
             title = str(body.get("title") or "")
+            rect = body.get("rect") or None
+            roi_norm = None
+            if isinstance(rect, (list, tuple)) and len(rect) == 4:
+                try:
+                    vals = tuple(float(v) for v in rect)
+                    if all(0.0 <= v <= 1.0 for v in vals):
+                        roi_norm = vals
+                except (TypeError, ValueError):
+                    roi_norm = None
             if not hwnd and title:
                 hit = [w for w in list_windows() if title.lower() in w["title"].lower()]
                 if not hit:
                     self._send(404, {"ok": False, "error": f"没有标题含「{title}」的窗口"})
                     return
                 hwnd, title = hit[0]["hwnd"], hit[0]["title"]
-            self._send(200, CAP.start(hwnd, title))
+            CAP.roi_norm = roi_norm  # 重启后 state 里还看得见这次框的范围
+            self._send(200, CAP.start(hwnd, title, roi_norm))
         elif path == "/capture/stop":
             self._send(200, CAP.stop())
         elif path == "/capture/preview":

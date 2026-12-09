@@ -124,6 +124,9 @@
     });
   }
 
+  // 给别的脚本（手动框选）一个"立刻刷新一次状态"的口子
+  window.__capPoll = function () { poll(); };
+
   function poll() {
     call('/capture/state').then(function (d) {
       if (d.running) setState(true, '采集中 · ' + (d.title || d.hwnd) + ' · ' + d.since_s + 's', '#30b34a');
