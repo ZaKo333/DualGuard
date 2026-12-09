@@ -122,24 +122,26 @@
   }
 
   function renderRecent(list) {
+    var head = '<div class="sc-rh"><span>最近记录</span><span class="sc-all">全部</span></div>';
     var emptyHTML = '<div class="sc-empty">还没有记录<br>鉴真结束后显示会话与结论</div>';
     if (!list || !list.length) {
-      if (!recentBox.querySelector('.sc-empty')) recentBox.innerHTML =
-        '<div class="sc-rh"><span>最近记录</span><span class="sc-all">全部</span></div>' + emptyHTML;
+      if (!recentBox.querySelector('.sc-empty')) recentBox.innerHTML = head + emptyHTML;
       return;
     }
-    var x = list[0] || {};
-    var level = String(x.level || x.verdict || '').toLowerCase();
-    var isHigh = level === 'high' || level === 'danger' || level === 'alert';
-    var title = x.title || x.sid || x.id || '未命名会话';
-    var when = x.ended_at || x.started_at || '';
-    if (typeof when === 'number') when = new Date(when * 1000).toLocaleString('zh-CN', { hour12: false });
-    recentBox.innerHTML =
-      '<div class="sc-rh"><span>最近记录</span><span class="sc-all">全部</span></div>' +
-      '<div class="sc-item">' +
-      '<div class="sc-it"><b' + (isHigh ? ' class="sc-danger"' : '') + '>' + esc(title) + '</b>' +
-      '<span>' + esc(when) + '</span></div>' +
-      '</div>';
+    // 接口给几条画几条（最多 3 条）。以前只画第一条，1号 提过「接口给 3 条但卡片只显示 1 条」。
+    var rows = list.slice(0, 3).map(function (x) {
+      x = x || {};
+      var level = String(x.level || x.verdict || '').toLowerCase();
+      var isHigh = level === 'high' || level === 'danger' || level === 'alert';
+      // sid 形如 127.0.0.1-1796807927-0，前缀对看的人没意义，去掉更像一串编号
+      var title = x.title || String(x.sid || x.id || '').replace(/^[\d.]+-/, '') || '未命名会话';
+      var when = x.ended_at || x.started_at || '';
+      if (typeof when === 'number') when = new Date(when * 1000).toLocaleString('zh-CN', { hour12: false });
+      return '<div class="sc-item">' +
+        '<div class="sc-it"><b' + (isHigh ? ' class="sc-danger"' : '') + '>' + esc(title) + '</b>' +
+        '<span>' + esc(when) + '</span></div></div>';
+    }).join('');
+    recentBox.innerHTML = head + rows;
   }
 
   function renderError() {
@@ -180,10 +182,18 @@
   }
 
   injectCSS();
-  var jmp = recentBox.querySelector('.sc-all');
-  if (jmp) jmp.addEventListener('click', function () {
-    var b = document.querySelector('.m-item[data-label="历史回看"]');
-    if (b) b.click();
+  // 用事件委托：renderRecent 每次都会重写 innerHTML，直接绑在 .sc-all 上
+  // 第一次刷新之后就失效了（点了没反应）。
+  recentBox.addEventListener('click', function (e) {
+    var t = e.target;
+    while (t && t !== recentBox) {
+      if (t.classList && t.classList.contains('sc-all')) {
+        var b = document.querySelector('.m-item[data-label="历史回看"]');
+        if (b) b.click();
+        return;
+      }
+      t = t.parentNode;
+    }
   });
 
   tick();
