@@ -591,6 +591,12 @@ def check(c: dict) -> int:
 
 
 def main() -> int:
+    # 被重定向到文件时（4号 录屏、演示排障都这么跑）print 默认块缓冲，
+    # 日志会一直空着直到进程退出 —— 排查时看不到"卡在哪一步"。
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except Exception:
+        pass
     ap = argparse.ArgumentParser(description="一键启动 DualGuard 三进程")
     ap.add_argument("--only", choices=["upstream", "server", "shell", "client", "pet", "ball"], help="只起一个")
     ap.add_argument("--manual", action="store_true", help="只打印命令，不执行")
