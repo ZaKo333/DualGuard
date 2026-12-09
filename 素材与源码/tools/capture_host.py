@@ -267,6 +267,11 @@ class Capture:
             return {"ok": False, "error": "没给 hwnd"}
         ts = time.strftime("%H%M%S")
         self.log_path = OUT / f"capture_{ts}.log"
+        # 换窗口就丢掉上一次的框：归一化坐标是"相对上一块画面"的，套到新窗口上
+        # 会指着完全不相干的地方（今天实测：框还在、人没了，平台一路"补丁内检不到脸"）。
+        if roi_norm and self.hwnd and int(hwnd) != int(self.hwnd):
+            _log(f"换窗口 hwnd {self.hwnd}→{hwnd}，丢弃上一次的手动框选")
+            roi_norm = None
         # 注意：--i-consent 是 ui.py 的参数，app.py（headless）不认；headless 没有界面也不需要弹窗
         cmd = [_python(), "-m", "client.app", "--headless", "--hwnd", str(hwnd)]
         if roi_norm:

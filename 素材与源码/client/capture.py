@@ -478,6 +478,12 @@ class VideoSource:
                 if self._reanchor:
                     self._reanchor_roi(np.ascontiguousarray(buf[:, :, :3]), W, H)
 
+                # 归一化框一给就等于"人工锁定"：`auto_roi` 默认 True，若不在这里
+                # 关掉，下面 `if self.auto_roi:` 会先把 `_roi_norm` 清成 None，
+                # 人工框永远轮不到执行——表现是"框了等于没框"，日志仍写"自动定位人像区"。
+                if self._roi_norm is not None and self.auto_roi and self.roi is None:
+                    self.auto_roi = False
+
                 # 人工框选（归一化 0~1）：首帧按当前画面尺寸落成像素框，之后
                 # 交给 _rescale_roi 按比例跟随窗口缩放。
                 if not self.auto_roi and self.roi is None and self._roi_norm is not None:
