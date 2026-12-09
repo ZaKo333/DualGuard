@@ -98,6 +98,50 @@ def check_backend() -> None:
 # ---------------------------------------------------------------------------
 # 3. 桌宠（幕2/幕5 靠它）
 # ---------------------------------------------------------------------------
+def _pid_alive(pid: int) -> bool:
+    """进程还在不在（Windows：OpenProcess + GetExitCodeProcess==STILL_ACTIVE）。"""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    h = k32.OpenProcess(0x1000, False, int(pid))          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        code = wintypes.DWORD()
+        if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+            return False
+        return code.value == 259                          # STILL_ACTIVE
+    finally:
+        k32.CloseHandle(h)
+
+
+def pet_process_alive() -> tuple[bool, str]:
+    """桌宠进程在不在。优先 `out\\pet.pid`（launch_all 记账），再退到按命令行扫。"""
+    import subprocess
+    root = Path(__file__).resolve().parent.parent
+    pid_file = root / "out" / "pet.pid"
+    if pid_file.exists():
+        try:
+            pid = int(pid_file.read_text(encoding="utf-8").strip())
+        except Exception:  # noqa: BLE001
+            pid = 0
+        if pid and _pid_alive(pid):
+            return True, f"pid={pid}（out\\pet.pid）"
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+             "Where-Object { $_.CommandLine -like '*mic_cue.py*' } | "
+             "Select-Object -First 1 -ExpandProperty ProcessId)"],
+            capture_output=True, text=True, timeout=20,
+        ).stdout.strip()
+        if out.isdigit():
+            return True, f"pid={out}（命令行扫到 mic_cue.py）"
+    except Exception:  # noqa: BLE001
+        pass
+    return False, "没找到 mic_cue.py 进程"
+
+
 def check_pet() -> None:
     tk = token()
     if not tk:
@@ -109,9 +153,19 @@ def check_pet() -> None:
         add(FAIL, "桌宠状态", f"ERROR {exc}", "")
         return
     age = st.get("age_s")
-    add(PASS if not st.get("stale") else WARN, "桌宠是否在跑",
-        f"status={st.get('status')} stale={st.get('stale')} age={age}",
-        "stale=true 说明桌宠没在发心跳（进程可能没起）")
+    # 2026-12-09 19:10：桌宠只在"听到东西/状态变化"时推事件，平时不推心跳，
+    # 所以 /api/pet/state 的 stale 在开场静默期一定是 true —— 拿它判"桌宠没起"
+    # 会天天误报。先看进程活没活，再拿 stale 当"开场后还没听到声音"的提示。
+    alive, how = pet_process_alive()
+    if alive:
+        add(PASS, "桌宠进程", how)
+        if st.get("stale"):
+            add(WARN, "桌宠状态新鲜度",
+                f"status={st.get('status')} age={age}s",
+                "进程在跑，但开场以来还没推过事件（说一句话或放一段音频就会刷新）")
+    else:
+        add(FAIL, "桌宠进程", how,
+            "DualGuard.exe 没起它？手动：python tools\\mic_cue.py --quiet --source loopback --recheck --publish http://127.0.0.1:8000 --i-consent")
     meeting = st.get("meeting") or {}
     if meeting:
         add(PASS if meeting.get("active") else WARN, "会议识别",
