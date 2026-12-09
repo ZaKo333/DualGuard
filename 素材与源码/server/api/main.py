@@ -44,7 +44,7 @@ from server.core.fusion import FusionConfig
 from server.core.liveness import LivenessGate, NullLiveness, RemoteLiveness
 from server.core.recheck import NullRecheck, Rechecker, RemoteRecheck
 from server.core.session import Session
-from server.core.session_reason import counters_of, reason_of
+from server.core.session_reason import counters_of, is_frame_misalign, reason_of
 from server.core.viewfilter import ViewFilter
 from shared.protocol import PROTOCOL_VERSION, Frame, MsgType, score_message
 
@@ -625,6 +625,9 @@ def _public_fields(snap: dict) -> dict:
     snap["reason"] = snap.get("reason") or _session_reason(snap)
     snap["level"] = str(snap.get("level") or "")
     snap["counters"] = counters_of(snap)
+    # 5号 2026-12-09 18:44：抽屉里要能分清"窗口里真没人"与"我们的框错位"。
+    # 判据与盯盘闸门同源（`session_reason.is_frame_misalign`），避免两处各说一套。
+    snap["frame_misalign"] = is_frame_misalign(snap)
     return snap
 
 
@@ -768,6 +771,8 @@ def _record_session_close(ses, sid: str) -> None:
             #   too_small   = small_face_frames（我们自检就判"脸太小不判"）
             "faces_no_result": int(snap.get("faces_no_result") or 0),
             "small_face_frames": int(snap.get("small_face_frames") or 0),
+            # 5号 18:44：账本也落一个布尔，抽屉直接读，不用自己拿三个数算。
+            "frame_misalign": is_frame_misalign(snap),
         })
     except Exception as e:  # noqa: BLE001
         print(f"[stats] 记账失败（不影响会话收尾）：{type(e).__name__}: {e}")
@@ -971,6 +976,8 @@ async def stats_sessions(limit: int = Query(default=10, ge=1, le=100)) -> dict:
             "gen_gate_noface": r.get("gen_gate_noface"),
             "patch_px_median": r.get("patch_px_median"),
             "no_face_upstream": r.get("no_face_upstream"),
+            # 5号 18:44：`frame_misalign` 直通（老行是 None，页面当 false 读）。
+            "frame_misalign": r.get("frame_misalign"),
             # 2号 18:02：2102 的两种成因分开看 —— tiny 是 no_face_upstream 的子集，
             # 「total - tiny」才是"补丁够大、上游仍认不出脸"的那部分。
             "no_face_upstream_tiny": r.get("no_face_upstream_tiny"),

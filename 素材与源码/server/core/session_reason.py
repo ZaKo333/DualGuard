@@ -30,6 +30,12 @@
 
 from __future__ import annotations
 
+#: 框错位判据（5号 2026-12-09 18:44 要一个能进抽屉的字段）。
+#: 与 `out/_watch_metrics.py` 的盯盘闸门同一套阈值：样本太少不判，
+#: 因为开场两票就喊"框错位"比不喊更糟。
+MISALIGN_MIN_INVALID = 5
+MISALIGN_RATIO = 0.5
+
 #: 对外暴露的七个取值（页面按这个集合写文案，增删都要两边同步）
 REASONS = (
     "no_frames",
@@ -53,6 +59,30 @@ def _int(v) -> int:
 
 def _ratio(part: int, whole: int) -> float:
     return part / whole if whole > 0 else 0.0
+
+
+def is_frame_misalign(snap: dict) -> bool:
+    """上游 2102 一片、但本地判头说补丁里有脸 ⇒ 框和上传帧坐标系不一致。
+
+    两种"没脸"要分开给用户看（5号 18:44）：
+      * `no_face_2102` 高、本地判头也说没脸 → 窗口里真没人，提示摆正/换窗口；
+      * `no_face_2102` 高、本地判头却"补丁里有脸" → 我们自己的框错了（BUG-7）。
+
+    `invalid` 用复核器的无效票数当分母（2102 + 超时 + 契约错都算无效），
+    所以这条只在"无效票里大半是没脸"时才成立，超时多的场次不会被误判。
+    """
+    if not isinstance(snap, dict):
+        return False
+    rc = snap.get("recheck")
+    rc = rc if isinstance(rc, dict) else {}
+    invalid = _int(rc.get("invalid"))
+    if invalid < MISALIGN_MIN_INVALID:
+        return False
+    no_face = _int(rc.get("no_face_2102"))
+    if no_face / invalid <= MISALIGN_RATIO:
+        return False
+    # 本地判头自己也说"补丁里没脸"时，这不是坐标系问题，是画面里真没人。
+    return _int(snap.get("gen_gate_noface")) == 0
 
 
 def reason_of(snap: dict) -> str:

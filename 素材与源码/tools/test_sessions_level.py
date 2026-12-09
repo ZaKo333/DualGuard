@@ -104,6 +104,26 @@ once = api._public_fields(_snap(level="grey"))
 twice = api._public_fields(dict(once))
 check(once == twice, "重复收口结果一致（recent 二次过手不会变）")
 
+print("== frame_misalign：框错位 vs 窗口里真没人（5号 18:44） ==")
+from server.core.session_reason import is_frame_misalign  # noqa: E402
+
+# 坐标错位：上游 2102 一片，本地判头却说补丁里有脸
+check(is_frame_misalign(_snap(recheck={"invalid": 10, "no_face_2102": 9},
+                              gen_gate_noface=0)) is True, "9/10 且本地有脸 -> True")
+# 画面里真没人：本地判头也报无脸
+check(is_frame_misalign(_snap(recheck={"invalid": 10, "no_face_2102": 9},
+                              gen_gate_noface=4)) is False, "本地也报无脸 -> False（换窗口即可）")
+# 超时为主：2102 不到一半
+check(is_frame_misalign(_snap(recheck={"invalid": 10, "no_face_2102": 2},
+                              gen_gate_noface=0)) is False, "2/10 -> False")
+# 样本太少
+check(is_frame_misalign(_snap(recheck={"invalid": 3, "no_face_2102": 3},
+                              gen_gate_noface=0)) is False, "样本 3 票 -> False（别开场就喊）")
+check(is_frame_misalign(None) is False, "非 dict 不抛")
+o = api._public_fields(_snap(recheck={"invalid": 10, "no_face_2102": 9}, gen_gate_noface=0))
+check(o["frame_misalign"] is True, "_public_fields 带 frame_misalign（live/recent 共用）")
+check("frame_misalign" in inspect.getsource(api.stats_sessions), "/api/stats/sessions 直通")
+
 print()
 print(f"共 {_checks} 项，失败 {len(_fails)}")
 if _fails:
