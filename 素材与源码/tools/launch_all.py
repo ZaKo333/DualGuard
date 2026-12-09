@@ -202,8 +202,64 @@ def spawn(name: str, cmd: list, cwd: Path, env_extra: dict) -> subprocess.Popen:
     print(f"[start] {name}: {Path(cmd[0]).name} (cwd={cwd})")
     flags = 0
     if os.name == "nt":
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        # DETACHED_PROCESS：子进程不挂在启动器的控制台上。
+        # 2026-12-09 实测：只给 CREATE_NO_WINDOW 时子进程仍共用父控制台，
+        # 启动器一退出（关控制台窗口 / Ctrl+C / 脚本跑完），ShenYingServer 被
+        # 一起带走 —— 端口 8000 消失、20091 还活着，界面变成"永远等待结果"。
+        flags = (subprocess.CREATE_NEW_PROCESS_GROUP
+                 | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                 | getattr(subprocess, "DETACHED_PROCESS", 0))
     return subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
+
+
+def pid_alive(pid: int) -> bool:
+    """PID 还活着吗（Windows 用 OpenProcess，不用 os.kill：后者在 Windows 上会 TerminateProcess）。"""
+    if not pid or pid <= 0:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        code = ctypes.c_ulong(0)
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == 259  # STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def pid_path(name: str) -> Path:
+    return LOGDIR / f"{name}.pid"
+
+
+def running_pid(name: str) -> int:
+    """读 pid 文件；死了就清掉。返回 0 表示没有活着的实例。"""
+    p = pid_path(name)
+    try:
+        pid = int(p.read_text(encoding="utf-8").strip() or 0)
+    except Exception:  # noqa: BLE001
+        return 0
+    if pid_alive(pid):
+        return pid
+    p.unlink(missing_ok=True)
+    return 0
+
+
+def remember_pid(name: str, proc: subprocess.Popen | None) -> None:
+    if proc is not None:
+        try:
+            pid_path(name).write_text(str(proc.pid), encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def http_json(url: str, timeout: float = 6.0) -> dict | None:
@@ -362,6 +418,22 @@ def start_shell(c: dict, base: str, hold: bool) -> subprocess.Popen | None:
         except KeyboardInterrupt:
             pass
     return p
+
+
+def start_guarded(name: str, label: str, fn, c: dict, base: str) -> subprocess.Popen | None:
+    """没有端口的子进程（采集口/桌宠/球）用 pid 文件去重。
+
+    2026-12-09 实测：这三个不占独占端口时会被起第二份 —— 两个 capture_host 同时
+    绑 8770（allow_reuse_address，请求随机落到其中一个），两份 mic_cue 抢同一个回环，
+    两份悬浮球叠在一起。端口查不出重复，所以只能记账。
+    """
+    pid = running_pid(name)
+    if pid:
+        print(f"[skip] {label}已在跑 pid={pid}（上一轮留下的；要换新的先把它关掉）")
+        return None
+    proc = fn(c, base)
+    remember_pid(name, proc)
+    return proc
 
 
 def start_capture_host(c: dict, base: str) -> subprocess.Popen | None:
@@ -533,12 +605,14 @@ def check_audio_source() -> bool:
     if comm and comm != name:
         # 这一条最容易踩：在「声音设置」里改默认设备，只改 console/multimedia，
         # 通信角色单独有一项。腾讯会议照旧往旧设备播，回环录的却是新设备 —— 录到一片静音。
+        # 只报警不改 ok：这台机器上未必用会议软件（自测/演示也可能只抓窗口），
+        # 让它把 --check 判死会让"体检"变成噪音；但演示前必须处理。
         print(f"默认通信设备        : {comm}")
         print("                     → [WARN] 和默认播放设备不是同一台。腾讯会议/QQ/微信语音走的是")
         print("                       「通信」角色，声音会进前者、回环录的是后者，桌宠听到的是静音。")
         print('                       一条命令把三个角色设成同一台：')
         print('                       powershell 素材与源码\\tools\\set_default_audio.ps1 -Name "<设备名片段>"')
-        return False
+        return True
     if comm:
         print(f"默认通信设备        : {comm}  （与播放设备一致）")
     return True
@@ -572,6 +646,27 @@ def check(c: dict) -> int:
         p = asr_dir / rel
         size = f"{p.stat().st_size / 1024 / 1024:.1f}MB" if p.exists() else "--"
         print(f"{label:19s} : {'有 ' + size if p.exists() else '缺（桌宠只能打关键词，转不出文字）'}")
+    # 模型：缺了不会报错，只会"某一轴静默失效"，所以必须逐个体检。
+    # 2026-12-09 实测：藏掉 yunet.onnx 之后 --check 仍然 exit 0，等于没体检。
+    suite = Path(c.get("SUITE") or "")
+    rh_dir = suite / "rh-ai-detector"
+    if not (rh_dir / "models").exists():  # 有的机器是套件 zip 原样解开的多一层
+        alt = suite / "RealHuman-Detection-Suite-v2.1" / "RealHuman-Detection-Suite" / "rh-ai-detector"
+        if (alt / "models").exists():
+            rh_dir = alt
+    models = [
+        ("YuNet 人脸检测", SRC / "models" / "yunet.onnx", "采集圈不到脸"),
+        ("整脸生成特征", SRC / "models" / "face" / "gend_feat.onnx", "生成人脸这一轴失效"),
+        ("生成人头部分支", SRC / "models" / "face" / "face_gen_head.npz", "同上"),
+        ("GenD 视觉鉴真", rh_dir / "models" / "vision" / "gend.onnx", "换脸判不了"),
+        ("tropa 音频鉴真", rh_dir / "voice" / "models" / "tropa" / "model.onnx", "假声判不了"),
+    ]
+    for label, p, why in models:
+        if p.exists():
+            print(f"{label:19s} : 有 {p.stat().st_size / 1024 / 1024:.0f}MB")
+        else:
+            print(f"{label:19s} : 缺 → {why}  ({p})")
+            ok = False
     ok = check_audio_source() and ok
     if port_listening(ours):
         good, msg = http_ok(f"http://127.0.0.1:{ours}/healthz")
@@ -648,21 +743,21 @@ def main() -> int:
         # 壳只是给人看的控制台；壳一起来就 hold 住主线程等退出。
         if args.only in (None, "client") and not args.no_client:
             if port_listening(ours):
-                p = start_capture_host(c, api_base)
+                p = start_guarded("capture_host", "采集控制口", start_capture_host, c, api_base)
                 if p:
                     started.append(p)
             else:
                 print("[skip] 服务端没起，采集送不出帧")
         if args.only in (None, "pet") and not args.no_pet:
             if port_listening(ours):
-                p = start_pet(c, api_base)
+                p = start_guarded("pet", "桌宠监听", start_pet, c, api_base)
                 if p:
                     started.append(p)
             else:
                 print("[skip] 服务端没起，桌宠起了也推不出事件")
         if args.only in (None, "ball") and not args.no_ball:
             if port_listening(ours):
-                p = start_ball(c, api_base)
+                p = start_guarded("ball", "悬浮球", start_ball, c, api_base)
                 if p:
                     started.append(p)
             else:
