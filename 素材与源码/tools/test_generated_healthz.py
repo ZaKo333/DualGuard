@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -67,7 +68,13 @@ def _get(path: str, token: str) -> dict | None:
 
 def main() -> int:
     token = _token()
+    # 重试一次：2026-12-09 全量套件里出现过一次 SKIP（单跑 10/10 通过），
+    # 多半是别的用例正好在重启/占满 8000 时的瞬时失败。瞬时失败被记成"跳过"
+    # 等于把这条回归悄悄关掉，所以先隔 1.5 秒再试一次，还不行才真跳过。
     health = _get("/healthz", token)
+    if health is None:
+        time.sleep(1.5)
+        health = _get("/healthz", token)
     if health is None:
         print("SKIP 服务端 8000 没在跑（或没响应），跳过本用例")
         return 0
