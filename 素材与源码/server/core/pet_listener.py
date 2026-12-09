@@ -97,6 +97,13 @@ class PetListener:
         # "不跑 ASR"由采集侧负责（tools/mic_cue.py）；这里是第二道闸，
         # 防止别处误把 utterance 喂进来时白跑规则/语义/送检。
         self.meeting_only = bool(meeting_only)
+        # 2026-12-09 18:55（2号）：规则只吃当前一句会漏报 —— VAD 常把
+        # "…需要你配合退款，把卡号报一下"切成两句，要害词落在前半句。
+        # 这里留最近几句，判级时拼成滚动窗口（≤15 秒、≤200 字）。
+        self._recent_utts: list[tuple[str, float]] = []
+        self.window_s = 15.0
+        self.window_chars = 200
+        self._last_window = ""
         self._meeting_active: Callable[[], bool] | None = None
         self.dedup_s = float(dedup_s)
         # 「同文本」的判定阈值：0.85 ≈ 允许一两个字不同（ASR 断句/语气词），
@@ -251,6 +258,30 @@ class PetListener:
                 break
         return out
 
+    def _window_text(self, raw: str) -> str:
+        """把最近几句拼成判级用的滚动窗口：新句在前，逐句往前加，超时或超长就停。"""
+        import time as _t
+        now = _t.time()
+        raw = (raw or "").strip()
+        parts = [raw] if raw else []
+        total = len(raw)
+        for text, ts in reversed(self._recent_utts):
+            if now - ts > self.window_s:
+                break
+            t = (text or "").strip()
+            if not t or t == raw:
+                continue
+            if total + len(t) > self.window_chars:
+                break
+            parts.append(t)
+            total += len(t)
+        win = "".join(parts)
+        # 新句入窗，供下一句用；只留窗口期内的
+        self._recent_utts.append((raw, now))
+        self._recent_utts = [(t, ts) for t, ts in self._recent_utts
+                             if now - ts <= self.window_s][-6:]
+        return win
+
     def _judge(self, raw: str) -> tuple[dict, dict, str, list[str]]:
         """一次判级，返回 (规则结论, 语义结论, 合成级, 依据)。
 
@@ -261,6 +292,12 @@ class PetListener:
             from . import scam_rules as _sr
             from . import scam_semantic as _ss
 
+            # 2026-12-09 19:00（2号）：先按"当前这一句"判，语义与基线都不变；
+            # 只有当前句自己判不出结论时，才用滚动窗口补一刀 ——
+            # 且**只接受组合命中**（两个要素分处两句，例如"需要你配合退款" + "把卡号报一下"）。
+            # 这样"危险词后面的普通句"不会被上一句带偏（tools\test_pet_prefilter.py 守着这条）。
+            win = self._window_text(raw)
+            self._last_window = win
             scam = _sr.analyze(raw)
             semantic = _ss.analyze(raw) if self.use_semantic else {
                 "semantic_level": "none", "semantic_groups": [], "semantic_features": [],
@@ -269,6 +306,37 @@ class PetListener:
             rule_lvl = str(scam.get("scam_level") or "none")
             sem_lvl = str(semantic.get("semantic_level") or "none")
             level, why = _ss.combine(rule_lvl, sem_lvl)
+            if level == "none" and win and win != raw.strip():
+                wscam = _sr.analyze(win)
+                wlvl = str(wscam.get("scam_level") or "none")
+                wcombo = [h for h in (wscam.get("hits") or [])
+                          if isinstance(h, dict) and h.get("combo_ok")]
+                # 窗口这一刀必须"当前句也参与了"：组合里的要素至少有一个出现在**这一句**里，
+                # 否则就是上一句的结论在往后串味（tools\test_pet_listener.py 守着这条）。
+                rid = str(wscam.get("scam_rule") or "")
+                contrib = False
+                if rid:
+                    try:
+                        rule = next((r for r in _sr.load_rules() if r.rule_id == rid), None)
+                    except Exception:                            # noqa: BLE001
+                        rule = None
+                    if rule is not None:
+                        cur = _sr._norm(raw or "")
+                        words = list(rule.keywords)
+                        try:
+                            elems = _sr.load_elements()
+                        except Exception:                        # noqa: BLE001
+                            elems = {}
+                        for a, b in rule.combos:
+                            words.extend([str(a), str(b)])
+                            words.extend(list(elems.get(str(a), ())))
+                            words.extend(list(elems.get(str(b), ())))
+                        contrib = any(w and str(w) in cur for w in words)
+                if contrib and wlvl not in ("", "none"):
+                    scam = dict(wscam)
+                    scam["windowed"] = True
+                    level = wlvl
+                    why = list(wscam.get("reasons") or why)
         except Exception:                                        # noqa: BLE001
             scam = {"scam_level": "none", "scam_rule": "", "scam_name": "",
                     "reasons": [], "hits": []}
@@ -391,6 +459,7 @@ class PetListener:
             lvl = "danger"
         scam_ev = {
             "text": raw,
+            "scam_text": getattr(self, "_last_window", ""),
             "asr_text": raw,
             "scam_level": lvl,
             "scam_rule": rule_id,
