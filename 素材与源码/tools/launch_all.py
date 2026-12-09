@@ -305,6 +305,12 @@ def start_server(c: dict, wait: float) -> subprocess.Popen | None:
         "SHENYING_RECHECK_KEY": c.get("SHENYING_RECHECK_KEY") or "",
         "SHENYING_AUDIO_RECHECK_URL": f"http://127.0.0.1:{up}",
         "SHENYING_AUDIO_RECHECK_KEY": c.get("SHENYING_AUDIO_RECHECK_KEY") or c.get("SHENYING_RECHECK_KEY") or "",
+        # 2026-12-09：整脸生成轴的模型默认按"仓库里的历史位置"找
+        # （`_对话与产物\模型\gend_feat.onnx`），那份已经在 12-03 挪进 `models\face\`。
+        # 打包版 ROOT 是 exe 目录，相对路径根本找不到 → /healthz 报
+        # `generated_available:false / 缺特征模型`。这里按 `generated_scorer._resolve()`
+        # 的契约直接给根目录（它会拼 `face\<name>`）。
+        "SHENYING_MODELS": str(SRC / "models"),
     }
     exe = SRC / "dist" / "ShenYingServer" / "ShenYingServer.exe"
     if exe.exists():
