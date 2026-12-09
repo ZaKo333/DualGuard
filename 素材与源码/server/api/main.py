@@ -362,13 +362,15 @@ async def _require_token(request: Request, call_next):
     # 只放 GET，且限定这两个精确路径——不给 /api/* 整体开口子。
     # 2号 2026-12-08 19:25 补：/api/qa/* 是防骗知识库门面（固定答案 + 公开法条，
     # 不调模型、不含任何密钥），页面首屏就要读；要令牌等于演示时必然 401。
-    # 白名单是**精确路径**：GET 六个（stats / kb / pet-settings / pet-consent /
-    # qa-health / qa-suggestions），POST 只放 agent；其余 /api/* 一律要令牌。
+    # 白名单是**精确路径**：GET 七个（stats / stats-sessions / kb / pet-settings /
+    # pet-consent / qa-health / qa-suggestions），POST 只放 agent；其余 /api/* 一律要令牌。
     # pet-consent 是 2026-12-09 12:55 补的：页面要显示"已授权/未授权"，
     # 它只回 granted/granted_at/scope/version，不含任何密钥或音频；写入仍要令牌。
+    # stats-sessions 是 2026-12-09 14:0x 补的（5号 历史回看要逐条列表）：
+    # 与 /api/stats 同源同窗口，只是把账本尾部摊成行，同样是只读。
     if request.method == "GET" and path in (
-            "/api/stats", "/api/kb", "/api/pet/settings", "/api/pet/consent",
-            "/api/qa/health", "/api/qa/suggestions"):
+            "/api/stats", "/api/stats/sessions", "/api/kb", "/api/pet/settings",
+            "/api/pet/consent", "/api/qa/health", "/api/qa/suggestions"):
         return await call_next(request)
     if request.method == "POST" and path == "/api/qa/agent":
         return await call_next(request)
@@ -762,6 +764,37 @@ async def stats(range: str = Query(default="week")) -> dict:
         "live": len(LIVE),
         "note": "由 stats_ledger.jsonl 聚合；first_alarm_ms 需要会话内打点，当前 samples 可能为 0",
     }
+
+
+@app.get("/api/stats/sessions")
+async def stats_sessions(limit: int = Query(default=10, ge=1, le=100)) -> dict:
+    """逐条历史会话（只读、免 token）。5号 2026-12-09 13:52 要的形状。
+
+    为什么单开一条而不复用 `/api/sessions?recent=1`：`/api/sessions` 是**进程内**
+    的会话表（重启即空），这份是**落盘账本**；两套语义混在一个路由里，前端迟早
+    会拿错。
+    字段口径：`level` 用账本原值（`high`/`grey`/`low`/`null`），`p`/`generated`/
+    `first_alarm_ms` 没有就是 `null`（页面显示「—」）。**不含 `first_frame_high_ms`**：
+    2号 定的对外口径是"三票确认后的 high"，首帧 high 只做内部。
+    """
+    recs = _ledger_read(30)          # 与 /api/stats?range=month 同窗口
+    recs.sort(key=lambda r: r.get("ts") or 0, reverse=True)
+    items = []
+    for r in recs[:limit]:
+        ts = r.get("ts")
+        items.append({
+            "sid": r.get("sid"),
+            "ended_at": (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
+                         if isinstance(ts, (int, float)) else None),
+            "ts": ts,
+            "duration_s": r.get("duration_s"),
+            "level": r.get("level"),
+            "p": r.get("p"),
+            "face_frames": r.get("face_frames"),
+            "generated": r.get("generated"),
+            "first_alarm_ms": r.get("first_alarm_ms"),
+        })
+    return {"items": items, "total": len(recs), "note": "由 stats_ledger.jsonl 尾部聚合"}
 
 
 @app.get("/api/kb")
