@@ -492,6 +492,11 @@ function ledgerToRecent(it) {
     gen_gate_noface: it.gen_gate_noface == null ? null : Number(it.gen_gate_noface),
     patch_px_median: it.patch_px_median == null ? null : Number(it.patch_px_median),
     no_face_upstream: it.no_face_upstream == null ? null : Number(it.no_face_upstream),
+    // 1号 18:00 起又拆了一批：上游「检到了但太小」和无结论帧数分开记。
+    no_face_upstream_tiny: it.no_face_upstream_tiny == null ? null : Number(it.no_face_upstream_tiny),
+    faces_no_result: it.faces_no_result == null ? null : Number(it.faces_no_result),
+    small_face_frames: it.small_face_frames == null ? null : Number(it.small_face_frames),
+    mild_ratio: it.mild_ratio == null ? null : Number(it.mild_ratio),
     from_ledger: true
   };
 }
@@ -2713,6 +2718,9 @@ function openSessionDrawer(sid, _hydrated) {
     ['gen_gate_noface', '补丁无脸次数', fmtInt(s.gen_gate_noface)],
     ['patch_px_median', '补丁中位边长', s.patch_px_median == null ? DASH : `${fmtInt(s.patch_px_median)} px`],
     ['no_face_upstream', '上游没脸（2102）', fmtInt(s.no_face_upstream)],
+    ['no_face_upstream_tiny', '上游没脸·人脸太小', fmtInt(s.no_face_upstream_tiny)],
+    ['faces_no_result', '无结论帧', fmtInt(s.faces_no_result)],
+    ['small_face_frames', '人脸过小帧', fmtInt(s.small_face_frames)],
   ];
 
   // 1号 17:5x 起把 reason 落进账本，这里给一句话解释「为什么是这条结论」，
@@ -2728,10 +2736,28 @@ function openSessionDrawer(sid, _hydrated) {
   };
   const reason = s.reason || null;
   const nfuRow = s.no_face_upstream;
-  // no_result 是个抽屉：账本里现在带了 no_face_upstream，历史行也能说清是「2102 占多数」还是「超时占多数」
-  const reasonHint = reason === 'no_result' && isNum(nfuRow) && Number(nfuRow) > 0
-    ? `<div class="cell-mute">其中上游 2102「未检测到人脸」${fmtInt(nfuRow)} 次${isNum(s.faces_no_result) ? `，无结论调用 ${fmtInt(s.faces_no_result)} 次` : ''} —— 多数是没人脸，不是超时。</div>`
-    : '';
+  const nfuTiny = s.no_face_upstream_tiny;
+  const nfNr = s.faces_no_result;
+  // no_result 是个抽屉。1号 18:00 起账本把「上游没脸」拆成两种：
+  //   no_face_upstream      上游 2102 说没脸
+  //   no_face_upstream_tiny 上游检到了脸，但太小 / 不达标 → 等于「把脸放大」的建议
+  // 两种混在一句里会误导出错误的方向，所以分开写。
+  let reasonHint = '';
+  if (reason === 'no_result') {
+    const bits = [];
+    if (isNum(nfuRow) && Number(nfuRow) > 0) bits.push(`上游 2102「未检测到人脸」${fmtInt(nfuRow)} 次`);
+    if (isNum(nfuTiny) && Number(nfuTiny) > 0) bits.push(`上游认为人脸太小${fmtInt(nfuTiny)} 次`);
+    if (isNum(nfNr) && Number(nfNr) > 0) bits.push(`无结论帧共 ${fmtInt(nfNr)} 帧`);
+    if (bits.length) {
+      const hasSplit = (isNum(nfuRow) && Number(nfuRow) > 0) || (isNum(nfuTiny) && Number(nfuTiny) > 0);
+      const tinyMost = isNum(nfuTiny) && isNum(nfuRow) && Number(nfuTiny) > Number(nfuRow);
+      // 只有帧数、没有拆分成因时不下「多数是…」的结论，免得替后端猜
+      const tail = hasSplit
+        ? (tinyMost ? ' —— 多数是人脸太小，把窗口放大或让人靠近镜头。' : ' —— 多数是没人脸，不是超时。')
+        : '。';
+      reasonHint = `<div class="cell-mute">其中${bits.join('、')}${tail}</div>`;
+    }
+  }
   const reasonBlock = reason
     ? `<div class="reason-line">
          <span class="badge ${reason === 'ok' ? 'badge-safe' : 'badge-warn'}">${esc(reason)}</span>
