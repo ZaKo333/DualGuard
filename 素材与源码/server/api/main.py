@@ -737,11 +737,16 @@ async def stats(range: str = Query(default="week")) -> dict:
     """
     days = 30 if range == "month" else 7
     recs = _ledger_read(days)
+    # 2号 2026-12-08 16:20 定的口径：`sessions` 只算**至少判定过一次**的会话。
+    # 2026-12-09 14:15 修：原来直接把账本行数当会话数，于是"连了 5 秒、一帧没发"的
+    # 空会话也算进分母，命中率被稀释成"看起来总也判不出来"。`level` 为空的行只说明
+    # 这一场没有任何一路给过结论（它仍会被 /api/stats/sessions 列出来）。
+    judged = [r for r in recs if r.get("level")]
 
-    sessions = len(recs)
-    ai_hits = sum(1 for r in recs if r.get("level") == "high")
+    sessions = len(judged)
+    ai_hits = sum(1 for r in judged if r.get("level") == "high")
     by_level = {"high": 0, "grey": 0, "low": 0}
-    for r in recs:
+    for r in judged:
         lv = r.get("level")
         if lv == "high":
             by_level["high"] += 1
@@ -751,14 +756,14 @@ async def stats(range: str = Query(default="week")) -> dict:
             by_level["low"] += 1
 
     by_day_map: dict[str, dict] = {}
-    for r in recs:
+    for r in judged:
         day = time.strftime("%Y-%m-%d", time.localtime(r.get("ts") or 0))
         d = by_day_map.setdefault(day, {"date": day, "sessions": 0, "ai_hits": 0})
         d["sessions"] += 1
         if r.get("level") == "high":
             d["ai_hits"] += 1
 
-    firsts = [r["first_alarm_ms"] for r in recs if isinstance(r.get("first_alarm_ms"), (int, float))]
+    firsts = [r["first_alarm_ms"] for r in judged if isinstance(r.get("first_alarm_ms"), (int, float))]
     return {
         "range": "month" if days == 30 else "week",
         "totals": {
@@ -774,7 +779,9 @@ async def stats(range: str = Query(default="week")) -> dict:
         "by_day": [by_day_map[k] for k in sorted(by_day_map)],
         "by_level": by_level,
         "live": len(LIVE),
-        "note": "由 stats_ledger.jsonl 聚合；first_alarm_ms 需要会话内打点，当前 samples 可能为 0",
+        "note": ("由 stats_ledger.jsonl 聚合；sessions 只算至少判定过一次的会话"
+                 "（level 为空的行只出现在 /api/stats/sessions 里）；"
+                 "first_alarm_ms 需要会话内打点，samples 可能为 0"),
     }
 
 

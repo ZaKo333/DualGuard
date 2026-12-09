@@ -121,6 +121,17 @@ def test_stats_shape() -> None:
         check(s["first_alarm_ms"]["p50"] == 8000.0, "p50=8000")
         check(asyncio.run(api.stats(range="month"))["range"] == "month", "range=month 生效")
 
+        # 2026-12-09 14:15：level 为空的行不算会话（2号 口径：只算至少判定过一次的）
+        rows.append({"ts": now, "level": None, "generated": None,
+                     "duration_s": 3.0, "first_alarm_ms": None})
+        (t.dir / "stats_ledger.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        s2 = asyncio.run(api.stats(range="week"))
+        check(s2["totals"]["sessions"] == 4, f"未判定会话不进分母（仍 4，实际 {s2['totals']['sessions']}）")
+        check(abs(s2["totals"]["hit_rate"] - 0.5) < 1e-9, "命中率不被空会话稀释")
+        check(s2["by_day"][0]["sessions"] == 4, "by_day 同样只算判定过的")
+        check(sum(s2["by_level"].values()) == 4, "by_level 合计仍 4")
+
         empty = asyncio.run(api.stats(range="week")) if False else None
     # 空账本
     with TmpLedger():
