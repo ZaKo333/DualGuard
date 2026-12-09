@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -148,6 +149,17 @@ class VideoSource:
         """最近一帧的缩略图（给界面预览用）。返回的是副本，调用方随便改。"""
         with self._lock:
             return None if self.last_bgr is None else self.last_bgr.copy()
+
+    def __post_init__(self) -> None:
+        """把构造参数 roi_norm 落到私有字段 _roi_norm。
+
+        2026-12-09 17:35 发现的真 bug：`roi_norm` 只是 dataclass 字段，而所有逻辑
+        读的是 `_roi_norm`，两边从未接上。后果是**命令行 --roi / capture_host 的
+        rect 一直没生效**（只有界面里点框选走 set_roi 才对），表现就是"我框了，
+        它还是自动定位"。
+        """
+        if self._roi_norm is None and self.roi_norm is not None:
+            self._roi_norm = tuple(float(v) for v in self.roi_norm)  # type: ignore[assignment]
 
     def snapshot_jpeg(self) -> bytes | None:
         """最近一帧人像 ROI 的 JPEG（活体核验复用，不另开一路抓取）。"""
@@ -481,7 +493,12 @@ class VideoSource:
                 # 归一化框一给就等于"人工锁定"：`auto_roi` 默认 True，若不在这里
                 # 关掉，下面 `if self.auto_roi:` 会先把 `_roi_norm` 清成 None，
                 # 人工框永远轮不到执行——表现是"框了等于没框"，日志仍写"自动定位人像区"。
-                if self._roi_norm is not None and self.auto_roi and self.roi is None:
+                # 2026-12-09 17:20：为了单变量复现 BUG-7，加了一个临时开关。
+                # SHENYING_LEGACY_AUTO_ROI=1 时跳过这段（= 回到修复前的行为：
+                # 归一化框会被下面 `if self.auto_roi:` 清掉，人工框选失效）。
+                # 复现完把环境变量去掉即可，代码本身不用再改回去。
+                if (os.environ.get("SHENYING_LEGACY_AUTO_ROI") != "1"
+                        and self._roi_norm is not None and self.auto_roi and self.roi is None):
                     self.auto_roi = False
 
                 # 人工框选（归一化 0~1）：首帧按当前画面尺寸落成像素框，之后
@@ -492,6 +509,17 @@ class VideoSource:
                         (int(nx * W), int(ny * H), int(nw * W), int(nh * H)), W, H
                     )
                     self.roi_note = f"手动框选 {self.roi[2]}x{self.roi[3]}"
+
+                # 2026-12-09：ROI 模式变化时打一行，现场排障不用猜"我框的框到底生效没"。
+                # 只在这个元组变化时打，一帧一行会淹掉日志。
+                _roi_sig = (bool(self.auto_roi), self.roi, self._roi_norm)
+                if _roi_sig != getattr(self, "_roi_log_sig", None):
+                    self._roi_log_sig = _roi_sig
+                    print(
+                        f"[roi] mode={'auto' if self.auto_roi else 'manual'} "
+                        f"roi={self.roi} norm={self._roi_norm}",
+                        flush=True,
+                    )
 
                 # 自动定位：只要没被人工框选锁住，就一直跟（而不是找到就停）。
                 # 停下来的代价很实在：演讲者布局⇄宫格切换后框会一直停在老位置，
