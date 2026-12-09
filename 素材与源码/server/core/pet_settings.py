@@ -36,6 +36,25 @@ DEFAULTS: dict[str, Any] = {
 }
 
 
+def is_silent(level: str, level_filter: str) -> bool:
+    """这一条事件要不要"只记录不播报"（2号 13:25：level_filter 的语义就是这个）。
+
+    · `all`          全播
+    · `warn_danger`  只播 warn / danger，info（在听、听到了、没结论）留痕不弹
+    · `danger_only`  只播 danger
+
+    注意这是**播报开关，不是判定开关**：事件照样进 `/ws/pet` 与 history，
+    只是带上 `silent: true`，前端据此不弹气泡、不抖球。
+    """
+    lv = (level or "").strip().lower()
+    lf = level_filter if level_filter in LEVEL_FILTERS else "all"
+    if lf == "warn_danger":
+        return lv not in ("warn", "danger")
+    if lf == "danger_only":
+        return lv != "danger"
+    return False
+
+
 def app_dir() -> Path:
     base = os.environ.get("LOCALAPPDATA") or str(Path.home())
     return Path(base) / "ShenYingGuard"
@@ -64,6 +83,8 @@ def normalize(raw: dict | None) -> dict:
         dbfs = float(out.get("min_speech_dbfs", DEFAULTS["min_speech_dbfs"]))
     except Exception:  # noqa: BLE001
         dbfs = DEFAULTS["min_speech_dbfs"]
+    # 命名债（2号 13:25 指出）：这个键叫 min_speech_dbfs，但值是 **VAD 概率**（0~1），
+    # 不是 dBFS。契约已下发到前端，改名要两边同时动，赛前不动；桌宠按"概率"用它。
     out["min_speech_dbfs"] = round(_clamp(dbfs, *MIN_DBFS_RANGE), 2)
 
     lf = str(out.get("level_filter") or DEFAULTS["level_filter"])

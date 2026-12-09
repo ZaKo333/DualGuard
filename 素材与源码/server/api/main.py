@@ -926,6 +926,26 @@ async def pet_consent_get() -> dict:
             "version": consent_mod.MIC_CONSENT_VERSION}
 
 
+@app.post("/api/pet/consent")
+async def pet_consent_post() -> dict:
+    """同意麦克风授权（5号 2026-12-09 12:33 要的：页面「同意授权」原来会 405）。
+
+    与 `DELETE` 对称：写的是 `consent.json` 里的 `mic` 段，不动"上传会议画面"那套授权
+    （两套版本号分开，改一套不逼用户重签另一套 —— 见 client/consent.py）。
+    """
+    from client import consent as consent_mod
+
+    try:
+        consent_mod.save_mic_accepted({"source": "monitor-page"})
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "code": "SAVE_FAILED",
+                             "msg": f"落盘失败：{type(e).__name__}: {e}"}, status_code=500)
+    return {"granted": True,
+            "granted_at": consent_mod.mic_accepted_at() or None,
+            "scope": "mic",
+            "version": consent_mod.MIC_CONSENT_VERSION}
+
+
 @app.delete("/api/pet/consent")
 async def pet_consent_delete() -> dict:
     """撤回麦克风授权（幂等：本来就没有也回 200）。"""

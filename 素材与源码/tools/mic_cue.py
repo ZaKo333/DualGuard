@@ -150,6 +150,15 @@ class MicCue(QWidget):
         self._listener = None
         self._watcher = None          # MeetingWatcher；_on_event 里读它拼 meeting 字段
         self._stop = threading.Event()
+        # 设置页（/api/pet/settings）的消费者：2号 13:25 指出 listen_enabled /
+        # min_speech_dbfs / level_filter 三项"只有球径有人读"，其余落在我这边。
+        # 走文件轮询而不是 HTTP：同一个进程两个线程读自己磁盘上的 300 字节，比打接口便宜，
+        # 也不会因为 8000 没起来就丢掉"用户点了停止监听"这种指令。
+        self._settings_stop = threading.Event()   # listen_enabled=false → 真关设备
+        self._level_filter = "all"                # all | warn_danger | danger_only
+        self._settings_seen: dict | None = None
+        self._restart_stream = threading.Event()  # VAD 概率改了 → 让 stream() 退出重开
+        threading.Thread(target=self._watch_settings, daemon=True).start()
         self._q: queue.Queue = queue.Queue()
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
@@ -173,6 +182,51 @@ class MicCue(QWidget):
                 pass
 
     # ---------- 采集线程 ----------
+    # ---------- 设置页消费者（listen_enabled / VAD 概率 / 播报级别）----------
+    def _pause_now(self) -> bool:
+        """有效暂停 = 托盘点了暂停 **或** 设置页关了监听。"""
+        return self._paused.is_set() or self._settings_stop.is_set()
+
+    def _watch_settings(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self._apply_settings()
+            except Exception:  # noqa: BLE001 - 读设置失败不该影响采集
+                pass
+            self._stop.wait(2.0)
+
+    def _apply_settings(self) -> None:
+        from server.core import pet_settings
+
+        obj = pet_settings.load()
+        if obj == self._settings_seen:
+            return
+        prev = self._settings_seen or {}
+        self._settings_seen = obj
+        self._level_filter = obj["level_filter"]
+
+        if not obj["listen_enabled"]:
+            if not self._settings_stop.is_set():
+                self._settings_stop.set()
+                print("[mic] 设置页：已停止监听（真释放录音设备）", flush=True)
+                self._q.put(("state", ("已停止监听", "#8b96a5")))
+                self._q.put(("sub", "设置页关了监听 → 麦克风已关"))
+        elif self._settings_stop.is_set():
+            self._settings_stop.clear()
+            print("[mic] 设置页：已恢复监听", flush=True)
+            self._q.put(("sub", "设置页恢复监听"))
+
+        # min_speech_dbfs 这个键名是历史债，值是 **VAD 概率**（2号 13:25 已确认）
+        thr = float(obj["min_speech_dbfs"])
+        if abs(thr - float(self._threshold)) >= 0.01:
+            self._threshold = thr
+            self._restart_stream.set()      # 阈值在 MicConfig 构造期读入，必须重开设备
+            if prev:
+                print(f"[mic] 设置页：VAD 门限 → {thr:.2f}（重开设备生效）", flush=True)
+
+        if prev.get("level_filter") and prev["level_filter"] != obj["level_filter"]:
+            print(f"[mic] 设置页：播报级别 → {obj['level_filter']}", flush=True)
+
     def _run(self) -> None:
         try:
             asr = SenseVoiceAsr()
@@ -324,21 +378,29 @@ class MicCue(QWidget):
             # 做法：暂停时让 stream() 的 stop() 返回 True → with mic.recorder 退出 →
             # 设备释放；恢复时重新进一次 stream()，设备重新打开。
             while not self._stop.is_set():
-                if self._paused.is_set():
+                if self._pause_now():
                     time.sleep(0.1)
                     continue
+                # 设置页改了 VAD 概率：阈值只在 MicConfig 构造期读入，只能重建对象重开设备
+                if self._restart_stream.is_set() or getattr(self, "_vad_thr", None) != self._threshold:
+                    self._restart_stream.clear()
+                    self._vad_thr = self._threshold
+                    cfg = MicConfig(device=self._device, threshold=self._threshold,
+                                    min_silence_s=self._min_silence, source=self._source)
+                    vad = MicVad(cfg)
                 try:
                     vad.stream(
                         on_utterance=on_utt,
-                        stop=lambda: (self._stop.is_set() or self._paused.is_set()
-                                      or self._want_source is not None),
+                        stop=lambda: (self._stop.is_set() or self._pause_now()
+                                      or self._want_source is not None
+                                      or self._restart_stream.is_set()),
                         on_block=on_block,
                     )
                 except Exception as exc:  # noqa: BLE001 设备被占用等
                     self._q.put(("state", (f"采集失败：{exc}", "#e0575b")))
                     # 出错别忙转：否则一条坏设备会把 CPU 打满
                     for _ in range(20):
-                        if self._stop.is_set() or self._paused.is_set():
+                        if self._stop.is_set() or self._pause_now():
                             break
                         time.sleep(0.1)
                 # 换源：让 stream() 退出（释放设备）后在这里重开，device 才真的换掉
@@ -445,6 +507,14 @@ class MicCue(QWidget):
         # 因为 --quiet 之后没有探针窗，这是唯一能看出在哪条源上的地方
         d["audio_source"] = self._audio_source
         d["audio_device"] = self._audio_device
+        # 2号 13:25：level_filter 的语义是"不弹气泡但留痕"，所以这里只打标不拦截——
+        # 事件照旧进 /ws/pet 与 history，前端看 silent 决定弹不弹、抖不抖球。
+        try:
+            from server.core.pet_settings import is_silent
+
+            d["silent"] = is_silent(str(d.get("message_level") or ""), self._level_filter)
+        except Exception:  # noqa: BLE001
+            d["silent"] = False
         p = d.get("evidence", {}).get("voice_p")
         head = {"alert": "⚠ ", "error": "? ", "thinking": "… "}.get(d.get("status", ""), "")
         tail = f"   p={p:.2f}" if isinstance(p, (int, float)) else ""

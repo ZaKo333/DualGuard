@@ -84,6 +84,18 @@ def dbfs(pcm: np.ndarray) -> float:
     return round(20.0 * np.log10(rms), 1) if rms > 1e-7 else -120.0
 
 
+def block_dbfs(block_f32: np.ndarray) -> float:
+    """把 soundcard 的 float32 块（±1.0）换算成 dBFS。
+
+    为什么单独一个函数：`dbfs()` 的契约是 **int16 输入**（除 32768）。2026-12-09 之前
+    `stream()` 直接把 float32 喂进去，每块系统性低约 90 dB（真实 -6.7 报成 -96.7），
+    于是"静音 6 秒切麦克风"和"试听回环"永远判没声。抽成函数是为了能被无设备的单测钉住。
+    """
+    pcm16 = np.clip(np.asarray(block_f32, dtype=np.float32).reshape(-1) * 32767.0,
+                    -32768, 32767).astype(np.int16)
+    return dbfs(pcm16)
+
+
 def peak_dbfs(pcm: np.ndarray) -> float:
     if pcm.size == 0:
         return -120.0
@@ -259,7 +271,9 @@ class MicVad:
                     on_utterance(utt)
                 n += 1
                 if on_block:
-                    on_block(n, time.monotonic() - self._t0, dbfs(data))
+                    # record() 给的是 float32（±1.0），单位换算统一走 block_dbfs()，
+                    # 别再直接喂 dbfs()（那会低 ~90 dB，见 block_dbfs 的 docstring）。
+                    on_block(n, time.monotonic() - self._t0, block_dbfs(data))
 
 
 def demo_pcm(seconds: float = 1.0, freq: float = 220.0) -> np.ndarray:
