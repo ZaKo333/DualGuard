@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python
+#!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """baseline_run.py —— 鉴真基线测试跑分器（独立实现）
 
@@ -599,7 +599,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-frames", type=int, default=240, help="单文件最多帧数")
     ap.add_argument("--workers", type=int, default=4, help="并发请求数")
     ap.add_argument("--summarize", action="store_true", help="只对已有 CSV 出 Δ 汇总")
-    ap.add_argument("--dry-run", action="store_true", help="只跑分不写 CSV")
+    ap.add_argument("--dry-run", action="store_true", help="只列计划，不校验 key / 不调 API / 不写 CSV")
     args = ap.parse_args(argv)
 
     out_dir = Path(args.out)
@@ -615,6 +615,17 @@ def main(argv: list[str] | None = None) -> int:
     inputs = list(iter_inputs(args.input))
     if not inputs:
         die("没有匹配到任何输入文件")
+
+    if args.dry_run:
+        for path in inputs:
+            ext = path.suffix.lower()
+            mode = ("image" if ext in IMAGE_EXT
+                    else "video" if ext in VIDEO_EXT
+                    else "audio" if ext in AUDIO_EXT
+                    else "skip")
+            log(f"[dry-run] {path.name}: {mode}")
+        log(f"[dry-run] 共 {len(inputs)} 个输入；只列计划，未校验 key / 未调用 API / 未写 CSV")
+        return 0
 
     key = resolve_key(args.key)
     scorer = Scorer(args.url, key)

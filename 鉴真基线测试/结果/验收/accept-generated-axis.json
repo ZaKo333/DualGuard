@@ -4,7 +4,7 @@
   "thr": 0.0,
   "min_patch_px": 160,
   "low_conf_px": 200,
-  "last_ms": 547.4,
+  "last_ms": 554.2,
   "attached": true,
   "head_version": "gen-head-2026-12-03.1"
  },
@@ -68,7 +68,7 @@
   {
    "case": "6 延迟",
    "expect": "p50 < 800ms",
-   "got": "p50 566ms / max 577ms",
+   "got": "p50 579ms / max 593ms",
    "detail": "n=6 线程 n/a",
    "pass": true
   }

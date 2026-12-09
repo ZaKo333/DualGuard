@@ -1,0 +1,112 @@
+{
+ "rows": [
+  {
+   "endpoint": "cascade",
+   "level": 1,
+   "calls": 2,
+   "p50_ms": 6029.6,
+   "p90_ms": 5916.7,
+   "min_ms": 5916.7,
+   "max_ms": 6142.6,
+   "throughput_cps": 0.17,
+   "errors": [],
+   "vs_k1": 1.0
+  },
+  {
+   "endpoint": "cascade",
+   "level": 2,
+   "calls": 4,
+   "p50_ms": 10489.9,
+   "p90_ms": 11861.7,
+   "min_ms": 8409.7,
+   "max_ms": 12602.7,
+   "throughput_cps": 0.19,
+   "errors": [],
+   "vs_k1": 1.74
+  },
+  {
+   "endpoint": "cascade",
+   "level": 4,
+   "calls": 8,
+   "p50_ms": 10181.5,
+   "p90_ms": 12156.0,
+   "min_ms": 8096.3,
+   "max_ms": 12370.8,
+   "throughput_cps": 0.38,
+   "errors": [],
+   "vs_k1": 1.69
+  },
+  {
+   "endpoint": "cascade",
+   "level": 8,
+   "calls": 16,
+   "p50_ms": 12372.0,
+   "p90_ms": 17102.2,
+   "min_ms": 7.6,
+   "max_ms": 17388.0,
+   "throughput_cps": 0.54,
+   "errors": [
+    "HTTPError: HTTP Error 429: TOO MANY REQUESTS"
+   ],
+   "vs_k1": 2.05
+  },
+  {
+   "endpoint": "voice",
+   "level": 1,
+   "calls": 2,
+   "p50_ms": 26.1,
+   "p90_ms": 16.5,
+   "min_ms": 16.5,
+   "max_ms": 35.7,
+   "throughput_cps": 37.35,
+   "errors": [],
+   "vs_k1": 1.0
+  },
+  {
+   "endpoint": "voice",
+   "level": 2,
+   "calls": 4,
+   "p50_ms": 31.0,
+   "p90_ms": 31.1,
+   "min_ms": 17.8,
+   "max_ms": 35.5,
+   "throughput_cps": 57.76,
+   "errors": [],
+   "vs_k1": 1.19
+  },
+  {
+   "endpoint": "voice",
+   "level": 4,
+   "calls": 8,
+   "p50_ms": 58.6,
+   "p90_ms": 82.5,
+   "min_ms": 19.6,
+   "max_ms": 84.7,
+   "throughput_cps": 58.06,
+   "errors": [],
+   "vs_k1": 2.25
+  },
+  {
+   "endpoint": "voice",
+   "level": 8,
+   "calls": 16,
+   "p50_ms": 127.7,
+   "p90_ms": 146.3,
+   "min_ms": 3.7,
+   "max_ms": 149.0,
+   "throughput_cps": 58.46,
+   "errors": [
+    "HTTPError: HTTP Error 429: TOO MANY REQUESTS"
+   ],
+   "vs_k1": 4.89
+  }
+ ],
+ "levels": [
+  1,
+  2,
+  4,
+  8
+ ],
+ "reps": 2,
+ "cpu": 24
+}

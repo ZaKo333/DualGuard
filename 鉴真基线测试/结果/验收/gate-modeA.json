@@ -4,39 +4,39 @@
   "px": 320,
   "inner_faces": 0,
   "score": 3.8109,
-  "state": "suspected",
-  "gate": "not_supported"
+  "state_no_gate": "suspected",
+  "state_gated": "not_supported"
  },
  {
   "name": "平灰 128",
   "px": 240,
   "inner_faces": 0,
   "score": 5.5108,
-  "state": "suspected",
-  "gate": "not_supported"
+  "state_no_gate": "suspected",
+  "state_gated": "not_supported"
  },
  {
   "name": "白噪声",
   "px": 240,
   "inner_faces": 0,
   "score": 4.5652,
-  "state": "suspected",
-  "gate": "not_supported"
+  "state_no_gate": "suspected",
+  "state_gated": "not_supported"
  },
  {
   "name": "低幅噪声 σ3",
   "px": 240,
   "inner_faces": 0,
   "score": 6.6683,
-  "state": "suspected",
-  "gate": "not_supported"
+  "state_no_gate": "suspected",
+  "state_gated": "not_supported"
  },
  {
   "name": "渐变",
   "px": 240,
   "inner_faces": 0,
   "score": 6.5439,
-  "state": "suspected",
-  "gate": "not_supported"
+  "state_no_gate": "suspected",
+  "state_gated": "not_supported"
  }
 ]

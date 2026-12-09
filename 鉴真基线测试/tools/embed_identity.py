@@ -116,9 +116,12 @@ def arcface(sess, face112):
 
 
 def audio_16k(path: Path, start=None, end=None) -> np.ndarray:
-    """解成 16k 单声道 float32 [-1,1]，可选时间窗。"""
+    """解成 16k 单声道 float32 [-1,1]，可选时间窗。无音轨返回空数组。"""
     chunks = []
     with av.open(ascii_path(path, "a")) as c:
+        if not c.streams.audio:
+            log(f"[skip] 该段无音轨：{path.name}")
+            return np.zeros(0, dtype=np.float32)
         stream = c.streams.audio[0]
         res = av.AudioResampler(format="flt", layout="mono", rate=SR)
         for frame in c.decode(stream):

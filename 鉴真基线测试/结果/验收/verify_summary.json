@@ -35,21 +35,21 @@
   "face_px_by_pair": {
     "FR": {
       "n": 50,
-      "min": 105.3,
-      "max": 403.9,
-      "median": 324.4
+      "min": 101.9,
+      "max": 409.5,
+      "median": 325.6
     },
     "RF": {
       "n": 165,
-      "min": 279.1,
-      "max": 486.7,
-      "median": 351.1
+      "min": 277.3,
+      "max": 495.0,
+      "median": 349.2
     },
     "FF": {
       "n": 32,
-      "min": 122.9,
-      "max": 360.5,
-      "median": 299.5
+      "min": 114.1,
+      "max": 375.3,
+      "median": 298.9
     }
   },
   "duration_under_8s": 3,
@@ -91,15 +91,15 @@
   },
   "face_px": {
     "n": 247,
-    "min": 105.3,
-    "max": 486.7,
-    "median": 341.4
+    "min": 101.9,
+    "max": 495.0,
+    "median": 340.7
   },
   "face_ratio": {
     "n": 247,
-    "min": 0.1896,
-    "max": 0.3785,
-    "median": 0.266
+    "min": 0.1772,
+    "max": 0.3849,
+    "median": 0.265
   },
   "mean_db": {
     "n": 247,
@@ -142,11 +142,53 @@
       "size_mb": 34.5
     },
     {
+      "file": "L0-real--01_soft1-p01.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1735,
+      "size_mb": 28.0
+    },
+    {
+      "file": "L0-real--01_soft2-p01.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 1455,
+      "size_mb": 23.48
+    },
+    {
+      "file": "L0-real--01_soft3-p01.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 1154,
+      "size_mb": 18.62
+    },
+    {
       "file": "L0-real--02_office-p02.mp4",
       "fps": 12.0,
       "h": 1286,
       "bitrate_kbps": 1532,
       "size_mb": 24.72
+    },
+    {
+      "file": "L0-real--02_soft1-p02.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1428,
+      "size_mb": 23.05
+    },
+    {
+      "file": "L0-real--02_soft2-p02.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 1316,
+      "size_mb": 21.23
+    },
+    {
+      "file": "L0-real--02_soft3-p02.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 1181,
+      "size_mb": 19.06
     },
     {
       "file": "L0-real--03_office-p03.mp4",
@@ -156,11 +198,53 @@
       "size_mb": 18.58
     },
     {
+      "file": "L0-real--03_soft1-p03.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1137,
+      "size_mb": 18.3
+    },
+    {
+      "file": "L0-real--03_soft2-p03.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 1092,
+      "size_mb": 17.57
+    },
+    {
+      "file": "L0-real--03_soft3-p03.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 978,
+      "size_mb": 15.74
+    },
+    {
       "file": "L0-real--04_office-p04.mp4",
       "fps": 12.0,
       "h": 1286,
       "bitrate_kbps": 1028,
       "size_mb": 16.59
+    },
+    {
+      "file": "L0-real--04_soft1-p04.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1021,
+      "size_mb": 16.48
+    },
+    {
+      "file": "L0-real--04_soft2-p04.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 967,
+      "size_mb": 15.6
+    },
+    {
+      "file": "L0-real--04_soft3-p04.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 857,
+      "size_mb": 13.84
     },
     {
       "file": "L0-real--05_office-p05.mp4",
@@ -170,6 +254,27 @@
       "size_mb": 17.1
     },
     {
+      "file": "L0-real--05_soft1-p05.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1023,
+      "size_mb": 16.67
+    },
+    {
+      "file": "L0-real--05_soft2-p05.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 1020,
+      "size_mb": 16.62
+    },
+    {
+      "file": "L0-real--05_soft3-p05.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 953,
+      "size_mb": 15.52
+    },
+    {
       "file": "L0-real--06_office-p06.mp4",
       "fps": 12.0,
       "h": 1286,
@@ -177,11 +282,60 @@
       "size_mb": 24.49
     },
     {
+      "file": "L0-real--06_soft1-p06.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1475,
+      "size_mb": 24.04
+    },
+    {
+      "file": "L0-real--06_soft2-p06.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 1423,
+      "size_mb": 23.2
+    },
+    {
+      "file": "L0-real--06_soft3-p06.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 1306,
+      "size_mb": 21.29
+    },
+    {
       "file": "L0-real--07_office-p07.mp4",
       "fps": 12.0,
       "h": 1286,
       "bitrate_kbps": 1237,
       "size_mb": 20.12
+    },
+    {
+      "file": "L0-real--07_soft1-p07.mp4",
+      "fps": 12.0,
+      "h": 1286,
+      "bitrate_kbps": 1210,
+      "size_mb": 19.69
+    },
+    {
+      "file": "L0-real--07_soft2-p07.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 1240,
+      "size_mb": 20.17
+    },
+    {
+      "file": "L0-real--07_soft3-p07.mp4",
+      "fps": 12.0,
+      "h": 1284,
+      "bitrate_kbps": 1149,
+      "size_mb": 18.7
+    },
+    {
+      "file": "L0-real--08_halfbody-p08.mp4",
+      "fps": 12.0,
+      "h": 936,
+      "bitrate_kbps": 999,
+      "size_mb": 4.59
     }
   ]
 }

@@ -36,13 +36,18 @@ ROOT = br.ROOT
 FIXTURE = (ROOT / "鉴真模型" / "RealHuman-Detection-Suite-v2.0" / "RealHuman-Detection-Suite"
            / "rh-ai-detector" / "tests" / "fixtures" / "real_face.jpg")
 
-PASS, FAIL = [], []
+PASS, FAIL, SKIP = [], [], []
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
     (PASS if cond else FAIL).append(name)
     mark = "PASS" if cond else "FAIL"
     print(f"  [{mark}] {name}" + (f"  ({detail})" if detail and not cond else ""))
+
+
+def skip(name: str, detail: str = "") -> None:
+    SKIP.append(name)
+    print(f"  [SKIP] {name}" + (f"  ({detail})" if detail else ""))
 
 
 # ---------------------------------------------------------------- 假端点
@@ -99,7 +104,7 @@ def start_fake() -> tuple[str, _Server]:
 def case_csv_schema(tmp: Path) -> None:
     print("\n[1] 单图跑分 → CSV 口径")
     if not FIXTURE.exists():
-        check("fixture 存在", False, str(FIXTURE))
+        skip("fixture 存在（缺外部套件 fixture，跳过）", str(FIXTURE))
         return
     code = br.main(["-i", str(FIXTURE), "--out", str(tmp), "--url", URL, "--key", "test-key", "--workers", "1"])
     check("退出码 0", code == 0, f"got {code}")
@@ -147,7 +152,7 @@ def case_small_face(tmp: Path) -> None:
     import cv2
     import numpy as np
     if not FIXTURE.exists():
-        check("fixture 存在", False)
+        skip("fixture 存在（缺外部套件 fixture，跳过）")
         return
     face = cv2.imdecode(np.fromfile(str(FIXTURE), dtype=np.uint8), cv2.IMREAD_COLOR)
     small = cv2.resize(face, (80, 80), interpolation=cv2.INTER_AREA)
@@ -230,7 +235,7 @@ def main() -> int:
     finally:
         srv.shutdown()
     print("\n" + "=" * 56)
-    print(f"通过 {len(PASS)} / 失败 {len(FAIL)}")
+    print(f"通过 {len(PASS)} / 失败 {len(FAIL)} / 跳过 {len(SKIP)}")
     for n in FAIL:
         print(f"  ✘ {n}")
     return 0 if not FAIL else 1
