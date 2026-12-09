@@ -74,6 +74,16 @@ SERVICES = {
         "code": r"前端整合V3\ui-shell\main.js",
         "launched_by": r"dist\ShenYingGuard\ShenYingGuard.exe",
     },
+    "pet": {
+        "label": "桌宠监听（会议门控 + 回环采集 + ASR + 诈骗规则 + 鉴真）",
+        "code": r"素材与源码\tools\mic_cue.py",
+        "launched_by": r"本脚本 start_pet()（--no-pet 可关）",
+    },
+    "ball": {
+        "label": "悬浮球宿主（轮询 /api/pet/state 改颜色）",
+        "code": r"素材与源码\tools\ball_state_host.py",
+        "launched_by": r"本脚本 start_ball()（--no-ball 可关）",
+    },
 }
 
 SET_RE = re.compile(r'^\s*set\s+"?([A-Za-z_][A-Za-z0-9_]*)=([^"]*)"?\s*$')
@@ -237,6 +247,40 @@ def start_upstream(c: dict, wait: float) -> subprocess.Popen | None:
     return p
 
 
+def ensure_server_configs(exe_dir: Path) -> None:
+    """把 configs/server.yaml 与 secrets.bat 放到服务端 exe 同级。
+
+    打包后的服务端 `ROOT = exe 所在目录`，它去 `ROOT/configs/server.yaml` 读配置、
+    去 `ROOT/secrets.bat` 补上游 key（`server/api/main.py:50-59`）。
+    PyInstaller 不会自动带这两个文件，缺了的后果不是报错而是**静默走内置默认值**：
+    2026-12-09 冷启动实测就是这么翻车的——复核被当成 `enabled=false` 关掉，
+    融合退回 enter_p=0.8/exit_p=0.55、audio_ai_threshold=0.98，
+    界面上一切正常，只是鉴真整条链没在工作。
+
+    只在缺失或源码更新时覆盖，别人的改动不硬盖。
+    """
+    import shutil
+
+    cfg_dst = exe_dir / "configs" / "server.yaml"
+    cfg_src = SRC / "configs" / "server.yaml"
+    copied = []
+    if cfg_src.exists():
+        need = (not cfg_dst.exists()) or (cfg_src.stat().st_mtime > cfg_dst.stat().st_mtime)
+        if need:
+            cfg_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(cfg_src, cfg_dst)
+            copied.append("configs/server.yaml")
+    sec_src = SRC / "secrets.bat"
+    sec_dst = exe_dir / "secrets.bat"
+    if sec_src.exists() and not sec_dst.exists():
+        shutil.copy2(sec_src, sec_dst)
+        copied.append("secrets.bat")
+    if copied:
+        print(f"[cfg] 已补到 {exe_dir}：{', '.join(copied)}")
+    elif not cfg_dst.exists():
+        print(f"[WARN] 找不到 {cfg_src}，服务端会用内置默认值（复核可能被判为未启用）")
+
+
 def start_server(c: dict, wait: float) -> subprocess.Popen | None:
     port = int(c.get("PORT_OURS") or 8000)
     if port_listening(port):
@@ -247,6 +291,11 @@ def start_server(c: dict, wait: float) -> subprocess.Popen | None:
     env = {
         "SHENYING_TOKEN": c.get("SHENYING_TOKEN") or "dev-token",
         "SHENYING_FACE_BACKEND": "recheck",
+        # 这两行是 2026-12-09 冷启动实测补的：只给 URL 不够，
+        # `server/api/main.py:100/125` 的开关是 SHENYING_RECHECK / SHENYING_AUDIO_RECHECK，
+        # 不设就走 yaml；而打包版没带 yaml 时它们默认关，日志会写"未启用"，界面却一切正常。
+        "SHENYING_RECHECK": "1",
+        "SHENYING_AUDIO_RECHECK": "1",
         "SHENYING_RECHECK_URL": f"http://127.0.0.1:{up}",
         "SHENYING_RECHECK_KEY": c.get("SHENYING_RECHECK_KEY") or "",
         "SHENYING_AUDIO_RECHECK_URL": f"http://127.0.0.1:{up}",
@@ -254,7 +303,9 @@ def start_server(c: dict, wait: float) -> subprocess.Popen | None:
     }
     exe = SRC / "dist" / "ShenYingServer" / "ShenYingServer.exe"
     if exe.exists():
+        ensure_server_configs(exe.parent)
         p = spawn("server", [str(exe)], exe.parent, env)
+
     else:
         py = c.get("PY_SY") or sys.executable
         print(f"[warn] 没有 {exe}，退回源码模式：{py} -m uvicorn ...")
@@ -284,6 +335,57 @@ def start_shell(c: dict, base: str, hold: bool) -> subprocess.Popen | None:
     return p
 
 
+def start_pet(c: dict, base: str) -> subprocess.Popen | None:
+    """桌宠监听：会议门控 → 回环/麦克风 → SenseVoice → 规则 → 命中才喂鉴真。
+
+    `--recheck` 必须带：不带就只有"听 + 转写 + 打关键词"，不接鉴真模型
+    （mic_cue.py:432 默认是关的，2026-12-09 之前一键启动因此少了这一环）。
+    `--i-consent` 让自动化跳过授权弹窗；授权文案本身仍由 client/consent.py 管。
+    """
+    script = SRC / "tools" / "mic_cue.py"
+    if not script.exists():
+        print(f"[FAIL] 桌宠监听脚本不存在：{script}")
+        return None
+    cmd = [
+        c.get("PY_SY") or "python", str(script),
+        "--recheck",
+        "--source", "auto",          # 先回环（会议里对方的声音），不可用再退麦克风
+        "--publish", base.rstrip("/"),
+        "--i-consent",
+    ]
+    p = spawn("pet", cmd, SRC, {"SHENYING_TOKEN": c.get("SHENYING_TOKEN")})
+    time.sleep(1.5)                   # 让 ASR 加载失败的报错先落进日志
+    if p.poll() is not None:
+        print(f"[WARN] 桌宠监听起来就退了，看 {LOGDIR}\\launcher_pet.log")
+    else:
+        print("[ok] 桌宠监听已起（会议里才识别；不在会议里不转写）")
+    return p
+
+
+def start_ball(c: dict, base: str) -> subprocess.Popen | None:
+    """悬浮球宿主：轮询 `/api/pet/state`，按 status/level 换色。
+
+    球本身是 `悬浮球_定版` 的产物（第三方交付），这里只跑宿主脚本。
+    """
+    script = SRC / "tools" / "ball_state_host.py"
+    if not script.exists():
+        print(f"[WARN] 球宿主不存在，跳过：{script}")
+        return None
+    cmd = [
+        c.get("PY_SY") or "python", str(script),
+        "--api", base.rstrip("/"),
+        "--token", c.get("SHENYING_TOKEN") or "",
+        "--scale", "0.875",           # 56px（5号 16:08 拍的默认档）
+    ]
+    p = spawn("ball", cmd, SRC, {})
+    time.sleep(1.0)
+    if p.poll() is not None:
+        print(f"[WARN] 球宿主起来就退了，看 {LOGDIR}\\launcher_ball.log")
+    else:
+        print("[ok] 悬浮球已起")
+    return p
+
+
 def manual(c: dict) -> None:
     up = c.get("PORT_FACE") or "20091"
     ours = c.get("PORT_OURS") or "8000"
@@ -307,6 +409,13 @@ def manual(c: dict) -> None:
     set SHENYING_API=http://127.0.0.1:{ours}
     "{SRC}\\dist\\ShenYingGuard\\ShenYingGuard.exe"
     （壳 loadFile 本地 web/index.html；地址只当接口用，别设 SHENYING_URL）
+
+[4] 桌宠监听        代码 {SERVICES['pet']['code']}
+    "{c.get('PY_SY')}" "{SRC}\\tools\\mic_cue.py" --recheck --source auto --publish http://127.0.0.1:{ours} --i-consent
+    （--recheck 不带就只打关键词、不接鉴真；会弹一个电平探针窗，那是它在听）
+
+[5] 悬浮球          代码 {SERVICES['ball']['code']}
+    "{c.get('PY_SY')}" "{SRC}\\tools\\ball_state_host.py" --api http://127.0.0.1:{ours} --token <SHENYING_TOKEN> --scale 0.875
 """)
 
 
@@ -326,6 +435,18 @@ def check(c: dict) -> int:
     exe_g = SRC / "dist" / "ShenYingGuard" / "ShenYingGuard.exe"
     print(f"ShenYingServer.exe : {'有' if exe_s.exists() else '缺'}")
     print(f"ShenYingGuard.exe  : {'有' if exe_g.exists() else '缺'}")
+    # 桌宠链：脚本 + ASR 三件模型（缺了监听还能起，但只打关键词、不出人话）
+    for name, rel in (("mic_cue.py", r"tools\mic_cue.py"),
+                      ("ball_state_host.py", r"tools\ball_state_host.py")):
+        p = SRC / rel
+        print(f"{name:19s} : {'有' if p.exists() else '缺'}")
+    asr_dir = ROOT / "_对话与产物" / "模型" / "asr"
+    for label, rel in (("ASR sensevoice", r"sensevoice\model.int8.onnx"),
+                       ("ASR tokens", r"sensevoice\tokens.txt"),
+                       ("VAD silero", r"vad\silero_vad.onnx")):
+        p = asr_dir / rel
+        size = f"{p.stat().st_size / 1024 / 1024:.1f}MB" if p.exists() else "--"
+        print(f"{label:19s} : {'有 ' + size if p.exists() else '缺（桌宠只能打关键词，转不出文字）'}")
     if port_listening(ours):
         good, msg = http_ok(f"http://127.0.0.1:{ours}/healthz")
         print(f"/healthz           : {'OK' if good else 'FAIL'} {msg}")
@@ -340,11 +461,13 @@ def check(c: dict) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="一键启动 DualGuard 三进程")
-    ap.add_argument("--only", choices=["upstream", "server", "shell"], help="只起一个")
+    ap.add_argument("--only", choices=["upstream", "server", "shell", "pet", "ball"], help="只起一个")
     ap.add_argument("--manual", action="store_true", help="只打印命令，不执行")
     ap.add_argument("--check", action="store_true", help="只体检")
     ap.add_argument("--keep", action="store_true", help="壳退出后不杀后台服务")
     ap.add_argument("--no-shell", action="store_true", help="不起桌面壳")
+    ap.add_argument("--no-pet", action="store_true", help="不起桌宠监听（联调前端时不听音频）")
+    ap.add_argument("--no-ball", action="store_true", help="不起悬浮球")
     ap.add_argument("--timeout", type=float, default=180.0, help="每个进程的等待上限（秒）")
     args = ap.parse_args()
 
@@ -357,6 +480,7 @@ def main() -> int:
 
     ours = int(c.get("PORT_OURS") or 8000)
     base = f"http://127.0.0.1:{ours}/?bg=desktop"
+    api_base = f"http://127.0.0.1:{ours}"
     started: list[subprocess.Popen] = []
 
     print("=" * 78)
@@ -380,6 +504,23 @@ def main() -> int:
             print(f"[health] :{ours}/healthz -> {'OK' if good else 'FAIL'} {msg}")
         else:
             print(f"[FAIL] 服务端没起来，壳会白屏。先看 {LOGDIR}\\launcher_server.log")
+
+        # 桌宠与球放在壳之前：壳一起来就占住主线程等退出，
+        # 这两件必须在它之前起好，否则演示时"壳开着但没人听"。
+        if args.only in (None, "pet") and not args.no_pet:
+            if port_listening(ours):
+                p = start_pet(c, api_base)
+                if p:
+                    started.append(p)
+            else:
+                print("[skip] 服务端没起，桌宠起了也推不出事件")
+        if args.only in (None, "ball") and not args.no_ball:
+            if port_listening(ours):
+                p = start_ball(c, api_base)
+                if p:
+                    started.append(p)
+            else:
+                print("[skip] 服务端没起，球没有状态可读")
 
         if args.only in (None, "shell") and not args.no_shell:
             start_shell(c, base, hold=True)

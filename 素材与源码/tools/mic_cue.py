@@ -139,6 +139,7 @@ class MicCue(QWidget):
         self._recheck = recheck
         self._llm = llm
         self._listener = None
+        self._watcher = None          # MeetingWatcher；_on_event 里读它拼 meeting 字段
         self._stop = threading.Event()
         self._q: queue.Queue = queue.Queue()
         self._worker = threading.Thread(target=self._run, daemon=True)
@@ -221,6 +222,7 @@ class MicCue(QWidget):
                 from server.core.meeting_watch import MeetingWatcher
 
                 watcher = MeetingWatcher()
+                self._watcher = watcher       # G3：让事件带上"现在在不在会议里"
                 self._q.put(("sub", f"会议门控：开（当前 {watcher.current().app or '无会议'}）"))
             except Exception as exc:  # noqa: BLE001
                 self._q.put(("sub", f"会议门控不可用（{exc}），按一直识别处理"))
@@ -314,9 +316,37 @@ class MicCue(QWidget):
     def _on_text(self, text: str) -> None:
         self.readout.setText(text)
 
+    def _meeting_dict(self) -> dict:
+        """当前会议状态（G3：前端要能显示"腾讯会议 · 已监听"）。
+
+        `PetHub.update()` 是整份 dict 透传，多这个顶层字段不会被掐；
+        但字段形状由 2号 2026-12-09 定死，别改键名：
+            {"active": bool, "app": wemeeting|qq|wechat|unknown, "title": str,
+             "since_s": float, "source": process|title|unknown}
+        """
+        w = self._watcher
+        if w is None:
+            return {"active": False, "app": "", "title": "", "since_s": 0.0, "source": "off"}
+        try:
+            cur = w.current()
+        except Exception:  # noqa: BLE001 - 检测失败不该让事件发不出去
+            return {"active": False, "app": "", "title": "", "since_s": 0.0, "source": "error"}
+        return {
+            "active": bool(getattr(cur, "active", False)),
+            "app": str(getattr(cur, "app", "") or ""),
+            "title": str(getattr(cur, "title", "") or ""),
+            "since_s": round(float(getattr(cur, "since_s", 0.0) or 0.0), 1),
+            "source": str(getattr(cur, "source", "") or ""),
+        }
+
     def _on_event(self, ev) -> None:
         """PetListener 的事件 → 一行结论（状态点也顺手变一下）。"""
-        d = ev.to_dict() if hasattr(ev, "to_dict") else ev
+        d = ev.to_dict() if hasattr(ev, "to_dict") else dict(ev)
+        # G3：会议状态挂在事件顶层，不动六态枚举（六态是契约，会议是字段）
+        try:
+            d["meeting"] = self._meeting_dict()
+        except Exception:  # noqa: BLE001
+            pass
         p = d.get("evidence", {}).get("voice_p")
         head = {"alert": "⚠ ", "error": "? ", "thinking": "… "}.get(d.get("status", ""), "")
         tail = f"   p={p:.2f}" if isinstance(p, (int, float)) else ""
