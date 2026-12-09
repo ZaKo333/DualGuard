@@ -140,8 +140,12 @@ check('"reason": snap.get("reason")' in led_src, "账本写入 reason")
 check('"gen_calls": int(snap.get("gen_calls") or 0)' in led_src, "账本写入 gen_calls")
 check('"no_face_upstream": int((snap.get("recheck") or {}).get("no_face_2102") or 0)'
       in led_src, "账本写入 no_face_upstream（4号 要的第五个计数）")
-check('"counters": counters_of(snap)' in led_src,
-      "账本写入 counters（5号 17:52：历史抽屉与实时判定卡同源）")
+check('"counters": counters_of(snap)' not in led_src,
+      "账本不套 counters 对象（2号 18:02 决定：平铺，便于按列过滤）")
+check('"faces_no_result": int(snap.get("faces_no_result") or 0)' in led_src,
+      "账本写入 faces_no_result（平铺补缺）")
+check('"small_face_frames": int(snap.get("small_face_frames") or 0)' in led_src,
+      "账本写入 small_face_frames（平铺补缺）")
 hist_src = inspect.getsource(_m.stats_sessions)
 check('"reason": r.get("reason")' in hist_src, "/api/stats/sessions 透传 reason")
 pub_src = inspect.getsource(_m._public_session)
@@ -149,8 +153,12 @@ check('snap["counters"] = counters_of(' in pub_src,
       "/api/sessions 顶层也给 counters（HTTP 验收不用抓 WS）")
 check('"no_face_upstream": r.get("no_face_upstream")' in hist_src,
       "/api/stats/sessions 透传 no_face_upstream")
-check('"counters": r.get("counters")' in hist_src,
-      "/api/stats/sessions 透传 counters")
+check('"counters": r.get("counters")' not in hist_src,
+      "/api/stats/sessions 不透传 counters（与账本形状一致）")
+check('"faces_no_result": r.get("faces_no_result")' in hist_src,
+      "/api/stats/sessions 透传 faces_no_result")
+check('"small_face_frames": r.get("small_face_frames")' in hist_src,
+      "/api/stats/sessions 透传 small_face_frames")
 
 print(f"\n{'FAILED: ' + ', '.join(FAILED) if FAILED else 'ALL PASS'}  {TOTAL - len(FAILED)}/{TOTAL}")
 sys.exit(1 if FAILED else 0)
