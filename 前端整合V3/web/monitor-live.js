@@ -513,6 +513,8 @@ async function refreshSessions() {
         const { data: led } = await getJSONRetry('/api/stats/sessions?limit=10', 8000, 2);
         const items = Array.isArray(led?.items) ? led.items : [];
         recent = items.map(ledgerToRecent).filter(Boolean);
+        // note 是给排障看的字段说明，抽屉里要用全文（面板那边只留首句）
+        if (led && led.note) S.ledgerNote = String(led.note);
       } catch { /* 账本接口没上线就保持空态，不报错 */ }
     }
     S.sessions = { live, recent, at: Date.now() };
@@ -2682,8 +2684,15 @@ function openSessionDrawer(sid, _hydrated) {
       const led = ledgerToRecent(it);
       if (!led) return;
       Object.keys(led).forEach((k) => { if (s[k] == null || k === 'reason') s[k] = led[k]; });
+      if (data && data.note) S.ledgerNote = String(data.note);
       openSessionDrawer(sid, true);
     }).catch(() => { /* 补不到就按现有字段显示，不弹错 */ });
+  }
+  // 抽屉第一次渲染时 note 可能还没拿到，补一次（拿到了就不重复请求）
+  if (!S.ledgerNote) {
+    getJSONRetry('/api/stats/sessions?limit=1', 8000, 1).then(({ data }) => {
+      if (data && data.note) S.ledgerNote = String(data.note);
+    }).catch(() => {});
   }
   S.sessionJson = s;
   const live = S.sessions.live.some((x) => x.sid === sid);
@@ -2799,7 +2808,11 @@ function openSessionDrawer(sid, _hydrated) {
     <section class="session-section">
       <h4>最后一条契约错误 <span>last_contract_error</span></h4>
       ${s.last_contract_error ? `<div class="contract-error">${esc(s.last_contract_error)}</div>` : '<div class="cell-mute" style="font-size:10px">没有契约错误。</div>'}
-    </section>`;
+    </section>
+    ${S.ledgerNote ? `<section class="session-section">
+      <h4>字段说明 <span>note · 来自 /api/stats/sessions</span></h4>
+      <div class="cell-mute" style="font-size:10.5px;line-height:1.7">${esc(S.ledgerNote)}</div>
+    </section>` : ''}`;
 
   const body = $('#sessionDetail');
   if (body) body.innerHTML = html;

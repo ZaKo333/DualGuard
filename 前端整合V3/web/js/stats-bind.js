@@ -229,10 +229,19 @@
           '<div class="st-hd">按天趋势 <small>by_day</small></div>' +
           dayHTML +
         '</div>' +
-        (d.note ? '<p class="st-note">' + esc(d.note) + '</p>' : '') +
+        (d.note ? '<p class="st-note">' + esc(firstSentence(d.note)) + '</p>' : '') +
       '</div>';
 
     setBadge('已接入', 'badge-safe');
+  }
+
+  // 2号 18:2x：面板是给评委扫一眼的，note 只留首句；全文放到会话抽屉里排障用。
+  // 后端用「；」分隔每个字段「从几点开始有值」，所以切第一个分号就够。
+  function firstSentence(s) {
+    var t = String(s || '').trim();
+    var i = t.indexOf('；');
+    if (i < 0) i = t.indexOf(';');
+    return i < 0 ? t : t.slice(0, i) + '…';
   }
 
   /* ---------------- 请求 ---------------- */
