@@ -663,7 +663,7 @@
           <article class="summary-card"><span class="summary-k">近期会话</span><strong id="hsCount">0</strong><small>recent / 最多 10 条</small></article>
           <article class="summary-card"><span class="summary-k">平均时长</span><strong id="hsDuration">——</strong><small>duration_s</small></article>
           <article class="summary-card"><span class="summary-k">平均帧率</span><strong id="hsFps">——</strong><small>face_fps</small></article>
-          <article class="summary-card"><span class="summary-k">重降级帧占比</span><strong id="hsDegraded">——</strong><small>heavy_ratio</small></article>
+          <article class="summary-card" title="2 档（明显磨皮 / 降噪）的帧占比。1 档轻糊是本链路常态（DPI 缩放 + 一次 JPEG），所以不单独当指标。"><span class="summary-k">重糊帧占比</span><strong id="hsDegraded">——</strong><small>heavy_ratio</small></article>
         </div>
 
         <article class="card table-card">
@@ -684,7 +684,7 @@
                   <th>有效 / 丢弃</th>
                   <th>延迟 P50 / P95</th>
                   <th>入带宽</th>
-                  <th>重降级占比</th>
+                  <th title="每场：2 档（明显磨皮 / 降噪）帧 / 该场总帧">重糊占比</th>
                   <th>契约错误</th>
                   <th>复核</th>
                   <th aria-label="打开"></th>

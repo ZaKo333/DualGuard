@@ -2597,6 +2597,25 @@ function historyLevelCell(level) {
   return `<span class="hl-badge ${hit[1]}">${hit[0]}</span>`;
 }
 
+// 1号 18:21：历史回看第 4 格要读 /api/stats 的 totals.heavy_ratio（整窗聚合），
+// 不能拿「最近 10 行各会话的算术平均」——10 行里混着 3 秒的会话，均值会被带偏。
+// 20 秒缓存一次，免得跟着 2 秒轮询反复打接口。
+let _heavyCache = { v: null, at: 0 };
+function fetchStatsHeavyRatio() {
+  const fresh = Date.now() - _heavyCache.at < 20000;
+  if (fresh) {
+    if (_heavyCache.v != null) setText($('#hsDegraded'), fmtPct(_heavyCache.v, 1));
+    return;
+  }
+  getJSONRetry('/api/stats?range=week', 8000, 1).then(({ data }) => {
+    const t = (data && data.totals) || {};
+    const v = isNum(t.heavy_ratio) ? Number(t.heavy_ratio) : null;
+    _heavyCache = { v, at: Date.now() };
+    // null 时保留 renderHistory 里算出来的行均值，不把有数的格子清成「—」
+    if (v != null) setText($('#hsDegraded'), fmtPct(v, 1));
+  }).catch(() => { _heavyCache.at = Date.now(); });
+}
+
 function renderHistory() {
   const recent = S.sessions.recent || [];
   setText($('#hsCount'), String(recent.length));
@@ -2622,6 +2641,10 @@ function renderHistory() {
   }
   setText($('#hsFps'), fpsWeighted == null ? DASH : `${fpsWeighted.toFixed(1)} fps`);
   setText($('#hsDegraded'), heavy.length ? fmtPct(heavy.reduce((a, b) => a + b, 0) / heavy.length, 1) : DASH);
+  // 1号 18:21：这格应该读 /api/stats 的 totals.heavy_ratio（整窗聚合），
+  // 而不是「最近 10 行各会话的算术平均」——10 行里有 3 秒的会话会把均值带偏。
+  // 先按老办法算出来显示，账本数据到了再覆盖，取不到就保持原值。
+  fetchStatsHeavyRatio();
 
   const body = $('#historyBody');
   const table = $('#historyTable');
@@ -2722,7 +2745,7 @@ function openSessionDrawer(sid, _hydrated) {
     ['latency_p95_ms', '延迟 P95', fmtMs(s.latency_p95_ms)],
     ['contract_errors', '契约错误', fmtInt(s.contract_errors)],
     ['heavy_ratio', '重降级占比（grade2）', fmtPct(heavyFromGrades(s.grades, s.heavy_ratio), 1)],
-    ['degraded_ratio', '退化帧占比（grade1+2，旧口径）', fmtPct(s.degraded_ratio, 1)],
+    ['degraded_ratio', '≥1 档占比（旧口径，本链路常态≈100%）', fmtPct(s.degraded_ratio, 1)],
     ['gen_calls', '判定头调用', fmtInt(s.gen_calls)],
     ['gen_gate_noface', '补丁无脸次数', fmtInt(s.gen_gate_noface)],
     ['patch_px_median', '补丁中位边长', s.patch_px_median == null ? DASH : `${fmtInt(s.patch_px_median)} px`],
