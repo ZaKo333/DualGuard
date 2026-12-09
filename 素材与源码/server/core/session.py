@@ -209,6 +209,10 @@ class SessionStats:
             "grades": dict(self.grades),
             "degraded_ratio": (round((self.grades.get(1, 0) + self.grades.get(2, 0))
                                      / max(1, sum(self.grades.values())), 3)),
+            # 3号 16:35 指出：degraded_ratio 是"非 grade0 占比"，而本链路（会议 H.264 → 384/q80）
+            # 的 grade1 是**常态基线**，所以它恒 ≈1.0、没有分辨力。保留旧字段兼容看板，
+            # 另给一个真正能看的 heavy_ratio（grade2 占比 = 重度平滑）。
+            "heavy_ratio": (round(self.grades.get(2, 0) / max(1, sum(self.grades.values())), 3)),
             "small_face_frames": self.small_face_frames,
             "reference_frames": self.reference_frames,
             "spike_suppressed": self.spike_suppressed,
@@ -363,6 +367,17 @@ class Session:
         # 阈值已按本机两侧同链路重标为 0.0（真人 max −5.01 / 生成 min +5.05，各留 5 分）。
         # 仍只作为升级复核的证据：不进融合、不改 level；要退回观察态设 SHENYING_GENERATED_AXIS=dry-run。
         self._gen_due = 0
+        # 2026-12-09 16:50（2号 批一次重启）：生成轴从"每 6 帧"改成"每 N 个复核轮次"。
+        # 实测（out/_probe_gen_cpu.py，384 补丁、8 线程）单次墙钟 700~970ms、**CPU 4.3~6.3 秒**、
+        # 并行度 6.1~6.8 核；而 11.5 fps 下每 6 帧调一次 ≈ 1.9 次/秒 ⇒ 约 9.5 核，
+        # 把上游 cascade 从 3.3s 拖到 10.8s（3 号 16:25 压测的"忙时"那一栏就是这个）。
+        # 现在默认 12 秒一次（≈ interval_s 4.0 × 3 轮），调用率降到 ~0.08 次/秒。
+        # 为什么用时间而不是帧数：轮次间隔由 interval_s 决定，帧率随机器浮动，按帧数节流等于随负载漂。
+        try:
+            self._gen_every_s = float(os.getenv("SHENYING_GENERATED_EVERY_S") or 12.0)
+        except ValueError:
+            self._gen_every_s = 12.0
+        self._gen_next_t = 0.0
         self._last_generated: dict | None = None
         # 2026-12-03 22:10 用户拍板方案 A：判定头命中即把融合抬到「可疑」。
         # 但必须先过**补丁尺寸闸门**——阈值 0.0 是在 399px 补丁上标的，小补丁是外推区：
@@ -979,8 +994,8 @@ class Session:
         # 为什么"只记录"：他的头在我们这 7 个人的链路上中位 −9.37、LFW 真人 +4.49，
         # 差的 13 分是"人与场景"，阈值 7.40 是按公开池定的，还没按这台机器重标过。
         # 所以默认 dry-run：分数照算照记，state 恒 clear；等他重标完再切 enforce。
-        if self.gen_head_ok and self._gen_due <= 0:
-            self._gen_due = 6
+        if self.gen_head_ok and time.monotonic() >= self._gen_next_t:
+            self._gen_next_t = time.monotonic() + self._gen_every_s
             try:
                 ev = spsl.evidence(img)
                 patch_px = int(min(img.shape[:2]))
@@ -1014,7 +1029,9 @@ class Session:
                 # 连续三次 >800ms 被记成"这批没证据"——界面就是"未出结论"。
                 # 判定头是并行证据轴，多等 0.4s 不拖主链路（队列里只留最新一批），
                 # 所以放宽到 1.2s：既容得下机器被占满，也不至于让"卡死的头"长期占线程。
-                _gen_timeout = float(os.getenv("SHENYING_GENERATED_TIMEOUT", "1.2"))
+                # 2026-12-09 16:50：线程 8→2 后墙钟从 ~700ms 变 ~1500ms（3号 的 24/8/4/2 线程实测：
+                # 2853/644/815/1526ms），所以预算从 1.2s 抬到 3.0s，否则每批都被判"超时没证据"。
+                _gen_timeout = float(os.getenv("SHENYING_GENERATED_TIMEOUT", "3.0"))
                 try:
                     g = await asyncio.wait_for(
                         asyncio.to_thread(generated_head.analyze, img), timeout=_gen_timeout
@@ -1067,7 +1084,7 @@ class Session:
                     )
             except Exception as exc:          # 证据算不出来不该影响主链路
                 self.stats.last_error = f"generated: {exc}"
-        self._gen_due -= 1
+        # 生成轴现在按时间节流（见 __init__ 的 _gen_every_s），不再按帧计数递减。
 
         # 拍屏证据：每 6 帧算一次（约 2~3ms），取最近 5 次中位数。**必须用原始分辨率**，
         # 摩尔纹周期只有 2~4px，一旦缩放就没了（见 recapture.flat_hf_ratio 的注释）。

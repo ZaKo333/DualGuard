@@ -116,9 +116,9 @@ class Scorer:
         # 8 是这台机器（24 核）的甜点：比默认快 4.4 倍，且不会把复核器上游饿死。
         so = ort.SessionOptions()
         try:
-            so.intra_op_num_threads = int(os.getenv("SHENYING_GENERATED_THREADS") or 8)
+            so.intra_op_num_threads = int(os.getenv("SHENYING_GENERATED_THREADS") or 2)
         except ValueError:
-            so.intra_op_num_threads = 8
+            so.intra_op_num_threads = 2
         so.inter_op_num_threads = 1
         self.sess = ort.InferenceSession(str(feat_onnx or FEAT_ONNX), so, providers=providers)
         self.input_name = self.sess.get_inputs()[0].name

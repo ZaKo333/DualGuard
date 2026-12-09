@@ -81,6 +81,17 @@ def attach(scorer) -> None:
     _scorer = scorer
 
 
+def loaded() -> bool:
+    """判定头是否已经装好（不触发加载）。
+
+    2026-12-09 16:50：`autoload()` 的"幂等"只说对了一半——已加载时它确实不重建，
+    但 `/healthz` 每被调一次都走一遍 `autoload()` 的前置检查，实测 1936~2140ms，
+    因为里面会去碰 1.2 GB 的 ONNX 文件元信息。`server/api/main.py::_generated_state()`
+    现在先问这个函数，只有真没装时才调 `autoload()`。
+    """
+    return _scorer is not None
+
+
 def configure(mode: str | None = None, thr: float | None = None) -> None:
     """切模式/阈值（1 号 在 adapter 启动时按配置调）。"""
     global MODE, _thr

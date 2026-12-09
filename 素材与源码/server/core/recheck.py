@@ -56,6 +56,9 @@ class RecheckOutcome:
     latency_ms: float = 0.0
     note: str = ""
     round_id: int = 0  # 单调递增的复核轮次号，融合层靠它去重
+    # 上游 429（并发上限 8）：**当丢批处理，不重试**。重试只会加深积压，
+    # 那正是 rtt 从 2.8s 爬到 6s 的自我强化环（3号 2026-12-09 16:25 实测）。
+    busy: bool = False
     # 批内分位数：上游一次回 8 帧的 per_frame 分数，取 p75 比取 max 稳得多。
     # 实测（392 批真人）批 p75 中位 0.167 / p99 0.710 / max 0.782，而单帧 max 能到 0.87——
     # 用 max 会在真人身上随机越线，用 p75 则 0 批越 0.80。
@@ -334,6 +337,11 @@ class RemoteRecheck(RecheckBackend):
                 text = e.read().decode("utf-8", "replace")[:200]
             except Exception:  # noqa: BLE001
                 pass
+            if e.code == 429:
+                return RecheckOutcome(backend=self.name, frames=len(frames),
+                                      latency_ms=(time.perf_counter() - t0) * 1000,
+                                      busy=True,
+                                      note=f"上游 429 并发上限，丢弃本批：{text}")
             return RecheckOutcome(backend=self.name, frames=len(frames),
                                   latency_ms=(time.perf_counter() - t0) * 1000,
                                   note=f"复核服务 HTTP {e.code}: {text}")
@@ -590,6 +598,11 @@ class Rechecker:
         # 它既 slow 又没结论——不能记成 slow，否则日志会出现自相矛盾的
         # "慢轮…仍采纳结论"紧跟"无效…复核调用失败"。真机 10 分钟实测 18/79
         # 轮都是这种"超时无结论"，全部落在 invalid 上。
+        if outcome.busy:
+            # 429：不计 invalid（那不是"这条链坏了"），记 dropped 并放过这一轮
+            self.stats.dropped += 1
+            print(f"[recheck] 轮次 {rid} 上游 429 并发上限，丢弃本批（{elapsed:.2f}s）", flush=True)
+            return
         has_score = outcome.p_fake is not None
         if elapsed > self.timeout_s:
             if has_score:

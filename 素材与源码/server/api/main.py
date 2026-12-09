@@ -440,6 +440,15 @@ async def _startup() -> None:
         _say(f"[startup]   尝试 {a['backend']}: available={a['available']} {a['reason']}")
     if DEMO:
         _say("[startup] ⚠ demo_scores=true，下行分数为伪造值，仅供联调")
+    # 预热整脸生成轴的可用性判断：首次 autoload 要读 1.2 GB ONNX 的元信息，实测量到 5069ms；
+    # 而 /healthz 是在 async 函数里同步调它的，不能让页面首屏撞上这 5 秒（之前每次 2 秒、
+    # 现在只慢第一次）。放后台线程算一次，结果进 30 秒缓存。
+    try:
+        import threading as _threading
+        _threading.Thread(target=lambda: _generated_state(force=True),
+                          name="gen-warm", daemon=True).start()
+    except Exception as exc:                          # pragma: no cover
+        _say(f"[startup] 生成轴预热线程起不来：{type(exc).__name__}: {exc}")
     _say(f"[startup] recheck backend={RECHECK_BACKEND.name} available={RECHECK_BACKEND.available} "
          f"{RECHECK_BACKEND.reason or ''}")
     _say(f"[startup] audio_recheck backend={AUDIO_RECHECK_BACKEND.name} "
@@ -512,21 +521,39 @@ async def healthz() -> dict:
     }
 
 
-def _generated_state() -> tuple[bool, str]:
-    """整脸生成判定头当前可不可用（只读，不触发额外加载）。"""
+_GEN_CACHE: dict = {"t": 0.0, "ok": False, "why": "", "ttl": 30.0}
+
+
+def _generated_state(force: bool = False) -> tuple[bool, str]:
+    """整脸生成判定头当前可不可用（30 秒 TTL 缓存 + 已加载就不再 autoload）。
+
+    2026-12-09 16:50：原来每次都调 `autoload()`，而那句"幂等：已加载时只是回读状态"
+    **是错的**——实测量到连续三次 2090 / 2140 / 1936 ms，每次都在重建 1.2 GB ONNX session，
+    而 `/healthz` 是 async 里同步跑它，等于每次调用堵事件循环 2 秒（页面「服务在线」胶囊、
+    桌宠页「重测」都会触发）。所以这里两层：先看 30 秒缓存，再看 `gh.loaded()`。
+    """
     try:
         from server.core.face import generated_head as gh
     except Exception as exc:                      # noqa: BLE001
         return False, f"导入失败：{type(exc).__name__}"
     if not getattr(gh, "IMPLEMENTED", False):
         return False, "判定头未实现（空壳）"
+    now = time.time()
+    if (not force) and now - float(_GEN_CACHE.get("t") or 0.0) < float(_GEN_CACHE.get("ttl") or 30.0):
+        return bool(_GEN_CACHE["ok"]), str(_GEN_CACHE["why"])
     mode = str(getattr(gh, "MODE", "off"))
     if mode == "off":
+        _GEN_CACHE.update(t=now, ok=False, why="判定头开关关闭（MODE=off）")
         return False, "判定头开关关闭（MODE=off）"
     try:
-        ok, why = gh.autoload(mode)               # 幂等：已加载时只是回读状态
+        if gh.loaded():                            # 已经加载过：只回读，不重建 session
+            thr = float(getattr(gh, "THR", 0.0) or 0.0)
+            _GEN_CACHE.update(t=now, ok=True, why=f"ok（mode={mode} thr={thr:.2f}）")
+            return True, str(_GEN_CACHE["why"])
+        ok, why = gh.autoload(mode)
     except Exception as exc:                      # noqa: BLE001
         return False, f"加载失败：{type(exc).__name__}: {exc}"
+    _GEN_CACHE.update(t=now, ok=bool(ok), why=str(why)[:120])
     return bool(ok), str(why)[:120]
 
 
@@ -567,12 +594,44 @@ async def sessions() -> dict:
     # 2号 2026-12-08 19:26：`first_alarm_ms` 对外只认"3 票确认后的 high"；
     # `first_frame_high_ms`（第一帧过 enter_p）是内部观测，**不能漏给前端**，
     # 否则页面会把它当成"告警时刻"，和 ledger 里的口径对不上。
-    return {"live": [_public_session(s) for s in LIVE.values()], "recent": RECENT[-10:]}
+    live = [_public_session(s) for s in LIVE.values()]
+    # 2号 2026-12-09 16:45：页面首屏按 `sessions` 读（顶层原来只有 live/recent，
+    # 拿不到就永远是空列表）。加别名不改旧键，页面两边都能读。
+    return {"live": live, "recent": RECENT[-10:], "sessions": live}
+
+
+def _session_reason(snap: dict) -> str:
+    """给这一路会话一个**单值**结论原因，供页面选文案（2号 2026-12-09 16:45）。
+
+    取值按"先卡在哪一步"排序，第一个命中即返回：
+      no_frames → face_too_small → no_result → too_few_frames → recheck_failed → ok
+
+    两个容易读错的地方：
+    - `no_result` 是**复核没拿到结论**（上游 2102/超时），不是"没检测到脸"；
+      2号 16:15 的表把这个键叫 `no_face`，与页面实际用的 `no_result` 是同一件事。
+    - `recheck_failed` 要求 `runs>=3`：刚建会话 1 秒内 `runs=0` 不该被说成"引擎不可用"。
+    """
+    frames = int(snap.get("face_frames") or 0)
+    if frames <= 0:
+        return "no_frames"
+    if int(snap.get("small_face_frames") or 0) / max(1, frames) > 0.5:
+        return "face_too_small"
+    done = int(snap.get("faces_done") or 0)
+    if done > 0 and int(snap.get("faces_no_result") or 0) / done > 0.5:
+        return "no_result"
+    if done < 3:
+        return "too_few_frames"
+    rc = snap.get("recheck") or {}
+    runs = int(rc.get("runs") or 0)
+    if runs >= 3 and int(rc.get("ok") or 0) == 0:
+        return "recheck_failed"
+    return "ok"
 
 
 def _public_session(ses) -> dict:
     snap = ses.summary()
     snap.pop("first_frame_high_ms", None)
+    snap["reason"] = _session_reason(snap)
     return snap
 
 
