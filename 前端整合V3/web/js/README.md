@@ -39,3 +39,7 @@
 | — | `pet-settings.js` | 590 | 28.7 KB | 桌宠管理页整段渲染（由 route-settings.js 在切到该页时动态注入） |
 | — | `stats-bind.js` | 276 | 12.8 KB | 检测统计页读取 /api/stats 并渲染进 #statsMount（同样由 route-settings.js 动态注入） |
 | — | `home-bind.js` | 173 | 7.5 KB | 首页侧栏四格接 /api/stats + /api/sessions（由 route-settings.js 动态注入） |
+| — | `capture-host.js` | 161 | 7.2 KB | 采集控制条：列窗口 / 开始 / 停止，走 `127.0.0.1:8770`（index.html:139 直接引，不在拆分表里） |
+| — | `capture-roi.js` | 192 | 7.7 KB | 手动框选人脸：预览上拖一个框锁住 ROI，采集端只送这块（index.html:1057 直接引） |
+
+> 后两个是 2026-12-09 新加的（采集控制条与框选 ROI），由别的会话提交，**不在 19:35 那次拆分里**；位置按 index.html 实际行号排，不参与上表的加载顺序编号。
