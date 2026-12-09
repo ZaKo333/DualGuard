@@ -34,6 +34,7 @@ from .liveness import LivenessGate, parse_frames
 from . import recapture
 from . import spsl
 from .face import generated_head
+from .session_reason import counters_of, reason_of
 from .recheck import Rechecker
 
 # 人脸短边的两档门槛，和客户端 `configs/client.yaml` 的 `capture.min_face_px`
@@ -176,6 +177,9 @@ class SessionStats:
     # 那次错位时 patch_px=254 / lap_var=698 全正常，任何人看像素都会去调阈值，
     # 而真相是补丁里只有背景。这个计数非 0 就等于"采集端框/图错位"的告警灯。
     gen_gate_noface: int = 0
+    # 生成轴的**调用次数**（只算真的进到判定头那几次）。`gen_gate_noface` 要它当分母，
+    # 否则"补丁无脸"没法变成比例——`reason` 里判 `patch_no_face` 就靠这一对。
+    gen_calls: int = 0
 
     def patch_px_stats(self) -> dict:
         """送检补丁短边的 last/median/min（最近 120 帧，空时全 None）。"""
@@ -218,6 +222,7 @@ class SessionStats:
             # 另给一个真正能看的 heavy_ratio（grade2 占比 = 重度平滑）。
             "heavy_ratio": (round(self.grades.get(2, 0) / max(1, sum(self.grades.values())), 3)),
             "gen_gate_noface": self.gen_gate_noface,
+            "gen_calls": self.gen_calls,
             "small_face_frames": self.small_face_frames,
             "reference_frames": self.reference_frames,
             "spike_suppressed": self.spike_suppressed,
@@ -389,7 +394,13 @@ class Session:
         # 实测 94px 的真人补丁拿到 +4.15，若不加闸门会把每个远景真人判成生成脸。
         self._gen_alert: dict | None = None
         self._gen_min_patch = int(os.getenv("SHENYING_GENERATED_MIN_PATCH", "200"))
-        self._gen_min_lap = float(os.getenv("SHENYING_GENERATED_MIN_LAP", "200"))
+        # 2026-12-09 17:45（3号 BUG-9）：200 这个刻度在真人分布里不是 p01。
+        # 719 帧真人补丁的 lap_var：min 54 / p01 117 / p05 136 / p50 410，
+        # **<200 的有 109 帧（15.2%）**——那 15% 合法真帧被静默判成"糊得不能判"，
+        # 现场 25% 的 not_supported 有相当一部分是闸门自造的。改 120：只挡 5 帧（0.7%），
+        # 且纯色/全黑补丁的 lap_var 只有个位数到十几，照样拦得住。
+        # "补丁里没有脸"这件事由 patch_no_face 单独挡，lap_var 不该越权管"偏软但正常"。
+        self._gen_min_lap = float(os.getenv("SHENYING_GENERATED_MIN_LAP", "120"))
         self._gen_hold_s = float(os.getenv("SHENYING_GENERATED_HOLD_S", "30"))
         # 分段阈值（2026-12-03 用户要求）：判定头的分数分布随**补丁尺寸**平移，
         # 单一阈值在两端必有一侧吃亏。用两份同链路标定数据按 patch_px 分箱算过：
@@ -399,8 +410,12 @@ class Session:
         # 三档中点都在 0 附近 → **≥300px 统一用 0.0**（两侧各 5 分余量）。
         # 200~300px 没有真人样本（210 条真机帧全 ≥300），只能用外推：3 号 的
         # "90→160 放大"实验把真人最高抬到 −2.91，故取 +2.0（距外推最差 +4.9、距生成 min +3.05）。
+        # 2026-12-09 17:45（3号 复核 246 条部署链生成样本后改 4.6→4.3）：4.6 是拿
+        # "真人上限 +3.51 + 1.09"倒着推的，没照顾生成下限——200~300px 档生成最低
+        # +5.05（g039/209px），余量只剩 0.45；改 4.3 后两侧余量 0.79 / 0.75，平衡得多。
+        # 现场 patch_px_median 296~301 正好压在这一档，这一改直接决定演示能不能报出来。
         self._gen_thr_bands = _parse_thr_bands(
-            os.getenv("SHENYING_GENERATED_THR_BANDS", "200:4.6,300:0.0"))
+            os.getenv("SHENYING_GENERATED_THR_BANDS", "200:4.3,300:0.0"))
         _mode = (os.getenv("SHENYING_GENERATED_AXIS") or "enforce").strip().lower()
         _thr = os.getenv("SHENYING_GENERATED_THR")
         try:
@@ -523,6 +538,18 @@ class Session:
         out["generated_available"] = bool(self.gen_head_ok)
         if not self.gen_head_ok:
             out["generated_reason"] = str(self._gen_reason or "")[:100]
+        # 2号 2026-12-09 17:15（L3）：判定卡上那句"为什么没结论"必须能随状态变。
+        # 页面走 `/ws/view` 只读订阅（`LAST_REPLY` 原样转发），拿不到 `/api/sessions`
+        # 的 live 行；所以把**单值原因**和三个能截图的计数直接塞进 fused。
+        # 只增字段不改旧键，老前端读不到就忽略。
+        try:
+            _snap = self.summary()
+            out["reason"] = _snap.get("reason") or reason_of(_snap)
+            out["counters"] = counters_of(_snap)
+        except Exception as exc:  # noqa: BLE001
+            # 这一段是给人看的说明，出错不该拖垮打分回包
+            out["reason"] = ""
+            self.stats.last_error = f"reason: {exc}"
         return out
 
     def _generated_alert_now(self) -> dict | None:
@@ -1001,6 +1028,7 @@ class Session:
         # 所以默认 dry-run：分数照算照记，state 恒 clear；等他重标完再切 enforce。
         if self.gen_head_ok and time.monotonic() >= self._gen_next_t:
             self._gen_next_t = time.monotonic() + self._gen_every_s
+            self.stats.gen_calls += 1
             try:
                 ev = spsl.evidence(img)
                 patch_px = int(min(img.shape[:2]))
@@ -1080,9 +1108,13 @@ class Session:
                             "patch_px": patch_px,
                             "thr": round(float(thr), 2),
                         }
+                    # `state` 是判定头按它自己的 THR 给的，`thr` 是分段后的生效阈值，
+                    # 两者可以不一致（thr=0.00 时任何正分都叫 suspected）。把"按分段
+                    # 阈值到底命中没有"单独打成 band_hit，免得日志自相矛盾。
+                    _band_hit = (not gated) and float(g["score"]) >= thr
                     print(
                         f"[generated] seq={frm.seq} score={g['score']:.4f} "
-                        f"state={state} patch_px={patch_px} "
+                        f"state={state} band_hit={'Y' if _band_hit else 'N'} patch_px={patch_px} "
                         f"lap_var={lap:.1f} ms={float(g.get('latency_ms') or 0):.0f} "
                         f"mode={generated_head.MODE} thr={thr:.2f}"
                         + ("（闸门：补丁内检不到脸，不下结论）" if no_face
@@ -1191,6 +1223,9 @@ class Session:
             snap["recheck"] = self.recheck.stats.snapshot()
         if self.audio_recheck is not None:
             snap["audio_recheck"] = self.audio_recheck.stats.snapshot()
+        # 2026-12-09 18:10：单值原因在这里算一次，账本/`/api/sessions`/`fused` 三处共用。
+        # 之前只有 live 行和 fused 有，会话一关就查不到"为什么没结论"了。
+        snap["reason"] = reason_of(snap)
         return snap
 
     def close(self) -> None:

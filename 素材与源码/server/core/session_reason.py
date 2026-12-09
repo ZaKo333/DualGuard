@@ -1,0 +1,102 @@
+"""会话"为什么没结论"的单值原因 + 计数（2026-12-09 17:45）。
+
+为什么单独一个模块：同一个值有两处消费者——
+  * `server/api/main.py::_session_reason` → `/api/sessions` 的 live 行；
+  * `server/core/session.py::_fused_snapshot` → `/ws/view` 的 `fused.reason`（2号 17:15 的 L3）。
+页面是只读订阅 `fused` 的，拿不到 `/api/sessions`，所以两边必须是**同一套判据**，
+否则页面那句「为什么没结论」会跟接口对不上。放在这里也顺手绕开 `session → main` 的循环导入。
+
+判据按"先卡在哪一步"排序，第一个命中即返回：
+
+    no_frames          一帧都没进来（采集没开始 / 窗口选错）
+    face_too_small     人脸框过半小于闸门（远景、屏幕上的人太小）
+    patch_no_face      生成轴每批都说"补丁里没有脸"（框错位 / 手遮脸）
+    no_result          复核拿到票但没结论（上游 2102、超时）
+    too_few_frames     结论票不足 3 张（刚开会话、刚切窗口）
+    recheck_failed     复核跑够 3 轮一张票都没拿到（引擎不可用）
+    ok                 其余
+
+几个容易读错的地方：
+
+* **`no_result` 是"没拿到结论"，不是"没检测到脸"。** 2号 16:15 的表把它叫
+  `no_face`，页面文案叫 `no_result`，是同一件事；真正"补丁里没脸"是 `patch_no_face`。
+* **`patch_no_face` 要分母。** 只看 `gen_gate_noface > 0` 会把开场那一两次抖动
+  报成"整场都没脸"，所以要求 `gen_calls >= 3` 且占比 > 0.5。
+* **`recheck_failed` 要求 `runs >= 3`。** 刚建会话 1 秒内 `runs=0`，不该被说成
+  "引擎不可用"。
+* 所有值都 fail-soft：字段缺失、类型不对一律按 0 / 空 dict 处理——这段是给人看的
+  说明文字，不能因为一个脏字段把打分回包带崩。
+"""
+
+from __future__ import annotations
+
+#: 对外暴露的七个取值（页面按这个集合写文案，增删都要两边同步）
+REASONS = (
+    "no_frames",
+    "face_too_small",
+    "patch_no_face",
+    "no_result",
+    "too_few_frames",
+    "recheck_failed",
+    "ok",
+)
+
+
+def _int(v) -> int:
+    """把任意快照字段读成非负整数（`None`/字符串/NaN 都当 0）。"""
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return 0
+    return n if n > 0 else 0
+
+
+def _ratio(part: int, whole: int) -> float:
+    return part / whole if whole > 0 else 0.0
+
+
+def reason_of(snap: dict) -> str:
+    """给一份会话快照（`Session.summary()` 或 `_public_session()` 的形状）：返回单值原因。"""
+    if not isinstance(snap, dict):
+        return "no_frames"
+
+    frames = _int(snap.get("face_frames"))
+    if frames <= 0:
+        return "no_frames"
+
+    if _ratio(_int(snap.get("small_face_frames")), frames) > 0.5:
+        return "face_too_small"
+
+    gen_calls = _int(snap.get("gen_calls"))
+    if gen_calls >= 3 and _ratio(_int(snap.get("gen_gate_noface")), gen_calls) > 0.5:
+        return "patch_no_face"
+
+    done = _int(snap.get("faces_done"))
+    if done > 0 and _ratio(_int(snap.get("faces_no_result")), done) > 0.5:
+        return "no_result"
+
+    if done < 3:
+        return "too_few_frames"
+
+    rc = snap.get("recheck")
+    rc = rc if isinstance(rc, dict) else {}
+    if _int(rc.get("runs")) >= 3 and _int(rc.get("ok")) == 0:
+        return "recheck_failed"
+
+    return "ok"
+
+
+def counters_of(snap: dict) -> dict:
+    """页面要能截图的四个计数（2号 17:15 给的形状）。
+
+    `no_result` 用**票数**（`faces_no_result`）而不是比例：现场拍照时 53 这个数字
+    比 0.53 好解释，而且和 `face_frames` 摆在一起能立刻看出"票都白投了"。
+    """
+    if not isinstance(snap, dict):
+        snap = {}
+    return {
+        "face_frames": _int(snap.get("face_frames")),
+        "no_result": _int(snap.get("faces_no_result")),
+        "too_small": _int(snap.get("small_face_frames")),
+        "patch_noface": _int(snap.get("gen_gate_noface")),
+    }

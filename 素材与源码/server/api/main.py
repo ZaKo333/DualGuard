@@ -44,6 +44,7 @@ from server.core.fusion import FusionConfig
 from server.core.liveness import LivenessGate, NullLiveness, RemoteLiveness
 from server.core.recheck import NullRecheck, Rechecker, RemoteRecheck
 from server.core.session import Session
+from server.core.session_reason import reason_of
 from server.core.viewfilter import ViewFilter
 from shared.protocol import PROTOCOL_VERSION, Frame, MsgType, score_message
 
@@ -603,29 +604,11 @@ async def sessions() -> dict:
 def _session_reason(snap: dict) -> str:
     """给这一路会话一个**单值**结论原因，供页面选文案（2号 2026-12-09 16:45）。
 
-    取值按"先卡在哪一步"排序，第一个命中即返回：
-      no_frames → face_too_small → no_result → too_few_frames → recheck_failed → ok
-
-    两个容易读错的地方：
-    - `no_result` 是**复核没拿到结论**（上游 2102/超时），不是"没检测到脸"；
-      2号 16:15 的表把这个键叫 `no_face`，与页面实际用的 `no_result` 是同一件事。
-    - `recheck_failed` 要求 `runs>=3`：刚建会话 1 秒内 `runs=0` 不该被说成"引擎不可用"。
+    2026-12-09 17:45：实现挪进 `server/core/session_reason.py`，因为 `/ws/view` 的
+    `fused` 也要带同一个值（`Session._fused_snapshot` 调 `reason_of`），两处不能各写一套。
+    这里保留函数名，测试与 `_public_session` 继续用它。
     """
-    frames = int(snap.get("face_frames") or 0)
-    if frames <= 0:
-        return "no_frames"
-    if int(snap.get("small_face_frames") or 0) / max(1, frames) > 0.5:
-        return "face_too_small"
-    done = int(snap.get("faces_done") or 0)
-    if done > 0 and int(snap.get("faces_no_result") or 0) / done > 0.5:
-        return "no_result"
-    if done < 3:
-        return "too_few_frames"
-    rc = snap.get("recheck") or {}
-    runs = int(rc.get("runs") or 0)
-    if runs >= 3 and int(rc.get("ok") or 0) == 0:
-        return "recheck_failed"
-    return "ok"
+    return reason_of(snap)
 
 
 def _public_session(ses) -> dict:
@@ -721,6 +704,12 @@ def _record_session_close(ses, sid: str) -> None:
             # 画质分级（5号 2026-12-09 14:11：页面「平均退化帧占比」一直是「—」）
             "grades": _grades_of(snap),
             "degraded_ratio": _degraded_ratio(snap),
+            # 2026-12-09 18:10：会话关掉后仍要能回答"为什么没结论"。
+            # `patch_no_face` 依赖 gen_calls 当分母，所以两个计数一起落。
+            "reason": snap.get("reason"),
+            "gen_calls": int(snap.get("gen_calls") or 0),
+            "gen_gate_noface": int(snap.get("gen_gate_noface") or 0),
+            "patch_px_median": snap.get("patch_px_median"),
         })
     except Exception as e:  # noqa: BLE001
         print(f"[stats] 记账失败（不影响会话收尾）：{type(e).__name__}: {e}")
@@ -911,9 +900,15 @@ async def stats_sessions(limit: int = Query(default=10, ge=1, le=100)) -> dict:
             "first_alarm_ms": r.get("first_alarm_ms"),
             "grades": r.get("grades") or {"0": 0, "1": 0, "2": 0},
             "degraded_ratio": r.get("degraded_ratio"),
+            # 2026-12-09 18:10 起才有（老行是 None，页面按「—」显示）：
+            # reason 是关会话时那一瞬的单值原因，gen_* 是"补丁里有没有脸"的分子分母。
+            "reason": r.get("reason"),
+            "gen_calls": r.get("gen_calls"),
+            "gen_gate_noface": r.get("gen_gate_noface"),
+            "patch_px_median": r.get("patch_px_median"),
         })
     return {"items": items, "total": len(recs),
-            "note": "由 stats_ledger.jsonl 尾部聚合；grades/degraded_ratio 只有 2026-12-09 14:25 之后关闭的会话才有"}
+            "note": "由 stats_ledger.jsonl 尾部聚合；grades/degraded_ratio 只有 2026-12-09 14:25 之后关闭的会话才有，reason/gen_calls/gen_gate_noface/patch_px_median 只有 18:10 之后的有"}
 
 
 @app.get("/api/kb")
