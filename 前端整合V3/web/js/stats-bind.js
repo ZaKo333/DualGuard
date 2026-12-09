@@ -267,6 +267,11 @@
       if (state.timedOut) { state.kind = 'timeout'; state.timedOut = false; }
       else if (!state.kind) { state.kind = 'net'; }
       state.msg = (err && err.message) || String(err);
+      // 失败时脚注不能还留着模板里的「待对接」——接口其实已经接了，是这一次没拿到
+      if (foot) {
+        foot.innerHTML = '<span class="mono">GET /api/stats?range=' + esc(state.range) + ' · 未取到</span>' +
+          '<span>' + esc(RANGE_LABEL[state.range] || state.range) + ' · 恢复后自动重取</span>';
+      }
       render();
     });
   }
