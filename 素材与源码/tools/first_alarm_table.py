@@ -1,0 +1,79 @@
+# -*- coding: utf-8 -*-
+"""首警时间对照表：给定 face_p，告警要等几个批次、几秒。
+
+用途：演示编排要把"录像多长"定下来时，别靠猜。跑这个脚本，拿当前
+`configs/server.yaml` 的 fusion 段与 `interval_s` 现算一遍。
+
+    python tools/first_alarm_table.py
+
+前提与线上一致：
+  - 只有画面一路（`audio_ai_threshold` 现在 1.01，会议链路的人声永远不够门槛
+    ⇒ `Fuser` 走单模态 ×0.9）
+  - 复核间隔 = `interval_s`（现在 6.0 秒一个批次）
+  - 每批喂同一个 `face_p`：即"这段视频一直在播"的最真实场景
+
+要点（2026-12-09 实算，enter_p=0.65 / enter_hits=3 / alpha=0.35 / strong_p=0.93）：
+
+  | face_p | 首警批次 | 秒 |
+  |---|---|---|
+  | ≥ 0.93 | 2 | 12 |
+  | 0.73 ~ 0.92 | 3 | 18 |
+  | ≤ 0.72 | 永不 | — |
+
+  为什么 ≤0.72 永不告警：单模态 fused = 0.9×p，EMA 第一个批次就直接等于它
+  （`ema is None -> fused`，没有从 0.30 慢慢爬这回事），p=0.72 → 0.648，
+  永远差 0.002 到 0.65。
+
+**别再用"从 0.30 起步、每批加一点"的假模型估时长** —— 那样会算出 6~8 批（36~48 秒），
+比真实慢三倍。2026-12-09 我就是这么估错过一次。
+"""
+import os
+import sys
+
+import yaml
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from server.core.fusion import FusionConfig, Fuser  # noqa: E402
+
+
+def _cfg():
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    cfg_all = yaml.safe_load(open(os.path.join(root, "configs", "server.yaml"),
+                                  encoding="utf-8")) or {}
+    fus = cfg_all.get("fusion") or {}
+    iv = float((cfg_all.get("session") or {}).get("interval_s")
+               or (cfg_all.get("client") or {}).get("interval_s") or 6.0)
+    return fus, iv
+
+
+def first_alarm(face_p: float, fus: dict, iv: float, max_batches: int = 40):
+    """返回 (批次, 秒, ema)；永不告警返回 (None, None, 最终 ema)。"""
+    f = Fuser(FusionConfig(**fus))
+    t = 0.0
+    for b in range(1, max_batches + 1):
+        t += iv
+        out, alert = f.update(face_p=face_p, audio_p=None, now=t)
+        if alert:
+            return b, t, out.get("ema")
+    return None, None, f.st.ema
+
+
+def main():
+    fus, iv = _cfg()
+    print(f"fusion      = {fus}")
+    print(f"interval_s  = {iv}")
+    print()
+    print(f"{'face_p':>7} {'批次':>4} {'秒':>6} {'ema@告警':>9}")
+    for i in range(60, 100):
+        p = i / 100.0
+        b, secs, ema = first_alarm(p, fus, iv)
+        if b is None:
+            print(f"{p:7.2f} {'—':>4} {'永不':>6} {ema:9.3f}")
+        else:
+            print(f"{p:7.2f} {b:4d} {secs:6.0f} {ema:9.3f}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
