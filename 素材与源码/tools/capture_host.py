@@ -30,6 +30,13 @@ SRC = HERE.parent                      # 素材与源码
 OUT = SRC / "out"
 OUT.mkdir(exist_ok=True)
 
+# list_windows() 要 `from tools.probe_windows import enum_windows`，
+# 直接 `python tools\capture_host.py` 起时 sys.path[0] 是 tools\ 本身，import 会挂
+# （表现为 /capture/windows 返回 500、页面下拉显示"没有可抓的窗口"）。
+# 这里自己把 素材与源码 塞进 sys.path，不依赖 launcher 传 PYTHONPATH。
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
 # 桌面/任务栏/输入法这类窗口抓了没意义
 SKIP_CLS = {"Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow", "IME"}
 MAX_WINDOWS = 40
@@ -80,6 +87,12 @@ class Capture:
         self.title = ""
         self.started = 0.0
         self.log_path: Path | None = None
+        # 页面里那块「实时画面」到底接上没有：由 capture-preview.js 回报
+        self.preview: dict = {}
+
+    def set_preview(self, info: dict) -> None:
+        with self.lock:
+            self.preview = dict(info or {})
 
     def running(self) -> bool:
         with self.lock:
@@ -99,6 +112,7 @@ class Capture:
             except OSError:
                 tail = []
         d["log_tail"] = tail
+        d["preview"] = dict(self.preview)
         return d
 
     def start(self, hwnd: int, title: str) -> dict:
@@ -223,6 +237,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, CAP.start(hwnd, title))
         elif path == "/capture/stop":
             self._send(200, CAP.stop())
+        elif path == "/capture/preview":
+            # 页面里的「实时画面」接上流之后回报一次；没有它就只能靠肉眼判断
+            CAP.set_preview(body if isinstance(body, dict) else {})
+            self._send(200, {"ok": True})
         else:
             self._send(404, {"ok": False, "error": f"没有 {path}"})
 

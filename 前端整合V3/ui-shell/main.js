@@ -143,7 +143,70 @@ function createWindow() {
   }
 }
 
-app.whenReady().then(createWindow);
+// 页面里的「实时画面」框原本只有一个空的 <video>，没有任何代码给它接流
+// （index.html / monitor.html 里 getUserMedia/getDisplayMedia 只出现在说明文字里）。
+// 这里把 Electron 的取流权限打通：页面调 getDisplayMedia() 时，本回调挑一个窗口源给它。
+// 优先按标题里出现"腾讯会议"挑，其次第一个窗口，最后退到整屏。
+// 想固定抓哪个窗口：set SHENYING_CAPTURE_TITLE=蒸汽机车的快速会议
+const CAPTURE_TITLE = process.env.SHENYING_CAPTURE_TITLE || '';
+let captureMode = process.env.SHENYING_CAPTURE_MODE || 'window';   // window | screen
+function installDisplayMediaHandler() {
+  try {
+    const { desktopCapturer, session, ipcMain } = require('electron');
+    ipcMain.on('win:cap-mode', (_e, mode) => {
+      captureMode = mode === 'screen' ? 'screen' : 'window';
+      console.log('[capture] mode →', captureMode);
+    });
+    session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+      let sources = [];
+      try {
+        sources = await desktopCapturer.getSources({
+          types: ['window', 'screen'],
+          thumbnailSize: { width: 0, height: 0 },
+          fetchWindowIcons: false
+        });
+      } catch (e) {
+        sources = [];
+      }
+      const byTitle = (list, needle) => list.find(
+        (s) => needle && (s.name || '').includes(needle));
+      let pick;
+      if (captureMode === 'screen') {
+        pick = sources.find((s) => s.id && s.id.startsWith('screen:')) || sources[0];
+      } else {
+        pick =
+          byTitle(sources, CAPTURE_TITLE) ||
+          byTitle(sources, '腾讯会议') ||
+          sources.find((s) => /wemeet|腾讯会议/i.test(s.name || '')) ||
+          sources.find((s) => s.id && s.id.startsWith('window:')) ||
+          sources[0];
+      }
+      console.log('[capture] pick', captureMode, pick && pick.id, pick && pick.name);
+      if (!pick) { callback({}); return; }
+      callback({ video: pick });
+    }, { useSystemPicker: false });
+  } catch (e) {
+    // 老版本 Electron 没有这个 API：页面那边会一直是"画面未接入"，但不影响其它功能
+    console.warn('[capture] setDisplayMediaRequestHandler 不可用:', e && e.message);
+  }
+}
+
+app.whenReady().then(() => {
+  installDisplayMediaHandler();
+  createWindow();
+  // 渲染进程的 console 默认只进 DevTools，排"画面接不上"这类问题时看不见。
+  // 这里转发到主进程 stdout，起壳时重定向到文件就能查。
+  try {
+    if (win && win.webContents) {
+      win.webContents.on('console-message', (_e, level, message, line, sourceId) => {
+        console.log(`[renderer:${level}] ${message} (${sourceId || ''}:${line || 0})`);
+      });
+      win.webContents.on('did-fail-load', (_e, code, desc) => {
+        console.log(`[shell] did-fail-load ${code} ${desc}`);
+      });
+    }
+  } catch (e) {}
+});
 const { ipcMain } = require('electron');
 ipcMain.on('win:minimize', () => win && win.minimize());
 let prevBounds = null;
