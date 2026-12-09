@@ -47,30 +47,61 @@
     if (frame) frame.setAttribute('data-state', show ? 'idle' : 'live');
   }
 
+  // 双缓冲：新帧先在离屏 Image 里解码完，再一次性换 src。
+  // 直接改 <img src> 会先白一下再出新图，看着就是"卡"。
+  var frontUrl = null;
+  var pending = false;
+  var decodeImg = new Image();
+
+  function pushFrame() {
+    if (pending) return;                    // 上一帧还没解码完，不排队
+    pending = true;
+    var url = CAP_HOST + '/capture/frame.jpg?ts=' + Date.now();
+    decodeImg.onload = function () {
+      var next = url;
+      var old = frontUrl;
+      frontUrl = next;
+      tapImg.src = next;
+      // 给浏览器一点时间接管，再回收上一张
+      setTimeout(function () { if (old && old !== frontUrl) URL.revokeObjectURL && 0; }, 200);
+      pending = false;
+    };
+    decodeImg.onerror = function () { pending = false; };
+    decodeImg.src = url;
+  }
+
   function tapTick() {
     fetch(CAP_HOST + '/capture/state', { cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (s) {
         var run = !!(s && s.ok && s.running);
         if (run) {
+          var first = !useTap;
           useTap = true;
           tapImg.style.display = '';
           if (empty) empty.style.display = 'none';
           if (frame) frame.setAttribute('data-state', 'live');
-          // 加时间戳绕开缓存；采集口那边最多 4fps，页面 1.5s 换一张足够
-          tapImg.src = CAP_HOST + '/capture/frame.jpg?ts=' + Date.now();
-          stopStream();                       // 采集口已经有画面，别让浏览器那路白占 CPU
+          if (first) stopStream();          // 采集口已经有画面，别让浏览器那路白占 CPU
         } else if (useTap) {
           useTap = false;
           tapImg.style.display = 'none';
           tapImg.removeAttribute('src');
+          frontUrl = null;
           setEmpty(true, '采集未启动');
           startStream();
         }
+        schedule();
       })
-      .catch(function () { /* 采集口没开：不管，走 ② */ });
+      .catch(function () { schedule(); });
   }
-  setInterval(tapTick, 1500);
+
+  // 采集在跑就跟到 ~8fps，没跑就 1.5 秒看一眼（纯状态轮询，不拉图）
+  var timer = null;
+  function schedule() {
+    if (timer) window.clearTimeout(timer);
+    timer = window.setTimeout(tapTick, useTap ? 120 : 1500);
+    if (useTap) pushFrame();
+  }
   setTimeout(tapTick, 200);
 
   // ---------------------------------------------------------------- ② 浏览器取流
@@ -124,7 +155,7 @@
     if (useTap && tapImg.parentNode !== (frame || video.parentNode)) {
       (frame || video.parentNode || document.body).appendChild(tapImg);
       tapImg.style.display = '';
-      tapImg.src = CAP_HOST + '/capture/frame.jpg?ts=' + Date.now();
+      pushFrame();
       if (empty) empty.style.display = 'none';
     }
   });

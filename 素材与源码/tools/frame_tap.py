@@ -6,7 +6,7 @@ r"""把"被采集的那个窗口"的最新一帧写成一个 JPEG 文件，给�
   2. capture_host 停采集时本来就靠 taskkill 杀子进程，这是验证过不会连带自己的做法。
 
 用法（由 capture_host.py 拉起，一般不手敲）：
-    python tools\frame_tap.py --hwnd 463686 --out out\tap.jpg --fps 4 --max-w 960
+    python tools\frame_tap.py --hwnd 463686 --out out\tap.jpg --fps 10 --max-w 960
 
 约定：先把 JPEG 写到 <out>.tmp 再 os.replace 成 <out>，读的一方永远读不到半张图。
 """
@@ -26,9 +26,9 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hwnd", type=int, required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--fps", type=float, default=4.0)
+    ap.add_argument("--fps", type=float, default=10.0)
     ap.add_argument("--max-w", type=int, default=960)
-    ap.add_argument("--quality", type=int, default=75)
+    ap.add_argument("--quality", type=int, default=70)
     args = ap.parse_args()
 
     out = Path(args.out)
