@@ -1377,17 +1377,25 @@ function insufficientReason(frame, summary) {
     // 后端已经给出结构化原因：只做翻译，不再自己猜。
     // 枚举以 1号 17:16 那封为准：no_frames / face_too_small / no_result /
     // too_few_frames / recheck_failed / ok，另有 patch_no_face（框选/采集错位）。
+    // 2号 17:31 定：2102 不新增枚举，靠 fused.counters.no_face_upstream 分文案。
+    const cnt = m.counters && typeof m.counters === 'object' ? m.counters : {};
+    const nfu = n(cnt.no_face_upstream);
+    const cntNr = n(cnt.no_result);
+    const noResultBase = cntNr !== null ? cntNr : nr;
+    const noResultText = noResultBase !== null && nfu !== null && nfu > noResultBase * 0.5
+      ? `这一段人脸复核大多没拿到结论 —— 上游没在补丁里检到脸（${nfu} 次），把脸摆正或重开采集。`
+      : `这一段人脸复核大多没拿到结论 —— 上游拒收 / 超时${noResultBase !== null ? `（无结论 ${noResultBase} 帧）` : ''}，等下一轮。`;
     const map = {
       no_frames: '还没有收到画面帧 —— 采集端没连上只读通道。',
       face_too_small: `已接入画面，但人脸太小${patch !== null ? `（补丁中位数 ${patch} 像素）` : ''}，整段被判降级。把会议窗口放大，或让人靠近镜头 —— 目标是人脸短边 ≥139 像素（补丁 ≥200 像素）才判得动，≥208 像素才是满档。`,
-      no_result: '上游这段没给结论（多半是上游没检到人脸，或拒收 / 超时，无结论率过半），当前不给判定。',
+      no_result: noResultText,
       too_few_frames: '刚开会话，有效帧还不够 3 帧，正在累计。',
       recheck_failed: '复核服务连不上（有调用但一次都没成功），本帧只走本地判据。',
       patch_no_face: '判定头连续在补丁里检不到脸（不是上游 2102）—— 多半是框选错位或手挡住脸，这一段不计入判定。',
       // 旧口径/兜底，保留以免历史会话读着是空白
       // 1号 17:5x 明确：后端不发 no_face，上游 2102 走 no_result；
       // 真正的「补丁里没脸」是 patch_no_face。所以这里只做别名。
-      no_face: '上游这段没给结论（多半是上游没检到人脸，或拒收 / 超时，无结论率过半），当前不给判定。',
+      no_face: noResultText,
       no_usable_score: '已接入画面，但这一帧两路都没给出可用分数，暂不下结论。',
       degraded: `已接入画面，本段 ${deg !== null ? Math.round(deg * 100) + '% ' : ''}的帧被降级（画质/尺寸不足），结论仅供参考。`,
       recheck_unavailable: '复核服务暂不可用，本帧只走本地判据。',
@@ -1624,6 +1632,14 @@ function renderLive() {
     }
     if (fused.static_suspect) {
       chips.push({ text: 'L2 静止/翻拍证据', tone: 'orange', title: String(fused.static_suspect) });
+    }
+    // 2号 17:31：2102 不进枚举，用计数器说人话（fused.counters 每帧都带）
+    const fc = fused.counters && typeof fused.counters === 'object' ? fused.counters : null;
+    if (fc) {
+      const nfu = isNum(fc.no_face_upstream) ? Number(fc.no_face_upstream) : null;
+      if (nfu) chips.push({ text: `上游没脸 ${nfu}`, tone: 'warning', title: '上游 2102「未检测到人脸」的次数（counters.no_face_upstream）；和「补丁没脸」不是一回事' });
+      const pn = isNum(fc.patch_noface) ? Number(fc.patch_noface) : null;
+      if (pn) chips.push({ text: `补丁没脸 ${pn}`, tone: 'warning', title: '判定头连续在补丁里检不到脸（counters.patch_noface）' });
     }
     const noteParts = [];
     if (fused.note && !subFromSession) noteParts.push(fused.note);
@@ -6670,6 +6686,8 @@ window.SV02 = {
   get config() { return cfg; },
   setRoute,
   refreshAll,
+  // 纯函数，不碰状态：给 4号 造 2102 时直接喂 counters 验文案，不用真的让上游拒收
+  insufficientReason,
   refreshSessions,
   setDemo,
   demoJumpTo,
