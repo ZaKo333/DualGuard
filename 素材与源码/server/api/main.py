@@ -747,6 +747,11 @@ def _record_session_close(ses, sid: str) -> None:
             # 4号 17:34 按 2号 18:05 契约要的第五个计数：上游 2102 次数。
             # 与 `gen_gate_noface` 分开落盘，复盘时才分得清"上游找不到脸"和"我们自检找不到脸"。
             "no_face_upstream": int((snap.get("recheck") or {}).get("no_face_2102") or 0),
+            # 5号 17:52：历史抽屉里也要能看"上游没脸 N"，而且 `no_result` 要能分出
+            # "2102 占多数"还是"超时占多数"。行级已经单列了 `no_face_upstream`，
+            # 这里再把实时那张卡用的 counters 整组落盘（五个整数，几十字节），
+            # 让历史的显示与实时判定卡**同源**，不用前端再拼。
+            "counters": counters_of(snap),
         })
     except Exception as e:  # noqa: BLE001
         print(f"[stats] 记账失败（不影响会话收尾）：{type(e).__name__}: {e}")
@@ -950,9 +955,12 @@ async def stats_sessions(limit: int = Query(default=10, ge=1, le=100)) -> dict:
             "gen_gate_noface": r.get("gen_gate_noface"),
             "patch_px_median": r.get("patch_px_median"),
             "no_face_upstream": r.get("no_face_upstream"),
+            # 5号 17:52：历史抽屉与实时判定卡用同一组计数，前端不用自己拼。
+            # 老行没有这个键 → None，前端按「—」显示。
+            "counters": r.get("counters"),
         })
     return {"items": items, "total": len(recs),
-            "note": "由 stats_ledger.jsonl 尾部聚合；grades/degraded_ratio 只有 2026-12-09 14:25 之后关闭的会话才有，reason/gen_calls/gen_gate_noface/patch_px_median 只有 17:15 之后的有，no_face_upstream 只有 17:40 之后的有，heavy_ratio/mild_ratio 只有 17:55 之后的有"}
+            "note": "由 stats_ledger.jsonl 尾部聚合；grades/degraded_ratio 只有 2026-12-09 14:25 之后关闭的会话才有，reason/gen_calls/gen_gate_noface/patch_px_median 只有 17:15 之后的有，no_face_upstream 只有 17:40 之后的有，heavy_ratio/mild_ratio 只有 17:55 之后的有，counters 只有 18:00 之后的有"}
 
 
 @app.get("/api/kb")
