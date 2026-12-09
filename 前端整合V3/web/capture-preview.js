@@ -130,5 +130,41 @@
   });
   mo.observe(document.body, { childList: true, subtree: true });
 
+
+  // ---- 让页面上的"检测状态"与真实链路一致 -------------------------------
+  // 「开始检测」走页面的 DET 通道，CAPTURE 走 capture_host + 采集端，是两条
+  // 独立的送帧路。只跑 CAPTURE 时 DET 从未启动，底部会一直挂着「检测未启动」，
+  // 而右边判定卡明明已经在出结论 —— 现场一定被问住。
+  function capRunning() {
+    if (typeof window.__capRunning === 'boolean') return window.__capRunning;
+    return false;
+  }
+  setInterval(function () {
+    var el = document.getElementById('detectState');
+    if (!el) return;
+    if (capRunning()) {
+      var txt = '采集中 · 服务端实时判定中（画面走 CAPTURE 这条链，本机回环上行）';
+      if (el.textContent !== txt) {
+        el.textContent = txt;
+        el.dataset.tone = 'ok';
+      }
+    } else if (/画面走 CAPTURE/.test(el.textContent || '')) {
+      el.textContent = '检测未启动 · 点「开始检测」把当前画面送服务端实时判定';
+      el.dataset.tone = '';
+    }
+  }, 1200);
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest('#btnDetect') : null;
+    if (!btn || !capRunning()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var el = document.getElementById('detectState');
+    if (el) {
+      el.textContent = '已经在采集中 —— 这条链自己把帧送到服务端，不用再点「开始检测」';
+      el.dataset.tone = 'warn';
+    }
+  }, true);
+
   window.__capPreview = { refresh: tapTick, get usingTap() { return useTap; } };
 })();

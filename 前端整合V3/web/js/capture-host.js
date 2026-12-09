@@ -70,6 +70,10 @@
   }
 
   function setState(running, label, color) {
+    // 把真实状态挂到 window 上：页面自己的「检测未启动」文案、以及别的脚本
+    // 都靠它判断这条链在不在跑，避免再用正则去猜状态条的文字。
+    window.__capRunning = !!running;
+    window.__capLabel = label || '';
     if (!dot || !txt) return;
     dot.style.background = color;
     txt.textContent = label;
