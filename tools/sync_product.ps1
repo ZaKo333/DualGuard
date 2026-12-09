@@ -44,9 +44,11 @@ $excludeDirs = @(
     'out'                   # 运行日志与临时导出
     '素材与源码\build'
     '素材与源码\dist\ShenYingGuard'   # 旧采集端界面，产品只留采集控制口
+    # 注意：`前端整合V3\ui-shell\node_modules`（280MB）**不能排**，产品包里的 Electron 就在这里面，
+    # 排除掉壳就起不来了（launch_all.py:410 与 ball_state_host.py:60 都指向它）。
     '前端整合V3\node_modules'
-    '前端整合V3\ui-shell\node_modules'
-    '前端整合V3\desktop-pet\dist'
+    '前端整合V3\desktop-pet'            # 548.9MB，11-23 起停用（36 号文档），全仓无代码引用
+    '前端整合V3\ui-shell\dist'          # 267.9MB，12-07 打的包 resources\app 没有 web\，跑起来白屏
 )
 
 # 这些文件不进产品包
@@ -115,6 +117,19 @@ if (Test-Path $stale) {
     Write-Host ("[收尾] 已删产品包里的旧采集端 dist\ShenYingGuard（{0} MB）" -f $mb)
 } else {
     Write-Host "[收尾] 产品包里没有 dist\ShenYingGuard（正常）"
+}
+
+# 同样道理：这两块在新排除表里，但产品包里已有的不会自己消失。
+#   desktop-pet      548.9 MB —— 36 号文档写明 11-23 已停用（改用 悬浮球_定版），全仓无代码引用
+#   ui-shell\dist    267.9 MB —— 12-07 打的 Electron 包，resources\app 里没有 web\，跑起来是白屏
+foreach ($rel in @('前端整合V3\desktop-pet', '前端整合V3\ui-shell\dist')) {
+    $path = Join-Path $Destination $rel
+    if (Test-Path $path) {
+        $mb = [math]::Round((Get-ChildItem $path -Recurse -File -Force -ErrorAction SilentlyContinue |
+                             Measure-Object Length -Sum).Sum / 1MB, 1)
+        Remove-Item $path -Recurse -Force
+        Write-Host ("[收尾] 已删产品包里的 {0}（{1} MB）" -f $rel, $mb)
+    }
 }
 
 foreach ($rel in @('素材与源码\dist\DualGuard.exe', '素材与源码\dist\ShenYingServer\ShenYingServer.exe')) {
