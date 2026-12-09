@@ -1362,8 +1362,8 @@ function insufficientReason(frame, summary) {
     // 后端已经给出结构化原因：只做翻译，不再自己猜
     const map = {
       no_frames: '还没有收到画面帧 —— 采集端没连上只读通道。',
-      face_too_small: `已接入画面，但人脸太小${patch !== null ? `（补丁中位数 ${patch} 像素）` : ''}，整段被判降级。请把会议窗口放大，或让人靠近镜头。`,
-      no_face: '已接入画面，但画面里没有稳定找到人脸。',
+      face_too_small: `已接入画面，但人脸太小${patch !== null ? `（补丁中位数 ${patch} 像素）` : ''}，整段被判降级。把会议窗口放大，或让人靠近镜头 —— 目标是人脸短边 ≥139 像素（补丁 ≥200 像素）才判得动，≥208 像素才是满档。`,
+      no_face: '已接入画面，但这一段人脸复核大多没拿到结论（无结论率过半），当前不给判定。',
       degraded: `已接入画面，本段 ${deg !== null ? Math.round(deg * 100) + '% ' : ''}的帧被降级（画质/尺寸不足），结论仅供参考。`,
       recheck_unavailable: '复核服务暂不可用，本帧只走本地判据。',
       // 服务端 fusion.py 在"收到帧、但两路都没给出可用分数"时用的原因码
@@ -1377,10 +1377,10 @@ function insufficientReason(frame, summary) {
   if (sf !== null && ff) {
     const ratio = sf / ff;
     if (ratio > 0.5) {
-      return `已接入画面，但人脸太小${patch !== null ? `（补丁中位数 ${patch} 像素，${Math.round(ratio * 100)}% 的帧被判过小）` : `（${Math.round(ratio * 100)}% 的帧被判过小）`}。请把会议窗口放大，或让人靠近镜头。`;
+      return `已接入画面，但人脸太小${patch !== null ? `（补丁中位数 ${patch} 像素，${Math.round(ratio * 100)}% 的帧被判过小）` : `（${Math.round(ratio * 100)}% 的帧被判过小）`}。把会议窗口放大，或让人靠近镜头 —— 目标是人脸短边 ≥139 像素（补丁 ≥200 像素）才判得动，≥208 像素才是满档。`;
     }
   }
-  if (nr !== null && fd && nr / fd > 0.5) return '已接入画面，但画面里没有稳定找到人脸。';
+  if (nr !== null && fd && nr / fd > 0.5) return '已接入画面，但这一段人脸复核大多没拿到结论（无结论率过半），当前不给判定。';
   if (deg !== null && deg > 0.8) return `已接入画面，本段 ${Math.round(deg * 100)}% 的帧被降级（画质/尺寸不足），结论仅供参考。`;
   if (rkRuns && rkOk !== null && rkOk / rkRuns < 0.5) {
     return `复核服务异常：${rkRuns} 次复核只有 ${rkOk} 次成功，本帧只走本地判据。`;
@@ -1435,8 +1435,13 @@ function verdictSid() {
   let bestScore = -1;
   cands.forEach((sid) => {
     const sum = findSummary(sid);
-    const ff = Number(sum?.face_frames) || 0;
-    const fused = S.frames.get(sid)?.fused || null;
+    const frameObj = S.frames.get(sid);
+    // 1号 会在每帧里补 face_frames；有就用帧上的，没有退回会话统计
+    const ff = Number(
+      (frameObj && frameObj.face_frames != null ? frameObj.face_frames : null) ??
+      (sum ? sum.face_frames : 0)
+    ) || 0;
+    const fused = frameObj?.fused || null;
     let score = 0;
     if (ff > 0) score += 4;
     if (fused) score += 2;
