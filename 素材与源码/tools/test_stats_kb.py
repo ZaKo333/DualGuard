@@ -132,6 +132,45 @@ def test_stats_shape() -> None:
         check(s2["by_day"][0]["sessions"] == 4, "by_day 同样只算判定过的")
         check(sum(s2["by_level"].values()) == 4, "by_level 合计仍 4")
 
+    print("\n[3b] 画质分级：退化占比（5号 要的「平均退化帧占比」KPI）")
+    # 两场有画质、一场老行没有 → 平均只对**有值**的求，老行按缺失处理不当 0
+    with TmpLedger() as t:
+        now = time.time()
+        rows = [
+            {"ts": now, "level": "grey", "grades": {"0": 10, "1": 6, "2": 4},
+             "face_frames": 20, "degraded_ratio": 0.5},
+            {"ts": now, "level": "normal", "grades": {"0": 30, "1": 0, "2": 0},
+             "face_frames": 30, "degraded_ratio": 0.0},
+            {"ts": now, "level": "high", "face_frames": 5},
+            {"ts": now, "level": None, "grades": {"0": 1, "1": 1, "2": 0},
+             "face_frames": 2, "degraded_ratio": 0.5},
+        ]
+        (t.dir / "stats_ledger.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        s3 = asyncio.run(api.stats(range="week"))
+        check(abs(s3["totals"]["degraded_ratio"] - 0.25) < 1e-9,
+              f"平均退化占比=(0.5+0.0)/2=0.25（实际 {s3['totals']['degraded_ratio']}）")
+        check(s3["totals"]["face_frames"] == 55, f"总帧数只算判定过的（20+30+5=55，实际 {s3['totals']['face_frames']}）")
+        check(s3["totals"]["sessions"] == 3, "未判定那场不进分母（含画质也不算）")
+
+    # 会话里没有帧 → degraded_ratio None（页面显示「—」，不是 0）
+    check(api._degraded_ratio({"grades": {"0": 0, "1": 0, "2": 0}}) is None, "零帧 → None")
+    check(api._degraded_ratio({}) is None, "没有 grades → None")
+    check(abs(api._degraded_ratio({"grades": {1: 3, 2: 1}}) - 1.0) < 1e-9, "整型键也认，1/2 档算退化")
+    check(api._grades_of({"grades": {"0": 2, "1": 3}}) == {"0": 2, "1": 3, "2": 0}, "缺档补 0")
+
+    # /api/stats/sessions 透传
+    with TmpLedger() as t:
+        now = time.time()
+        (t.dir / "stats_ledger.jsonl").write_text(json.dumps(
+            {"ts": now, "sid": "x", "level": "grey", "grades": {"0": 1, "1": 1, "2": 2},
+             "degraded_ratio": 0.75}) + "\n", encoding="utf-8")
+        got = asyncio.run(api.stats_sessions(limit=5))
+        it = got["items"][0]
+        check(it["degraded_ratio"] == 0.75, "sessions 行带退化占比")
+        check(it["grades"] == {"0": 1, "1": 1, "2": 2}, "sessions 行带三档计数")
+        check("first_frame_high_ms" not in it, "仍然不泄露帧级首警")
+
         empty = asyncio.run(api.stats(range="week")) if False else None
     # 空账本
     with TmpLedger():

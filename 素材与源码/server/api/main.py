@@ -614,6 +614,35 @@ def _level_of(text: str | None) -> dict:
     return out
 
 
+def _grades_of(snap: dict) -> dict:
+    """把 summary() 的 grades 规整成 {"0":n,"1":n,"2":n}。
+
+    json 只认字符串键，直接 dict(grades) 会写成 {0:..}（读回来是 "0"，写的时候看着
+    像没问题）；这里统一成字符串，读侧不用猜。缺失/异常一律补 0，方便页面直接相加。
+    """
+    out = {"0": 0, "1": 0, "2": 0}
+    try:
+        raw = snap.get("grades") or {}
+        for k in ("0", "1", "2", 0, 1, 2):
+            if k in raw:
+                out[str(k)] = int(raw[k] or 0)
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _degraded_ratio(snap: dict) -> float | None:
+    """退化帧占比 =（1 档 + 2 档）/ 总帧。没有帧时返回 None（页面显示「—」，不写 0）。
+
+    「退化」沿用 server/core/degradation.py 的三档定义：0 清晰、1 轻糊、2 重糊。
+    """
+    g = _grades_of(snap)
+    total = sum(g.values())
+    if total <= 0:
+        return None
+    return round((g["1"] + g["2"]) / total, 3)
+
+
 def _record_session_close(ses, sid: str) -> None:
     """会话关闭时往账本写一行（只写账本，不攒内存计数）。失败不能影响收尾。"""
     try:
@@ -630,6 +659,9 @@ def _record_session_close(ses, sid: str) -> None:
             # 会话内打点（2号 18:40）：没告警过就是 None，不写 0
             "first_alarm_ms": snap.get("first_alarm_ms"),
             "first_frame_high_ms": snap.get("first_frame_high_ms"),
+            # 画质分级（5号 2026-12-09 14:11：页面「平均退化帧占比」一直是「—」）
+            "grades": _grades_of(snap),
+            "degraded_ratio": _degraded_ratio(snap),
         })
     except Exception as e:  # noqa: BLE001
         print(f"[stats] 记账失败（不影响会话收尾）：{type(e).__name__}: {e}")
@@ -770,6 +802,12 @@ async def stats(range: str = Query(default="week")) -> dict:
             "sessions": sessions,
             "ai_hits": ai_hits,
             "hit_rate": round(ai_hits / sessions, 3) if sessions else None,
+            # 5号 2026-12-09 14:11：「平均退化帧占比」KPI 一直空，账本这行原本没存画质分级。
+            # 只对**有值**的场次求平均（老行没有 grades，不能按 0 算，否则平均数被拉低）。
+            "degraded_ratio": (round(sum(dr) / len(dr), 3) if (dr := [
+                r["degraded_ratio"] for r in judged
+                if isinstance(r.get("degraded_ratio"), (int, float))]) else None),
+            "face_frames": sum(int(r.get("face_frames") or 0) for r in judged),
         },
         "first_alarm_ms": {
             "p50": _pct(firsts, 0.50),
@@ -812,8 +850,11 @@ async def stats_sessions(limit: int = Query(default=10, ge=1, le=100)) -> dict:
             "face_frames": r.get("face_frames"),
             "generated": r.get("generated"),
             "first_alarm_ms": r.get("first_alarm_ms"),
+            "grades": r.get("grades") or {"0": 0, "1": 0, "2": 0},
+            "degraded_ratio": r.get("degraded_ratio"),
         })
-    return {"items": items, "total": len(recs), "note": "由 stats_ledger.jsonl 尾部聚合"}
+    return {"items": items, "total": len(recs),
+            "note": "由 stats_ledger.jsonl 尾部聚合；grades/degraded_ratio 只有 2026-12-09 14:25 之后关闭的会话才有"}
 
 
 @app.get("/api/kb")
