@@ -485,6 +485,13 @@ function ledgerToRecent(it) {
     // 1号 17:16：看板只显示 heavy_ratio（grade2 占比），degraded_ratio 留给旧代码。
     // 账本里目前没这个键，就用 grades 现算；算不出来保持 null。
     heavy_ratio: heavyFromGrades(it.grades, it.heavy_ratio),
+    // 1号 17:5x 起账本带 reason / gen_calls / gen_gate_noface / patch_px_median /
+    // no_face_upstream —— 抽屉里的「为什么是这个结论」全靠这几个，别在这里丢掉。
+    reason: it.reason || null,
+    gen_calls: it.gen_calls == null ? null : Number(it.gen_calls),
+    gen_gate_noface: it.gen_gate_noface == null ? null : Number(it.gen_gate_noface),
+    patch_px_median: it.patch_px_median == null ? null : Number(it.patch_px_median),
+    no_face_upstream: it.no_face_upstream == null ? null : Number(it.no_face_upstream),
     from_ledger: true
   };
 }
@@ -2658,9 +2665,21 @@ function detailCell(label, value, dash = false) {
   return `<div class="detail-cell"><span>${esc(label)}</span><strong class="${dash ? 'is-dash' : ''}">${esc(value)}</strong></div>`;
 }
 
-function openSessionDrawer(sid) {
+function openSessionDrawer(sid, _hydrated) {
   const s = findSummary(sid);
   if (!s) { toast('没有这个会话的统计', 'warn'); return; }
+  // /api/sessions 的 recent 行进进程内摘要，带 reason 但不带 no_face_upstream
+  // 这些账本字段。抽屉要用它们，就按需补一次账本（只有打开抽屉才请求，不跟着轮询）。
+  if (!_hydrated && s.no_face_upstream == null) {
+    getJSONRetry('/api/stats/sessions?limit=10', 8000, 1).then(({ data }) => {
+      const it = ((data && data.items) || []).find((x) => x && x.sid === sid);
+      if (!it) return;
+      const led = ledgerToRecent(it);
+      if (!led) return;
+      Object.keys(led).forEach((k) => { if (s[k] == null || k === 'reason') s[k] = led[k]; });
+      openSessionDrawer(sid, true);
+    }).catch(() => { /* 补不到就按现有字段显示，不弹错 */ });
+  }
   S.sessionJson = s;
   const live = S.sessions.live.some((x) => x.sid === sid);
   const grades = s.grades || {};
@@ -2693,6 +2712,7 @@ function openSessionDrawer(sid) {
     ['gen_calls', '判定头调用', fmtInt(s.gen_calls)],
     ['gen_gate_noface', '补丁无脸次数', fmtInt(s.gen_gate_noface)],
     ['patch_px_median', '补丁中位边长', s.patch_px_median == null ? DASH : `${fmtInt(s.patch_px_median)} px`],
+    ['no_face_upstream', '上游没脸（2102）', fmtInt(s.no_face_upstream)],
   ];
 
   // 1号 17:5x 起把 reason 落进账本，这里给一句话解释「为什么是这条结论」，
@@ -2707,11 +2727,16 @@ function openSessionDrawer(sid) {
     ok: '正常出结论',
   };
   const reason = s.reason || null;
+  const nfuRow = s.no_face_upstream;
+  // no_result 是个抽屉：账本里现在带了 no_face_upstream，历史行也能说清是「2102 占多数」还是「超时占多数」
+  const reasonHint = reason === 'no_result' && isNum(nfuRow) && Number(nfuRow) > 0
+    ? `<div class="cell-mute">其中上游 2102「未检测到人脸」${fmtInt(nfuRow)} 次${isNum(s.faces_no_result) ? `，无结论调用 ${fmtInt(s.faces_no_result)} 次` : ''} —— 多数是没人脸，不是超时。</div>`
+    : '';
   const reasonBlock = reason
     ? `<div class="reason-line">
          <span class="badge ${reason === 'ok' ? 'badge-safe' : 'badge-warn'}">${esc(reason)}</span>
          <b>${esc(REASON_LABEL[reason] || reason)}</b>
-       </div>`
+       </div>${reasonHint}`
     : '<div class="cell-mute">这条会话没有 reason（18:10 之前关闭的老行）。</div>';
 
   const recheckObj = s.recheck && typeof s.recheck === 'object' ? s.recheck : null;
