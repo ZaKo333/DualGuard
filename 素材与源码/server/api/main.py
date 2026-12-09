@@ -584,19 +584,31 @@ def _public_session(ses) -> dict:
 # 进程重启即归零——所以返回里带 `since`，页面写「自服务启动以来」就不会说假话。
 # 不落盘是有意的：这是演示指标，不是账本；要 7 天趋势得另开账本（见 doc 46 的"未做"）。
 def _level_of(text: str | None) -> dict:
-    """从一条 score 回包里取 level / p / generated_alert。坏数据一律当空。"""
+    """从一条 score 回包里取 level / p / generated_alert。坏数据一律当空。
+
+    2026-12-09 14:05 修：原来只读**顶层** `level`/`p`，而 score 回包把它们放在
+    `fused` 里面（`{"seq":…, "fused":{"level":"high","ema":0.83,…}}`），于是账本里
+    每一行都是 `level=null / p=null`——连"确实告了警"的那几场也是 null
+    （`first_alarm_ms=16375` 与 `level=null` 并存，就是这里的证据）。
+    现在优先读 `fused`，读不到再退回顶层（兼容老格式）。
+    `fused` 里的伪造概率叫 `ema`（指数平滑值），对外口径就是"平滑伪造概率"，故映射成 `p`。
+    """
     try:
         d = json.loads(text or "{}")
     except Exception:  # noqa: BLE001
         return {}
     if not isinstance(d, dict):
         return {}
+    fused = d.get("fused")
+    src = fused if isinstance(fused, dict) and fused else d
     out: dict = {}
-    if "level" in d:
-        out["level"] = d.get("level")
-    if "p" in d:
-        out["p"] = d.get("p")
-    ga = d.get("generated_alert")
+    if "level" in src:
+        out["level"] = src.get("level")
+    if "p" in src:
+        out["p"] = src.get("p")
+    elif "ema" in src:
+        out["p"] = src.get("ema")
+    ga = src.get("generated_alert") or d.get("generated_alert")
     if isinstance(ga, dict):
         out["generated"] = ga.get("score")
     return out
