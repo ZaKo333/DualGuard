@@ -274,6 +274,9 @@
       tip: '页面不参与阈值判定；点「开始检测」才把当前帧上行给服务端，平时帧不出机器。判定疑似 AI 合成后自动触发下方活体核验。'
     },
     monStats: {
+      // monitor.html 里叫「检测统计数据」，外壳里短一点更稳；标题也走 COPY，
+      // 否则每次重建模板都会被冲回长名字（2026-12-09 踩过两次）。
+      title: '检测统计',
       sub: '只读 /api/stats 的账本聚合。',
       tip: '口径由后端定：对外只算 3 票确认后的 high；首警时延 first_alarm_ms 没有样本时显示「—」，页面不填 0、也不给演示数字。'
     },
@@ -282,6 +285,7 @@
       tip: '来自 /api/sessions.recent，只有统计量，不含逐帧分数；连帧曲线要读实时流 /ws/view。'
     },
     monQa: {
+      title: '防骗知识问答',
       sub: '本地知识库检索 + 本地模型作答。',
       tip: '本地 4227 张卡（215 知识卡 + 12 种子卡 + 4000 扩展卡 + 52 条法规原文），每条回答标出处，并给出一键填入的相关搜索。'
     }
@@ -297,6 +301,13 @@
     Object.keys(COPY).forEach(function (id) {
       var host = document.getElementById(id);
       if (!host) return;
+      // 标题也归 COPY 管：模板是从 monitor.html 生成的，重建会把人工改过的
+      // 标题冲回去（「检测统计数据」/「防骗卫士 · 防骗知识问答」）。
+      var ttl = host.querySelector('.view-title');
+      if (ttl && COPY[id].title && ttl.getAttribute('data-polished') !== '1') {
+        ttl.textContent = COPY[id].title;
+        ttl.setAttribute('data-polished', '1');
+      }
       var sub = host.querySelector('.view-sub');
       if (!sub || sub.getAttribute('data-polished') === '1') return;
       sub.setAttribute('data-polished', '1');
