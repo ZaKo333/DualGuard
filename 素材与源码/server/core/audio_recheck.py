@@ -134,6 +134,11 @@ class AudioRecheckStats:
     p50_ms: float = 0.0
     _lat: list = field(default_factory=list)
 
+    # 口径（2号 2026-12-09 17:31 要求写清，字段名不改）：
+    # `latency_ms` 只包 `_post()` 那一次 HTTP 调用（`t0` 紧贴请求发出），
+    # **不含**攒窗（`window_s`）与排队等上游的时间。所以：
+    #   - 3号 空载测到 26ms、线上 p50 3754ms，差的是"同一进程里 cascade 复核在排队"；
+    #   - 这个数**不能**当"端到端语音延迟"用，端到端要另算 攒窗 + 排队 + 推理。
     def push(self, ms: float) -> None:
         self._lat.append(float(ms))
         self._lat = self._lat[-40:]

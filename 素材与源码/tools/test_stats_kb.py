@@ -138,18 +138,20 @@ def test_stats_shape() -> None:
         now = time.time()
         rows = [
             {"ts": now, "level": "grey", "grades": {"0": 10, "1": 6, "2": 4},
-             "face_frames": 20, "degraded_ratio": 0.5},
+             "face_frames": 20, "degraded_ratio": 0.5, "heavy_ratio": 0.2, "mild_ratio": 0.3},
             {"ts": now, "level": "normal", "grades": {"0": 30, "1": 0, "2": 0},
-             "face_frames": 30, "degraded_ratio": 0.0},
+             "face_frames": 30, "degraded_ratio": 0.0, "heavy_ratio": 0.0, "mild_ratio": 0.0},
             {"ts": now, "level": "high", "face_frames": 5},
             {"ts": now, "level": None, "grades": {"0": 1, "1": 1, "2": 0},
-             "face_frames": 2, "degraded_ratio": 0.5},
+             "face_frames": 2, "degraded_ratio": 0.5, "heavy_ratio": 0.0, "mild_ratio": 0.5},
         ]
         (t.dir / "stats_ledger.jsonl").write_text(
             "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
         s3 = asyncio.run(api.stats(range="week"))
         check(abs(s3["totals"]["degraded_ratio"] - 0.25) < 1e-9,
               f"平均退化占比=(0.5+0.0)/2=0.25（实际 {s3['totals']['degraded_ratio']}）")
+        check(abs(s3["totals"]["heavy_ratio"] - 0.1) < 1e-9,
+              f"平均重糊占比=(0.2+0.0+0.0)/3=0.1（实际 {s3['totals']['heavy_ratio']}）")
         check(s3["totals"]["face_frames"] == 55, f"总帧数只算判定过的（20+30+5=55，实际 {s3['totals']['face_frames']}）")
         check(s3["totals"]["sessions"] == 3, "未判定那场不进分母（含画质也不算）")
 
@@ -159,15 +161,27 @@ def test_stats_shape() -> None:
     check(abs(api._degraded_ratio({"grades": {1: 3, 2: 1}}) - 1.0) < 1e-9, "整型键也认，1/2 档算退化")
     check(api._grades_of({"grades": {"0": 2, "1": 3}}) == {"0": 2, "1": 3, "2": 0}, "缺档补 0")
 
+    # 2 档单拎（1 档在本链路是常态基线，degraded_ratio 恒≈1 没分辨力）
+    check(abs(api._heavy_ratio({"grades": {"0": 10, "1": 6, "2": 4}}) - 0.2) < 1e-9, "重糊占比 4/20=0.2")
+    check(abs(api._mild_ratio({"grades": {"0": 10, "1": 6, "2": 4}}) - 0.3) < 1e-9, "轻糊占比 6/20=0.3")
+    check(api._heavy_ratio({"grades": {"0": 0, "1": 0, "2": 0}}) is None, "重糊：零帧 → None")
+    check(api._mild_ratio({}) is None, "轻糊：没有 grades → None")
+    check(abs(api._degraded_ratio({"grades": {"0": 0, "1": 90, "2": 10}}) - 1.0) < 1e-9,
+          "1 档占满时 degraded_ratio=1.0（这就是它没分辨力的证据）")
+    check(abs(api._heavy_ratio({"grades": {"0": 0, "1": 90, "2": 10}}) - 0.1) < 1e-9,
+          "同一批帧重糊占比只有 0.1（有分辨力）")
+
     # /api/stats/sessions 透传
     with TmpLedger() as t:
         now = time.time()
         (t.dir / "stats_ledger.jsonl").write_text(json.dumps(
             {"ts": now, "sid": "x", "level": "grey", "grades": {"0": 1, "1": 1, "2": 2},
-             "degraded_ratio": 0.75}) + "\n", encoding="utf-8")
+             "degraded_ratio": 0.75, "heavy_ratio": 0.5, "mild_ratio": 0.25}) + "\n", encoding="utf-8")
         got = asyncio.run(api.stats_sessions(limit=5))
         it = got["items"][0]
         check(it["degraded_ratio"] == 0.75, "sessions 行带退化占比")
+        check(it["heavy_ratio"] == 0.5, "sessions 行带重糊占比")
+        check(it["mild_ratio"] == 0.25, "sessions 行带轻糊占比")
         check(it["grades"] == {"0": 1, "1": 1, "2": 2}, "sessions 行带三档计数")
         check("first_frame_high_ms" not in it, "仍然不泄露帧级首警")
 

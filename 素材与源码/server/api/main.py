@@ -677,10 +677,36 @@ def _grades_of(snap: dict) -> dict:
     return out
 
 
+def _heavy_ratio(snap: dict) -> float | None:
+    """2 档（重糊）占全部帧的比例。零帧返回 None。
+
+    为什么单独有这一项：`degraded_ratio` 把 1 档也算"退化"，而这条链路上
+    1 档是**常态基线**（DPI 缩放 + 一次 JPEG），所以它恒在 0.95~1.0 之间摆动，
+    对"画质有没有被磨坏"没有分辨力（3号 2026-12-09 16:20 用 12 张真人补丁复算，
+    9 张落在 0 档；我们这条链把同样的脸压进 1 档）。真正影响判定的是 2 档。
+    """
+    g = _grades_of(snap)
+    total = sum(g.values())
+    if total <= 0:
+        return None
+    return round(g["2"] / total, 3)
+
+
+def _mild_ratio(snap: dict) -> float | None:
+    """1 档（轻糊）占比。和 `_heavy_ratio` 成对给，页面想算"清晰帧"就用 1-两档。"""
+    g = _grades_of(snap)
+    total = sum(g.values())
+    if total <= 0:
+        return None
+    return round(g["1"] / total, 3)
+
+
 def _degraded_ratio(snap: dict) -> float | None:
     """退化帧占比 =（1 档 + 2 档）/ 总帧。没有帧时返回 None（页面显示「—」，不写 0）。
 
     「退化」沿用 server/core/degradation.py 的三档定义：0 清晰、1 轻糊、2 重糊。
+    **注意**：本链路上 1 档是常态，这个值通常接近 1.0，不能读成"画面全废了"；
+    要判断"画质是否已经影响结论"，看 `_heavy_ratio`。
     """
     g = _grades_of(snap)
     total = sum(g.values())
@@ -708,6 +734,10 @@ def _record_session_close(ses, sid: str) -> None:
             # 画质分级（5号 2026-12-09 14:11：页面「平均退化帧占比」一直是「—」）
             "grades": _grades_of(snap),
             "degraded_ratio": _degraded_ratio(snap),
+            # 5号 的「平均退化帧占比」KPI 一直在 1.0 附近抖（1 档是常态基线），
+            # 所以把 2 档单拎出来；mild 档也留着，页面想显示"清晰帧占比"能直接减。
+            "heavy_ratio": _heavy_ratio(snap),
+            "mild_ratio": _mild_ratio(snap),
             # 2026-12-09 18:10：会话关掉后仍要能回答"为什么没结论"。
             # `patch_no_face` 依赖 gen_calls 当分母，所以两个计数一起落。
             "reason": snap.get("reason"),
@@ -862,6 +892,10 @@ async def stats(range: str = Query(default="week")) -> dict:
             "degraded_ratio": (round(sum(dr) / len(dr), 3) if (dr := [
                 r["degraded_ratio"] for r in judged
                 if isinstance(r.get("degraded_ratio"), (int, float))]) else None),
+            # 同口径的平均（只对**有值**的场次平均）：2 档占比才是"画质影响判定"的那个数。
+            "heavy_ratio": (round(sum(hr) / len(hr), 3) if (hr := [
+                r["heavy_ratio"] for r in judged
+                if isinstance(r.get("heavy_ratio"), (int, float))]) else None),
             "face_frames": sum(int(r.get("face_frames") or 0) for r in judged),
         },
         "first_alarm_ms": {
@@ -907,6 +941,8 @@ async def stats_sessions(limit: int = Query(default=10, ge=1, le=100)) -> dict:
             "first_alarm_ms": r.get("first_alarm_ms"),
             "grades": r.get("grades") or {"0": 0, "1": 0, "2": 0},
             "degraded_ratio": r.get("degraded_ratio"),
+            "heavy_ratio": r.get("heavy_ratio"),
+            "mild_ratio": r.get("mild_ratio"),
             # 2026-12-09 18:10 起才有（老行是 None，页面按「—」显示）：
             # reason 是关会话时那一瞬的单值原因，gen_* 是"补丁里有没有脸"的分子分母。
             "reason": r.get("reason"),
@@ -916,7 +952,7 @@ async def stats_sessions(limit: int = Query(default=10, ge=1, le=100)) -> dict:
             "no_face_upstream": r.get("no_face_upstream"),
         })
     return {"items": items, "total": len(recs),
-            "note": "由 stats_ledger.jsonl 尾部聚合；grades/degraded_ratio 只有 2026-12-09 14:25 之后关闭的会话才有，reason/gen_calls/gen_gate_noface/patch_px_median 只有 17:15 之后的有，no_face_upstream 只有 17:40 之后的有"}
+            "note": "由 stats_ledger.jsonl 尾部聚合；grades/degraded_ratio 只有 2026-12-09 14:25 之后关闭的会话才有，reason/gen_calls/gen_gate_noface/patch_px_median 只有 17:15 之后的有，no_face_upstream 只有 17:40 之后的有，heavy_ratio/mild_ratio 只有 17:55 之后的有"}
 
 
 @app.get("/api/kb")
