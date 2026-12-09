@@ -70,9 +70,14 @@ SERVICES = {
         "launched_by": r"素材与源码\start_all.bat（第 106 行）或 dist\ShenYingServer\ShenYingServer.exe",
     },
     "shell": {
-        "label": "桌面壳（Electron，加载 web/index.html）",
+        "label": "桌面壳（Electron，本地 file:// 加载 web/index.html，接口打 8000）",
         "code": r"前端整合V3\ui-shell\main.js",
-        "launched_by": r"dist\ShenYingGuard\ShenYingGuard.exe",
+        "launched_by": r"本脚本 start_shell()（electron.exe . ；--no-shell 可关）",
+    },
+    "client": {
+        "label": "采集客户端（PySide6：选窗口抓帧 + 人脸 ROI + 上行）",
+        "code": r"素材与源码\client\app.py",
+        "launched_by": r"dist\ShenYingGuard\ShenYingGuard.exe（或本脚本 start_client()）",
     },
     "pet": {
         "label": "桌宠监听（会议门控 + 回环采集 + ASR + 诈骗规则 + 鉴真）",
@@ -317,15 +322,20 @@ def start_server(c: dict, wait: float) -> subprocess.Popen | None:
 
 
 def start_shell(c: dict, base: str, hold: bool) -> subprocess.Popen | None:
-    exe = SRC / "dist" / "ShenYingGuard" / "ShenYingGuard.exe"
-    if not exe.exists():
-        print(f"[FAIL] 壳不存在：{exe}")
+    """桌面壳：Electron 打开本地 web/index.html，接口地址经 SHENYING_API 传给页面。
+
+    方案 A（5号 8bb833a）：壳 loadFile 本地 `ui-shell/web/index.html`，
+    `main.js:8` 读 `SHENYING_API` → `?api=` → `route-settings.js` 落成页面配置。
+    **不能给 `SHENYING_URL`** —— 那是"回退到从 HTTP 取页面"的开关，而 1号 0ab7a12
+    之后 8000 不再托管页面（/index.html 404），设了只会开出 404 页。
+    """
+    shell_dir = ROOT / "前端整合V3" / "ui-shell"
+    electron = shell_dir / "node_modules" / "electron" / "dist" / "electron.exe"
+    if not electron.exists():
+        print(f"[FAIL] Electron 不在：{electron}（先在 ui-shell 里 npm install）")
         return None
-    # 方案 A（5号 8bb833a）：壳 loadFile 本地 web/index.html，只把后端地址当接口。
-    # 所以这里给 SHENYING_API，**不能给 SHENYING_URL** —— 那个变量是"回退到从 HTTP 取页面"的开关，
-    # 而 1号 0ab7a12 之后 8000 不再托管页面（/index.html 是 404），设了只会开出 404 页。
     env = {"SHENYING_API": base.rstrip("/")}
-    p = spawn("shell", [str(exe)], exe.parent, env)
+    p = spawn("shell", [str(electron), "."], shell_dir, env)
     if hold:
         print("[hold] 等壳退出（关掉窗口即收尾；Ctrl+C 也可以）")
         try:
@@ -335,12 +345,33 @@ def start_shell(c: dict, base: str, hold: bool) -> subprocess.Popen | None:
     return p
 
 
+def start_client(c: dict, base: str) -> subprocess.Popen | None:
+    """采集客户端：选窗口 → WGC 抓帧 → 人脸 ROI → 上行 /ws/session。
+
+    和 Electron 壳是两个东西：壳是给人看的控制台，客户端是真正把画面送进鉴真的那一段。
+    演示时两个都要起，否则监控台没有实时帧可读。
+    """
+    exe = SRC / "dist" / "ShenYingGuard" / "ShenYingGuard.exe"
+    if not exe.exists():
+        print(f"[FAIL] 采集客户端不存在：{exe}")
+        return None
+    p = spawn("client", [str(exe)], exe.parent, {"SHENYING_TOKEN": c.get("SHENYING_TOKEN")})
+    time.sleep(1.0)
+    if p.poll() is not None:
+        print(f"[WARN] 采集客户端一起来就退了，看 {LOGDIR}\\launcher_client.log")
+    else:
+        print("[ok] 采集客户端已起（在里面选目标窗口再点开始监测）")
+    return p
+
+
 def start_pet(c: dict, base: str) -> subprocess.Popen | None:
     """桌宠监听：会议门控 → 回环/麦克风 → SenseVoice → 规则 → 命中才喂鉴真。
 
     `--recheck` 必须带：不带就只有"听 + 转写 + 打关键词"，不接鉴真模型
     （mic_cue.py:432 默认是关的，2026-12-09 之前一键启动因此少了这一环）。
     `--i-consent` 让自动化跳过授权弹窗；授权文案本身仍由 client/consent.py 管。
+    `--quiet` 让探针窗隐藏、只留托盘（1号 41674ba）：演示时桌面上不该多一个窗口，
+    状态看悬浮球就够；要排查就单独 `python tools\\mic_cue.py` 起带窗的。
     """
     script = SRC / "tools" / "mic_cue.py"
     if not script.exists():
@@ -352,6 +383,7 @@ def start_pet(c: dict, base: str) -> subprocess.Popen | None:
         "--source", "auto",          # 先回环（会议里对方的声音），不可用再退麦克风
         "--publish", base.rstrip("/"),
         "--i-consent",
+        "--quiet",
     ]
     p = spawn("pet", cmd, SRC, {"SHENYING_TOKEN": c.get("SHENYING_TOKEN")})
     time.sleep(1.5)                   # 让 ASR 加载失败的报错先落进日志
@@ -405,16 +437,21 @@ def manual(c: dict) -> None:
     "{SRC}\\dist\\ShenYingServer\\ShenYingServer.exe"
     （源码模式：{c.get('PY_SY')} -m uvicorn server.api.main:app --host 127.0.0.1 --port {ours}）
 
-[3] 桌面壳          代码 {SERVICES['shell']['code']}
+[3] 桌面壳（Electron 控制台）  代码 {SERVICES['shell']['code']}
+    cd "{ROOT}\\前端整合V3\\ui-shell"
     set SHENYING_API=http://127.0.0.1:{ours}
+    node_modules\\electron\\dist\\electron.exe .
+    （local file:// 加载 web/index.html；地址只当接口用，别设 SHENYING_URL）
+
+[4] 采集客户端        代码 {SERVICES['client']['code']}
     "{SRC}\\dist\\ShenYingGuard\\ShenYingGuard.exe"
-    （壳 loadFile 本地 web/index.html；地址只当接口用，别设 SHENYING_URL）
+    （选目标窗口 → 开始监测；它才是把画面送进鉴真的那一段，壳只是控制台）
 
-[4] 桌宠监听        代码 {SERVICES['pet']['code']}
-    "{c.get('PY_SY')}" "{SRC}\\tools\\mic_cue.py" --recheck --source auto --publish http://127.0.0.1:{ours} --i-consent
-    （--recheck 不带就只打关键词、不接鉴真；会弹一个电平探针窗，那是它在听）
+[5] 桌宠监听        代码 {SERVICES['pet']['code']}
+    "{c.get('PY_SY')}" "{SRC}\\tools\\mic_cue.py" --recheck --source auto --publish http://127.0.0.1:{ours} --i-consent --quiet
+    （--recheck 不带就只打关键词、不接鉴真；--quiet 藏探针窗只留托盘）
 
-[5] 悬浮球          代码 {SERVICES['ball']['code']}
+[6] 悬浮球          代码 {SERVICES['ball']['code']}
     "{c.get('PY_SY')}" "{SRC}\\tools\\ball_state_host.py" --api http://127.0.0.1:{ours} --token <SHENYING_TOKEN> --scale 0.875
 """)
 
@@ -530,11 +567,12 @@ def check(c: dict) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="一键启动 DualGuard 三进程")
-    ap.add_argument("--only", choices=["upstream", "server", "shell", "pet", "ball"], help="只起一个")
+    ap.add_argument("--only", choices=["upstream", "server", "shell", "client", "pet", "ball"], help="只起一个")
     ap.add_argument("--manual", action="store_true", help="只打印命令，不执行")
     ap.add_argument("--check", action="store_true", help="只体检")
     ap.add_argument("--keep", action="store_true", help="壳退出后不杀后台服务")
-    ap.add_argument("--no-shell", action="store_true", help="不起桌面壳")
+    ap.add_argument("--no-shell", action="store_true", help="不起桌面壳（Electron 控制台）")
+    ap.add_argument("--no-client", action="store_true", help="不起采集客户端（只看前端时用）")
     ap.add_argument("--no-pet", action="store_true", help="不起桌宠监听（联调前端时不听音频）")
     ap.add_argument("--no-ball", action="store_true", help="不起悬浮球")
     ap.add_argument("--timeout", type=float, default=180.0, help="每个进程的等待上限（秒）")
@@ -576,6 +614,15 @@ def main() -> int:
 
         # 桌宠与球放在壳之前：壳一起来就占住主线程等退出，
         # 这两件必须在它之前起好，否则演示时"壳开着但没人听"。
+        # 采集客户端要在壳之前起：它才是把画面送进鉴真的那一段，
+        # 壳只是给人看的控制台；壳一起来就 hold 住主线程等退出。
+        if args.only in (None, "client") and not args.no_client:
+            if port_listening(ours):
+                p = start_client(c, api_base)
+                if p:
+                    started.append(p)
+            else:
+                print("[skip] 服务端没起，采集客户端送不出帧")
         if args.only in (None, "pet") and not args.no_pet:
             if port_listening(ours):
                 p = start_pet(c, api_base)
