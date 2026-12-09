@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     把开发目录同步成"产品包"镜像（只留能演示、能装机的东西）。
 
@@ -99,6 +99,47 @@ if (Test-Path $asrSrc) {
     Write-Host ("ASR 模型已带过去：{0}" -f $asrDst)
 } else {
     Write-Host "[WARN] 找不到 ASR 模型，桌宠将无法转写（只能打关键词）" -ForegroundColor Yellow
+}
+
+# ---------------------------------------------------------------------------
+# 收尾三件（2026-12-09 补）：
+#   robocopy /XD 只是"跳过"，不会删除目标里已存在的同名目录 —— 所以产品包里
+#   那份 191MB 的 素材与源码\dist\ShenYingGuard 会一直留着，从产品包启动就会冒出
+#   一个 PySide6 采集小窗。这里显式删掉，并核对两个 exe 的新旧。
+# ---------------------------------------------------------------------------
+$stale = Join-Path $Destination '素材与源码\dist\ShenYingGuard'
+if (Test-Path $stale) {
+    $mb = [math]::Round((Get-ChildItem $stale -Recurse -File -Force -ErrorAction SilentlyContinue |
+                         Measure-Object Length -Sum).Sum / 1MB, 1)
+    Remove-Item $stale -Recurse -Force
+    Write-Host ("[收尾] 已删产品包里的旧采集端 dist\ShenYingGuard（{0} MB）" -f $mb)
+} else {
+    Write-Host "[收尾] 产品包里没有 dist\ShenYingGuard（正常）"
+}
+
+foreach ($rel in @('素材与源码\dist\DualGuard.exe', '素材与源码\dist\ShenYingServer\ShenYingServer.exe')) {
+    $s = Join-Path $Source $rel
+    $d = Join-Path $Destination $rel
+    if ((Test-Path $s) -and (Test-Path $d)) {
+        $ts = (Get-Item $s).LastWriteTime
+        $td = (Get-Item $d).LastWriteTime
+        $flag = if ($td -ge $ts) { 'OK' } else { '旧！' }
+        Write-Host ("[收尾] {0,-46} 源 {1:HH:mm} / 包 {2:HH:mm}  {3}" -f (Split-Path $rel -Leaf), $ts, $td, $flag)
+    }
+}
+
+# 壳里的页面必须等于源码（ui-shell\web 由 copy-web.js 从 前端整合V3\web 拷过来）
+$copyWeb = Join-Path $Destination '前端整合V3\ui-shell\tools\copy-web.js'
+if (Test-Path $copyWeb) {
+    Push-Location (Join-Path $Destination '前端整合V3\ui-shell')
+    try {
+        $out = & node tools\copy-web.js 2>&1 | Select-Object -Last 1
+        Write-Host ("[收尾] copy-web: {0}" -f $out)
+    } catch {
+        Write-Host "[收尾][WARN] copy-web 失败：壳里的页面可能落后于源码" -ForegroundColor Yellow
+    } finally { Pop-Location }
+} else {
+    Write-Host "[收尾][WARN] 找不到 copy-web.js，壳里页面可能落后" -ForegroundColor Yellow
 }
 
 # 落盘后核对体积与关键件
