@@ -115,3 +115,6 @@ _merge.py
 鉴真基线测试/结果/验证/
 /out/
 /交付物/
+
+# 本机解释器路径（install_env.py --bootstrap 生成）
+素材与源码/configs/backend.local.bat

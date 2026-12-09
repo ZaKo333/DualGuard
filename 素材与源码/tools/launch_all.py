@@ -65,6 +65,7 @@ else:
     ROOT = SRC.parent                            # 项目根
 LOGDIR = SRC / "out"
 BACKEND_BAT = SRC / "configs" / "backend.bat"
+LOCAL_BAT = SRC / "configs" / "backend.local.bat"   # install_env.py --bootstrap 生成
 SECRETS_BAT = SRC / "secrets.bat"
 
 # 三个被编排的进程（代码地址写在这里，方便别人对着看）
@@ -135,12 +136,14 @@ def read_bat_vars(path: Path) -> dict:
 
 
 def cfg() -> dict:
-    """合并 backend.bat + secrets.bat + 环境变量（环境变量优先，和 start_all 一致）。
+    """合并 backend.bat + backend.local.bat + secrets.bat + 环境变量（后者优先）。
 
-    backend.bat 只写 SUITE 和三个端口，PY_RHAI / PY_SY / PORT_OURS 走 start_all 的默认值：
-    用 %USERPROFILE% 推 conda 环境路径，不写死本机用户名（别人 clone 也能直接起）。
+    backend.bat 只写 SUITE 和三个端口；backend.local.bat 由
+    `install_env.py --bootstrap` 生成（本机解释器路径，用 conda 还是 venv 各不相同），
+    不入 git。都没有时才退回"用 %USERPROFILE% 推 conda 环境"的老默认值。
     """
     v = read_bat_vars(BACKEND_BAT)
+    v.update(read_bat_vars(LOCAL_BAT))
     v.update(read_bat_vars(SECRETS_BAT))
     home = Path(os.environ.get("USERPROFILE") or Path.home())
     defaults = {

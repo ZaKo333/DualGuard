@@ -12,3 +12,9 @@ scikit-learn>=1.5
 pyyaml>=6
 pydantic>=2.9
 python-multipart>=0.0.9
+# 桌宠：VAD + 语音转写（本地 onnx，不需要 torch）
+sherpa-onnx>=1.10
+# 桌宠/采集：WASAPI 回环录音
+soundcard>=0.4.6
+# 悬浮球渲染
+Pillow>=10

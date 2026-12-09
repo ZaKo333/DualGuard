@@ -1,95 +1,54 @@
 @echo off
-rem ===========================================================
-rem  DualGuard - install runtime environment, then self check
-rem
-rem  ASCII ONLY. cmd parses .bat bytes in the OEM codepage, so a
-rem  UTF-8 Chinese string here breaks the line mid-byte and the
-rem  tail runs as a command. All Chinese paths are handled by
-rem  install_env.py instead.
-rem ===========================================================
-chcp 936 >nul
-title DualGuard - setup
-setlocal EnableDelayedExpansion
-cd /d "%~dp0"
+rem ============================================================
+rem  DualGuard - one click setup
+rem  ASCII-only on purpose. The real work lives in the Chinese-named
+rem  setup-python .bat next to this file; we locate it by "the .bat
+rem  whose name is not ASCII-only", so no non-ASCII literal is needed.
+rem ============================================================
+setlocal enabledelayedexpansion
+set "ROOT=%~dp0"
+if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
 
-echo ===========================================================
-echo  DualGuard - install environment
-echo  Package root: %~dp0
-echo ===========================================================
+echo ============================================================
+echo  DualGuard - setup
+echo ============================================================
 echo.
 
-set "CONDA="
-where conda >nul 2>nul
-if not errorlevel 1 set "CONDA=conda"
-if defined CONDA goto :have_conda
-
-for %%R in ("%USERPROFILE%\miniconda3" "%USERPROFILE%\anaconda3" "%USERPROFILE%\miniforge3" "%ProgramData%\miniconda3" "%ProgramData%\anaconda3") do (
-  if not defined CONDA if exist "%%~R\Scripts\conda.exe" set "CONDA=%%~R\Scripts\conda.exe"
+rem locate the setup script by an ASCII marker inside it (its file name is Chinese,
+rem which this ASCII-only file may not contain as a literal)
+set "SETUP="
+for %%F in ("%ROOT%\*.bat") do (
+  if not defined SETUP (
+    if /i not "%%~fF"=="%~f0" (
+      findstr /m /c:"DUALGUARD-SETUP-PYTHON" "%%~fF" >nul 2>&1
+      if not errorlevel 1 set "SETUP=%%~fF"
+    )
+  )
 )
-if defined CONDA goto :have_conda
-
-echo [FAIL] conda not found.
-echo        Install Miniconda first, tick "Add to PATH", then run again.
-goto :end_fail
-
-:have_conda
-echo [OK]   conda: %CONDA%
-echo.
-
-set "ENVS=%USERPROFILE%\.conda\envs"
-if not exist "%ENVS%" set "ENVS=%USERPROFILE%\miniconda3\envs"
-
-call :ensure_env shenying 3.11
-if errorlevel 1 goto :end_fail
-call :ensure_env rhai 3.11
-if errorlevel 1 goto :end_fail
-
-set "PY_SY=%ENVS%\shenying\python.exe"
-set "PY_RH=%ENVS%\rhai\python.exe"
-echo.
-
-echo [3/4] Python packages
-"%PY_SY%" -m pip install -q --disable-pip-version-check --upgrade pip
-"%PY_RH%" -m pip install -q --disable-pip-version-check --upgrade pip
-"%PY_SY%" "%~dp0install_env.py"
-echo.
-echo       upstream (rhai) packages
-"%PY_RH%" -m pip install -q --disable-pip-version-check -r "%~dp0?????\requirements-rhai.txt"
-if errorlevel 1 (
-  echo [FAIL] upstream packages failed, see pip output above
-  goto :end_fail
+if not defined SETUP (
+  echo  [FAIL] cannot locate the setup script in this folder.
+  goto :fail
 )
-echo [OK]   upstream packages ready
-echo.
+echo  Step 1/2  python + envs  ^(reuse if present^)
+call "%SETUP%" /nopause
+if errorlevel 1 goto :fail
 
-echo ===========================================================
-echo  Done.
 echo.
-echo  Next: double click DualGuard.exe in this folder.
-echo  First start takes 30-90 s (models load into RAM, about 3 GB).
-echo ===========================================================
+echo  Step 2/2  verify
+if exist "%ROOT%\DualGuard.exe" (
+  "%ROOT%\DualGuard.exe" --check
+) else (
+  echo  [WARN] DualGuard.exe not found in package root.
+)
+echo.
+echo ============================================================
+echo  Done. Double-click DualGuard.exe to start everything.
+echo ============================================================
 pause
 exit /b 0
 
-:ensure_env
-set "NAME=%~1"
-set "PYVER=%~2"
-set "TARGET=%ENVS%\%NAME%\python.exe"
-if exist "%TARGET%" (
-  echo [OK]   env %NAME% already exists
-  exit /b 0
-)
-echo [..]   creating env %NAME% (python %PYVER%), can take a few minutes
-call "%CONDA%" create -n %NAME% python=%PYVER% -y
-if not exist "%TARGET%" (
-  echo [FAIL] could not create env %NAME%
-  exit /b 1
-)
-echo [OK]   env %NAME% created
-exit /b 0
-
-:end_fail
+:fail
 echo.
-echo Setup did not finish. Fix the item above and run again.
+echo  Setup failed. Read the messages above.
 pause
 exit /b 1

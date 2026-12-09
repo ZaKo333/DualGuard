@@ -1,20 +1,22 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""DualGuard 环境安装 / 校验脚本。
+r"""DualGuard 环境安装 / 校验脚本。
 
 设计约束：
   1. .bat 里不能写中文路径字面量（cmd 按 OEM 码页解析字节，中文会被截断成 DIR_MISS），
-     所以 安装环境.bat 只做"找 conda + 建环境 + 调本脚本"，所有中文路径交给 Python。
-  2. 本脚本幂等：重复跑只会补缺，不会重装已满足的包。
+     所以 装Python环境.bat / 安装环境.bat 只做"找 python + 调本脚本"，中文输出交在这里。
+  2. 本脚本幂等，而且**优先用本机已有的**：环境存在就复用，包已装就不再 pip。
   3. 只装依赖、只查文件，不动用户数据，不删任何东西。
 
-用法（由 安装环境.bat 调用，也可直接跑）：
-    <env>\python.exe install_env.py            # 完整：依赖 + 校验
-    <env>\python.exe install_env.py --check    # 只校验，不装
+三种模式：
+    <env>\python.exe install_env.py             # 装依赖（只补缺）+ 校验
+    <env>\python.exe install_env.py --check     # 只校验，不装
+    <任意 python> install_env.py --bootstrap    # 找/建 shenying+rhai 两套环境（有就复用）
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -32,8 +34,33 @@ SRC = ROOT / "素材与源码"
 SUITE = ROOT / "鉴真模型2"
 FRONT = ROOT / "前端整合V3"
 WORKSPACE_MODELS = ROOT / "_对话与产物" / "模型"
+LOCAL_CFG = SRC / "configs" / "backend.local.bat"
+VENV_ROOT = ROOT / ".venv"
 
 OK, BAD, WARN = "[OK]  ", "[FAIL]", "[WARN]"
+
+PYVER = "3.11"          # 和发行包一致
+ENV_SY = "shenying"     # 服务端 + 桌宠 + 悬浮球 + 采集控制口
+ENV_RH = "rhai"         # 上游 rh-ai-detector
+
+# pip 包名 → 实际 import 名（不一样的那些）。键一律小写。
+IMPORT_NAME = {
+    "opencv-python-headless": "cv2",
+    "opencv-python": "cv2",
+    "scikit-learn": "sklearn",
+    "pyyaml": "yaml",
+    "python-multipart": "multipart",
+    "windows-capture": "windows_capture",
+    "pillow": "PIL",
+    "sherpa-onnx": "sherpa_onnx",
+    "protobuf": "google.protobuf",
+}
+
+
+def import_name(pkg: str) -> str:
+    """pip 包名 → import 名。注意大小写：PySide6 的模块名就是 PySide6。"""
+    key = pkg.lower().replace("_", "-")
+    return IMPORT_NAME.get(key, pkg.replace("-", "_"))
 
 
 def say(mark: str, text: str) -> None:
@@ -44,30 +71,254 @@ def have(cmd: str) -> bool:
     return shutil.which(cmd) is not None
 
 
-# ---------------------------------------------------------------- 依赖
+# ---------------------------------------------------------------- 依赖：只补缺
 
-def pip_install(req: Path) -> bool:
+def req_names(req: Path) -> list[str]:
+    """requirements 里的一级包名（去掉版本约束、extras、注释）。"""
+    names: list[str] = []
     if not req.is_file():
-        say(WARN, f"没有 {req.name}，跳过")
+        return names
+    for line in req.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line or line.startswith("-"):
+            continue
+        name = line.split(";", 1)[0].strip()
+        for sep in ("==", ">=", "<=", "~=", "!=", ">", "<", "["):
+            name = name.split(sep, 1)[0]
+        name = name.strip()
+        if name:
+            names.append(name)
+    return names
+
+
+def missing_in(py: str, names: list[str]) -> list[str]:
+    """在指定解释器里逐个 find_spec，返回缺的那些（包名）。"""
+    if not names:
+        return []
+    mods = {import_name(n): n for n in names}
+    code = (
+        "import importlib.util as u, json\n"
+        f"mods={json.dumps(mods)}\n"
+        "print(json.dumps([mods[m] for m in mods if u.find_spec(m) is None]))\n"
+    )
+    try:
+        r = subprocess.run([py, "-c", code], capture_output=True, text=False, timeout=120)
+    except Exception as exc:  # noqa: BLE001
+        say(WARN, f"探测依赖时出错（{exc}），按全都缺处理")
+        return names
+    out = (r.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+    if not out:
+        return names
+    try:
+        return list(json.loads(out[-1]))
+    except Exception:  # noqa: BLE001
+        return names
+
+
+def ensure_deps(py: str, req: Path, label: str) -> bool:
+    """已装的不动，只把缺的装一次。"""
+    if not req.is_file():
+        say(WARN, f"没有 {req.name}，跳过 {label}")
         return True
-    print(f"       pip install -r {req.relative_to(ROOT)}  （第一次会比较慢）", flush=True)
+    names = req_names(req)
+    miss = missing_in(py, names)
+    if not miss:
+        say(OK, f"{label}: {len(names)} 个包本机已有，跳过 pip")
+        return True
+    say(WARN, f"{label}: 缺 {len(miss)} 个 → {', '.join(miss)}")
     r = subprocess.run(
-        [sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check",
+        [py, "-m", "pip", "install", "-q", "--disable-pip-version-check",
          "-r", str(req)],
         cwd=str(SRC), text=True, errors="replace",
     )
     if r.returncode != 0:
         say(BAD, f"{req.name} 安装失败（看上面 pip 输出）")
         return False
-    say(OK, f"{req.name} 依赖就绪")
+    left = missing_in(py, names)
+    if left:
+        say(BAD, f"装完仍缺：{', '.join(left)}")
+        return False
+    say(OK, f"{label} 依赖就绪")
     return True
 
 
-def install_deps() -> bool:
+def install_deps(py: str | None = None) -> bool:
+    py = py or sys.executable
     ok = True
     for name in ("requirements-server.txt", "requirements-client.txt"):
-        ok = pip_install(SRC / name) and ok
+        ok = ensure_deps(py, SRC / name, "服务端/桌宠") and ok
     return ok
+
+
+# ---------------------------------------------------------------- 环境：有就复用
+
+def detect_conda() -> Path | None:
+    """conda.exe 在哪：PATH → 常见安装位置。"""
+    exe = shutil.which("conda")
+    if exe:
+        return Path(exe)
+    home = Path(os.environ.get("USERPROFILE", str(Path.home())))
+    cands = [
+        home / "miniconda3" / "Scripts" / "conda.exe",
+        home / "anaconda3" / "Scripts" / "conda.exe",
+        home / "miniforge3" / "Scripts" / "conda.exe",
+        home / "mambaforge" / "Scripts" / "conda.exe",
+        Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "miniconda3" / "Scripts" / "conda.exe",
+        Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "anaconda3" / "Scripts" / "conda.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "miniconda3" / "Scripts" / "conda.exe",
+    ]
+    for c in cands:
+        if c.is_file():
+            return c
+    return None
+
+
+def detect_base_python() -> str | None:
+    """系统里已有的 3.10+ 解释器（用来建 venv / 跑 bootstrap）。"""
+    for name in ("python", "python3", "py"):
+        exe = shutil.which(name)
+        if not exe:
+            continue
+        try:
+            r = subprocess.run([exe, "-c", "import sys;print('%d.%d'%sys.version_info[:2])"],
+                               capture_output=True, text=True, timeout=30)
+        except Exception:  # noqa: BLE001
+            continue
+        ver = (r.stdout or "").strip()
+        if r.returncode == 0 and ver:
+            major, _, minor = ver.partition(".")
+            if major.isdigit() and minor.isdigit() and (int(major), int(minor)) >= (3, 10):
+                return exe
+    return None
+
+
+def conda_env_python(conda: Path, name: str) -> str | None:
+    """该 conda 环境存在就给出它的 python.exe 路径。"""
+    try:
+        r = subprocess.run([str(conda), "env", "list", "--json"],
+                           capture_output=True, text=True, errors="replace", timeout=120)
+        envs = json.loads(r.stdout or "{}").get("envs", [])
+    except Exception:  # noqa: BLE001
+        return None
+    for e in envs:
+        p = Path(e)
+        if p.name.lower() == name.lower():
+            py = p / ("python.exe" if os.name == "nt" else "bin/python")
+            if py.is_file():
+                return str(py)
+    return None
+
+
+def known_env_python(name: str) -> str | None:
+    """本机已有的同名环境：conda 的 envs 目录、以及包内 .venv。
+
+    先用"已知位置直接找"这一步，是因为 DSH / VS Code 之类可能带着一个假 conda，
+    `conda env list` 有时看不到 `%USERPROFILE%\\.conda\\envs` 里的环境。
+    """
+    home = Path(os.environ.get("USERPROFILE", str(Path.home())))
+    cands = [
+        VENV_ROOT / name / ("Scripts/python.exe" if os.name == "nt" else "bin/python"),
+        home / ".conda" / "envs" / name / "python.exe",
+        home / ".conda" / "envs" / name / "bin" / "python",
+        home / "miniconda3" / "envs" / name / "python.exe",
+        home / "anaconda3" / "envs" / name / "python.exe",
+        Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "miniconda3" / "envs" / name / "python.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "conda" / "conda" / "envs" / name / "python.exe",
+    ]
+    for c in cands:
+        if c.is_file():
+            return str(c)
+    return None
+
+
+def ensure_conda_env(conda: Path, name: str) -> str | None:
+    py = conda_env_python(conda, name)
+    if py:
+        say(OK, f"conda 环境 {name} 已存在，直接用 → {py}")
+        return py
+    say(WARN, f"conda 环境 {name} 不存在，创建（python={PYVER}）")
+    r = subprocess.run([str(conda), "create", "-y", "-q", "-n", name, f"python={PYVER}"],
+                       text=True, errors="replace")
+    if r.returncode != 0:
+        say(BAD, f"conda create {name} 失败")
+        return None
+    py = conda_env_python(conda, name)
+    if py:
+        say(OK, f"环境 {name} 就绪 → {py}")
+    return py
+
+
+def ensure_venv(base_py: str, name: str) -> str | None:
+    """没有 conda 时用 venv，落在包内 .venv\\<name>，不污染系统 python。"""
+    py = VENV_ROOT / name / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if py.is_file():
+        say(OK, f"venv {name} 已存在，直接用 → {py}")
+        return str(py)
+    say(WARN, f"没有 conda，改用 venv：{py}")
+    VENV_ROOT.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run([base_py, "-m", "venv", str(VENV_ROOT / name)],
+                       text=True, errors="replace")
+    if r.returncode != 0 or not py.is_file():
+        say(BAD, f"venv {name} 创建失败")
+        return None
+    subprocess.run([str(py), "-m", "pip", "install", "-q", "--upgrade", "pip"],
+                   text=True, errors="replace")
+    say(OK, f"venv {name} 就绪 → {py}")
+    return str(py)
+
+
+def write_local_cfg(py_sy: str, py_rh: str) -> None:
+    """把解释器路径写到 configs\\backend.local.bat，launch_all.py 会读它。"""
+    LOCAL_CFG.parent.mkdir(parents=True, exist_ok=True)
+    text = (
+        "@echo off\r\n"
+        "rem 由 install_env.py --bootstrap 生成（本机路径，不入 git）\r\n"
+        f'set "PY_SY={py_sy}"\r\n'
+        f'set "PY_RHAI={py_rh}"\r\n'
+    )
+    LOCAL_CFG.write_text(text, encoding="utf-8", newline="")
+    say(OK, f"已写 {LOCAL_CFG.relative_to(ROOT)}（启动器会读这两个路径）")
+
+
+def bootstrap() -> int:
+    print("[1/2] 找 Python 运行时（有就复用，没有才建）")
+    conda = detect_conda()
+    base = detect_base_python()
+    if conda:
+        say(OK, f"conda: {conda}")
+    elif base:
+        say(WARN, f"PATH 里没有 conda，系统 python: {base}")
+    else:
+        say(WARN, "PATH 里没有 conda 也没有 python，下面只查已知安装位置")
+
+    envs: dict[str, str] = {}
+    for name in (ENV_SY, ENV_RH):
+        py = known_env_python(name)
+        if py:
+            say(OK, f"环境 {name} 本机已有，直接用 → {py}")
+            envs[name] = py
+            continue
+        if conda:
+            py = ensure_conda_env(conda, name)
+        elif base:
+            py = ensure_venv(base, name)
+        else:
+            py = None
+        if not py:
+            say(BAD, f"环境 {name} 建不出来 —— 先跑 装Python环境.bat")
+            return 2
+        envs[name] = py
+
+    py_sy, py_rh = envs[ENV_SY], envs[ENV_RH]
+    print("\n[2/2] 装依赖（已装的跳过）")
+    ok = ensure_deps(py_sy, SRC / "requirements-server.txt", "服务端/桌宠")
+    ok = ensure_deps(py_sy, SRC / "requirements-client.txt", "采集/播放") and ok
+    ok = ensure_deps(py_rh, SRC / "requirements-rhai.txt", "上游鉴真引擎") and ok
+    write_local_cfg(py_sy, py_rh)
+
+    print("\n接下来用服务端环境跑一次完整校验：", flush=True)
+    subprocess.run([py_sy, str(ROOT / "install_env.py")], cwd=str(ROOT))
+    return 0 if ok else 1
 
 
 # ---------------------------------------------------------------- 校验
@@ -130,7 +381,17 @@ def check_env_vars() -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description="DualGuard 环境安装与校验")
     ap.add_argument("--check", action="store_true", help="只校验，不装依赖")
+    ap.add_argument("--bootstrap", action="store_true",
+                    help="找/建 shenying+rhai 环境（本机已有就复用），写 backend.local.bat")
     args = ap.parse_args()
+
+    if args.bootstrap:
+        print("=" * 66)
+        print(" DualGuard 环境准备（有就复用，没有才装）")
+        print("=" * 66)
+        print(f"  包根    : {ROOT}")
+        print(flush=True)
+        return bootstrap()
 
     print("=" * 66)
     print(" DualGuard 环境安装 / 校验")
@@ -146,7 +407,7 @@ def main() -> int:
 
     ok = True
     if not args.check:
-        print("[1/3] 安装 Python 依赖")
+        print("[1/3] 安装 Python 依赖（已装的跳过）")
         ok = install_deps() and ok
     else:
         print("[1/3] 跳过依赖安装（--check）")

@@ -75,7 +75,7 @@ REST 端点：`GET /healthz`（免鉴权）、`GET /api/sessions`、`GET /api/mo
 前置：Windows 10/11，已安装 conda（Miniconda 或 Anaconda），磁盘可用 ≥ 8GB，内存 ≥ 8GB。GPU 非必需。
 
 ```
-第 1 步  双击 安装环境.bat
+第 1 步  双击 装Python环境.bat（= 安装环境.bat，找 Python + 建环境 + 只补缺的包）
 第 2 步  双击 一键启动.bat
 ```
 
