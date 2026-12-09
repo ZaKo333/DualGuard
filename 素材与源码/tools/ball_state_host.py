@@ -65,10 +65,14 @@ SHELL_TITLE_HINTS = ("DualGuard", "声影鉴真", "底层", "ShenYingGuard")
 SHELL_PROCESS_NAMES = ("electron.exe", "shenyingguard.exe", "shenyingpet.exe")
 SHELL_WINDOW_CLASSES = ("Chrome_WidgetWin_1", "Electron")
 # (exe, 额外参数, 工作目录)
+# 优先用开发态 `electron .`：它读的是 ui-shell\web 里的**当前**页面，
+# 而 `dist\ShenYingGuard-win32-x64` 是 12-07 打的包，里面的 resources\app 只有
+# main.js/preload.js/package.json、**没有 web/**（打包时没跑 prepack），
+# 打开就是一片空白窗口。
 SHELL_LAUNCH = (
-    (ROOT.parent / "前端整合V3" / "ui-shell" / "dist" / "ShenYingGuard-win32-x64" / "ShenYingGuard.exe", (), None),
     (ROOT.parent / "前端整合V3" / "ui-shell" / "node_modules" / "electron" / "dist" / "electron.exe", (".",),
      ROOT.parent / "前端整合V3" / "ui-shell"),
+    (ROOT.parent / "前端整合V3" / "ui-shell" / "dist" / "ShenYingGuard-win32-x64" / "ShenYingGuard.exe", (), None),
 )
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 API_BASE = os.environ.get("SHENYING_API", "http://127.0.0.1:8000").rstrip("/")
