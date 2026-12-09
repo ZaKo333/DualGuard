@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import queue
 import sys
 import threading
@@ -292,10 +293,19 @@ class MicCue(QWidget):
                 watcher = None
 
         def in_meeting() -> bool:
+            """ASR 门控：不在会议里就不转写、不喂鉴真。
+
+            `source="unknown"`（进程没认出、只是回环里有人声）默认**不算会议**——
+            否则任何声音都会把门控全打开，等于常开麦克风。要恢复旧行为设
+            `SHENYING_GATE_UNKNOWN_MEETING=1`。详见 `meeting_watch.counts_as_meeting`。
+            """
             if watcher is None:
                 return True
             try:
-                return bool(watcher.current().active)
+                from server.core.meeting_watch import counts_as_meeting
+
+                allow_unknown = os.getenv("SHENYING_GATE_UNKNOWN_MEETING", "") == "1"
+                return counts_as_meeting(watcher.current(), allow_unknown=allow_unknown)
             except Exception:  # noqa: BLE001
                 return True
 
@@ -447,9 +457,8 @@ class MicCue(QWidget):
             "message_level": "info",
             "evidence": {"source_switch": {"from": frm, "to": to, "reason": reason}},
             "ts": time.time(),
-            "audio_source": self._audio_source,
-            "audio_device": self._audio_device,
         }
+        self._enrich(d)          # meeting/silent/audio_source/audio_device 一起补上
         self._q.put(("verdict", (f"{msg}（{reason}）", "#8b96a5")))
         pub = getattr(self, "_pub", None)
         if pub is not None:
@@ -495,26 +504,34 @@ class MicCue(QWidget):
             "source": str(getattr(cur, "source", "") or ""),
         }
 
-    def _on_event(self, ev) -> None:
-        """PetListener 的事件 → 一行结论（状态点也顺手变一下）。"""
-        d = ev.to_dict() if hasattr(ev, "to_dict") else dict(ev)
-        # G3：会议状态挂在事件顶层，不动六态枚举（六态是契约，会议是字段）
+    def _enrich(self, d: dict) -> dict:
+        """给事件补上"每次都该有"的四个字段：meeting / silent / audio_source / audio_device。
+
+        为什么要抽成一个函数：`_push_source()` 原来自己拼了一个事件 dict，
+        里面**没有 meeting 和 silent**——换源事件一进 hub，`/api/pet/state` 上那两个
+        字段就整个消失了（实测 13:33：`message="对方没声音，先听这台电脑的麦克风"`，
+        meeting=None）。2号 13:45 报"没有 meeting"有一部分就是这条造成的，
+        不只是"旧进程"。以后任何新事件都从这里过一遍，别再各拼一份。
+        """
         try:
             d["meeting"] = self._meeting_dict()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - 检测失败不该让事件发不出去
             pass
-        # 2号 2026-12-09 10:58：状态里必须有 audio_source / audio_device，
-        # 因为 --quiet 之后没有探针窗，这是唯一能看出在哪条源上的地方
         d["audio_source"] = self._audio_source
         d["audio_device"] = self._audio_device
-        # 2号 13:25：level_filter 的语义是"不弹气泡但留痕"，所以这里只打标不拦截——
-        # 事件照旧进 /ws/pet 与 history，前端看 silent 决定弹不弹、抖不抖球。
         try:
             from server.core.pet_settings import is_silent
 
             d["silent"] = is_silent(str(d.get("message_level") or ""), self._level_filter)
         except Exception:  # noqa: BLE001
             d["silent"] = False
+        return d
+
+    def _on_event(self, ev) -> None:
+        """PetListener 的事件 → 一行结论（状态点也顺手变一下）。"""
+        d = ev.to_dict() if hasattr(ev, "to_dict") else dict(ev)
+        # G3：会议状态挂在事件顶层，不动六态枚举（六态是契约，会议是字段）
+        self._enrich(d)
         p = d.get("evidence", {}).get("voice_p")
         head = {"alert": "⚠ ", "error": "? ", "thinking": "… "}.get(d.get("status", ""), "")
         tail = f"   p={p:.2f}" if isinstance(p, (int, float)) else ""

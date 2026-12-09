@@ -16,7 +16,9 @@ if str(ROOT) not in sys.path:
 from server.core.meeting_watch import (  # noqa: E402
     CALL_TITLE_HINTS,
     KNOWN_APPS,
+    MeetingState,
     MeetingWatcher,
+    counts_as_meeting,
     WindowInfo,
     classify,
 )
@@ -137,6 +139,17 @@ def main() -> int:
     w6.poll()
     t6[0] += 3.0
     check(w6.poll().active is True, "reset 用例前置：先激活")
+
+    print("== counts_as_meeting：unknown 不算会议（默认） ==")
+    known = MeetingState(active=True, app="腾讯会议", source="known")
+    unknown = MeetingState(active=True, app="未知", source="unknown")
+    off = MeetingState(active=False, source="")
+    check(counts_as_meeting(known) is True, "known 算会议")
+    check(counts_as_meeting(unknown) is False, "unknown 默认不算会议（否则任何声音都开门控）")
+    check(counts_as_meeting(unknown, allow_unknown=True) is True,
+          "allow_unknown=True 时恢复旧行为（SHENYING_GATE_UNKNOWN_MEETING=1）")
+    check(counts_as_meeting(off) is False, "没会议不算")
+    check(counts_as_meeting(None) is False, "None 不炸、不算会议")
 
     total = _n
     if _bad:

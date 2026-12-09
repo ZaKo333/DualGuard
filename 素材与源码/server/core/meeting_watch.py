@@ -85,6 +85,33 @@ class MeetingState:
                 "since_s": round(self.since_s, 1), "source": self.source}
 
 
+def counts_as_meeting(state: MeetingState | None, allow_unknown: bool = False) -> bool:
+    """这个状态能不能当"在会议里"用（ASR 门控 / 换源判据）。
+
+    为什么要单独一个函数：`active` 有两个来源，含义不同。
+
+    - `source="known"`：进程名或标题认出来了，确定在开会；
+    - `source="unknown"`：**只是回环里有人声**，进程没认出来。这条兜底是为了
+      "用了不认识的会议软件也能工作"，但它的副作用是"任何声音都算在开会"——
+      演示现场放个视频、说句话，ASR 门控就全开了，等于常开麦克风。
+
+    2026-12-09 13:30（1号）实测：只是用扬声器放了一段 wav，就得到
+    `active=True app=未知 source=unknown`。所以默认 **unknown 不算会议**，
+    要用回来设 `SHENYING_GATE_UNKNOWN_MEETING=1`。
+
+    注意：这里只管"门控/换源"，前端显示的 `meeting` 字段仍然如实给 `active=True`
+    （用户该看到"检测到声音（未识别会议）"，而不是被瞒掉）。
+    """
+    if state is None:
+        return False
+    if not state.active:
+        return False
+    if state.source == "unknown":
+        return bool(allow_unknown)
+    return True
+
+
+
 # --------------------------------------------------------------------------
 # 窗口枚举（ctypes，不依赖 pywin32 / psutil）
 # --------------------------------------------------------------------------
