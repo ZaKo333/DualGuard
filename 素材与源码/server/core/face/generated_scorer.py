@@ -116,9 +116,15 @@ class Scorer:
         # 8 是这台机器（24 核）的甜点：比默认快 4.4 倍，且不会把复核器上游饿死。
         so = ort.SessionOptions()
         try:
-            so.intra_op_num_threads = int(os.getenv("SHENYING_GENERATED_THREADS") or 2)
+            # 3号 17:05 的线程扫描（310px 真实补丁）：2/4/8 线程分数完全相同（-3.4719），
+            # 墙钟 1540~1690 / 1024~1584 / 659~758 ms，占用核数 1.8~1.9 / 3.4~3.7 / 6.9~7.0。
+            # 因为每次调用的 CPU 总量不变（≈4.3 秒），取哪档只影响"墙钟 ↔ 同时抢几个核"。
+            # 我 16:50 先定 2，理由是少抢核；但 2 线程墙钟 2.1~2.4s 贴着 3.0s 预算，
+            # 机器一忙就会掉进"超时无证据"。定 4：墙钟约 1.0~1.5s、留一倍余量，
+            # 而均摊 CPU 一样（4.3 CPU 秒 / 12 秒 ≈ 0.36 核）。
+            so.intra_op_num_threads = int(os.getenv("SHENYING_GENERATED_THREADS") or 4)
         except ValueError:
-            so.intra_op_num_threads = 2
+            so.intra_op_num_threads = 4
         so.inter_op_num_threads = 1
         self.sess = ort.InferenceSession(str(feat_onnx or FEAT_ONNX), so, providers=providers)
         self.input_name = self.sess.get_inputs()[0].name

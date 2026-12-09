@@ -172,6 +172,10 @@ class SessionStats:
     # 送检补丁的短边像素（最近 120 帧）。2号 2026-12-07：客户端 max_width=384 会把
     # 大脸压到 384 补丁上限，"压了多少"必须能看见，否则 384 是个黑盒。
     patch_px_hist: deque = field(default_factory=lambda: deque(maxlen=120))
+    # 整脸生成轴"补丁里检不到脸"的帧数。3号 2026-12-09 17:10 要求单列：
+    # 那次错位时 patch_px=254 / lap_var=698 全正常，任何人看像素都会去调阈值，
+    # 而真相是补丁里只有背景。这个计数非 0 就等于"采集端框/图错位"的告警灯。
+    gen_gate_noface: int = 0
 
     def patch_px_stats(self) -> dict:
         """送检补丁短边的 last/median/min（最近 120 帧，空时全 None）。"""
@@ -213,6 +217,7 @@ class SessionStats:
             # 的 grade1 是**常态基线**，所以它恒 ≈1.0、没有分辨力。保留旧字段兼容看板，
             # 另给一个真正能看的 heavy_ratio（grade2 占比 = 重度平滑）。
             "heavy_ratio": (round(self.grades.get(2, 0) / max(1, sum(self.grades.values())), 3)),
+            "gen_gate_noface": self.gen_gate_noface,
             "small_face_frames": self.small_face_frames,
             "reference_frames": self.reference_frames,
             "spike_suppressed": self.spike_suppressed,
@@ -1020,6 +1025,8 @@ class Session:
                     except Exception as exc:  # noqa: BLE001
                         # 检脸本身出错时不要因此否掉证据，按"有脸"处理并记一笔
                         self.stats.last_error = f"patch facecheck: {exc}"
+                    if no_face:
+                        self.stats.gen_gate_noface += 1
                     gated = no_face
                 # **必须走线程池**：3 号 实测这个头在 CPU EP 上满载 377~800ms（空载 260ms），
                 # 在事件循环里同步调会把整条链（含复核 6s 预算）压出队。
