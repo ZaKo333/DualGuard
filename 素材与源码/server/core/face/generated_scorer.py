@@ -26,9 +26,46 @@ import numpy as np
 
 #: `素材与源码\server\core\face\generated_scorer.py` → 仓库根
 WS = pathlib.Path(__file__).resolve().parents[4]
-FEAT_ONNX = WS / "_对话与产物" / "模型" / "gend_feat.onnx"
+_OLD_FEAT = WS / "_对话与产物" / "模型" / "gend_feat.onnx"
 #: 判定头由 `素材与源码\tools\fit_head.py` 产出（13 KB，可入库）
-HEAD_NPZ = WS / "鉴真基线测试" / "结果" / "验收" / "face_gen_head.npz"
+_OLD_HEAD = WS / "鉴真基线测试" / "结果" / "验收" / "face_gen_head.npz"
+
+
+def _resolve(name: str, old: pathlib.Path) -> pathlib.Path:
+    """模型文件路径：优先 `$SHENYING_MODELS\\face\\<name>`，其次历史位置。
+
+    为 48 号文档的"方案 B"（模型外置到 `models\\`）准备：launcher 用环境变量
+    把 `models\\` 指过去，进程照常启动。
+    两个位置都没有文件时返回候选路径本身——调用方按"文件不存在"报错，
+    **不在这里静默降级**（降级会让演示时以为"能用"，实际是"仅供参考"）。
+    """
+    root = (os.environ.get("SHENYING_MODELS") or "").strip()
+    if not root:
+        return old
+    cand = pathlib.Path(root) / "face" / name
+    if cand.is_file():
+        return cand
+    # 打包验收时打开：`SHENYING_MODELS_STRICT=1` 就绝不回退，
+    # 免得"包里少了模型、却悄悄用了仓库里的那份"这种假绿。
+    if (os.environ.get("SHENYING_MODELS_STRICT") or "").strip() not in ("", "0", "false"):
+        return cand
+    return old if old.is_file() else cand
+
+
+FEAT_ONNX = _resolve("gend_feat.onnx", _OLD_FEAT)
+HEAD_NPZ = _resolve("face_gen_head.npz", _OLD_HEAD)
+
+
+def paths() -> dict[str, str]:
+    """当前实际使用的两个模型路径＋解析来源，给启动日志用。"""
+    env = (os.environ.get("SHENYING_MODELS") or "").strip()
+    return {
+        "shenying_models": env or "(未设置)",
+        "feat_onnx": str(FEAT_ONNX),
+        "feat_ok": str(FEAT_ONNX.is_file()),
+        "head_npz": str(HEAD_NPZ),
+        "head_ok": str(HEAD_NPZ.is_file()),
+    }
 
 MEAN = np.array([0.48145466, 0.4578275, 0.40821073], dtype=np.float32)
 STD = np.array([0.26862954, 0.26130258, 0.27577711], dtype=np.float32)

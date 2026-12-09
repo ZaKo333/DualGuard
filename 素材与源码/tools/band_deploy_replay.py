@@ -5,7 +5,8 @@
 `tools/probe_band_real.py` 量到真人这一档 max +3.83（717 帧），但那是**解码视频的原生帧**，
 没走客户端的预处理。真机日志里另有一组数（312 帧，max −1.24），差 5 分——因为客户端还有三道：
 
-  a. 人脸短边 ≥150px 时做 USM（`face_sharpen=0.8`，σ=1.2）
+  a. 人脸短边 ≥150px 时做 USM（强度读 `configs/client.yaml` 的 `face_sharpen`，σ=1.2）
+     ——**2026-12-09 `1bb6572` 起该值已置 0（演示期关锐化），所以现网只有 b、c 两道**
   b. 长边 > `max_width=384` 时 `INTER_AREA` 缩小
   c. JPEG q=80 编码再解码
 
@@ -17,8 +18,11 @@
 对同一帧、同一个补丁，算三个分数：
 
     native  = analyze(patch)                      # 原生，等同于 probe_band_real
-    deploy  = analyze(deploy_path(patch))         # USM + 384 上限 + JPEG q80
+    deploy  = analyze(deploy_path(patch))         # [USM 若开] + 384 上限 + JPEG q80
     usm_only= analyze(usm(patch))                 # 只锐化，隔离出"锐化"的贡献
+
+> 2026-12-09 起 `face_sharpen=0`，`deploy` 列 == "384+q80"，`usm_only` 列退化成 `native`。
+> 要复现当年 +4.19 那种带锐化的旧数（已作废，仅作参照）：`--usm 0.8`。
 
 三列配对写进 `out/band_deploy.csv`，再按视频/按人看 max 与中位。
 
@@ -31,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import re
 import sys
 from pathlib import Path
 
@@ -51,10 +56,27 @@ VIDEO_DIRS = [
     ROOT.parent / "鉴真基线测试" / "视频" / "R0",
 ]
 
-# 与 configs/client.yaml 的 capture 段保持一致
-SHARPEN_AMOUNT = 0.8
+# 与 configs/client.yaml 的 capture 段保持一致。
+# **强度必须从配置读**：2026-12-09 的 `1bb6572` 把 `face_sharpen` 从 0.8 置 0（演示期），
+# 这里若还硬编码 0.8，跑出来的"部署链路 +4.19"就是一条线上根本不存在的路径。
 SHARPEN_SIGMA = 1.2
 SHARPEN_MIN_FACE_PX = 150
+
+
+def _cfg_sharpen() -> float:
+    """读 `素材与源码/configs/client.yaml` 的 capture.face_sharpen，读不到就当 0（关）。"""
+    p = ROOT / "configs" / "client.yaml"
+    try:
+        for line in p.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"\s*face_sharpen:\s*([0-9.]+)", line)
+            if m:
+                return float(m.group(1))
+    except OSError:
+        pass
+    return 0.0
+
+
+SHARPEN_AMOUNT = _cfg_sharpen()
 MAX_WIDTH = 384
 JPEG_QUALITY = 80
 
@@ -97,7 +119,14 @@ def main() -> int:
     ap.add_argument("--fps", type=float, default=2.0)
     ap.add_argument("--limit", type=int, default=0, help="最多分析多少帧（0=不限）")
     ap.add_argument("--out", default=str(ROOT / "out" / "band_deploy.csv"))
+    ap.add_argument("--usm", type=float, default=None,
+                    help="强制锐化强度（默认读 configs/client.yaml，现为 0=关）")
     args = ap.parse_args()
+
+    amount = float(args.usm) if args.usm is not None else SHARPEN_AMOUNT
+    print(f"[cfg] face_sharpen = {amount:g}"
+          f"{'（--usm 覆盖）' if args.usm is not None else '（configs/client.yaml）'}"
+          f"，锐化臂{'停用' if amount <= 0 else '启用'}", flush=True)
 
     lo, hi = args.band
     generated_head.autoload("enforce")
@@ -134,8 +163,8 @@ def main() -> int:
                 continue
 
             face_short = int(min(w, h))
-            sharpened = face_short >= SHARPEN_MIN_FACE_PX
-            src = usm(patch) if sharpened else patch
+            sharpened = amount > 0 and face_short >= SHARPEN_MIN_FACE_PX
+            src = usm(patch, amount) if sharpened else patch
 
             native = score_of(patch)
             usm_only = score_of(src) if sharpened else native
