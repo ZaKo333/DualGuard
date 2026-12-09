@@ -110,7 +110,7 @@ def main() -> int:
     check("第 2 次 → thinking", t2 is not None and t2.status == "thinking")
     check("第 3 次 → error", t3 is not None and t3.status == "error", str(t3 and t3.status))
     check("error 的 level 是 warn", t3 is not None and t3.message_level == "warn")
-    check("error 带原因", t3 is not None and t3.evidence.get("reason") == "recheck_unavailable")
+    check("error 带原因", t3 is not None and t3.evidence.get("reason") == "recheck_no_result")
     check("计数归零，不连喷", pl4.snapshot()["no_result_streak"] == 0)
     t4 = pl4.poll(now=436.0)
     check("再超时从 1 重新数（不是立刻又 error）",

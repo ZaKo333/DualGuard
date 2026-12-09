@@ -557,9 +557,9 @@ class PetListener:
                 self._no_result_streak = 0
                 self._thinking_since = 0.0
                 return self._emit(PetEvent(
-                    "error", "鉴真引擎没连上，先按真人处理", "warn",
+                    "error", "复核超时，先按真人处理", "warn",
                     {"text": self._raw[-1] if self._raw else "",
-                     "reason": "recheck_unavailable", "failures": streak}, now))
+                     "reason": "recheck_no_result", "failures": streak}, now))
             return self._emit(PetEvent(
                 "thinking", "正在比对这段声音…", "info",
                 {"text": self._raw[-1] if self._raw else "",
@@ -601,8 +601,9 @@ class PetListener:
                         self._thinking_since = 0.0
                         reason = "recheck_5xx" if kind == "5xx" else "recheck_timeout"
                         print(f"[pet] 连续 {streak} 次{kind} → 报 error（{reason}）", flush=True)
+                        msg = "复核服务出错，先按真人处理" if kind == "5xx" else "复核超时，先按真人处理"
                         return self._emit(PetEvent(
-                            "error", "鉴真引擎没连上，先按真人处理", "warn",
+                            "error", msg, "warn",
                             {"text": self._raw[-1] if self._raw else "",
                              "reason": reason, "failures": streak, "kind": kind,
                              "threshold": need}, now))

@@ -130,7 +130,7 @@ def main() -> int:
     t3 = pl2.poll(now=327.0)
     check("第 3 次超时 → error + 说明",
           t3 is not None and t3.status == "error"
-          and t3.evidence.get("reason") == "recheck_unavailable"
+          and t3.evidence.get("reason") == "recheck_no_result"
           and t3.message_level == "warn", str(t3 and (t3.status, t3.evidence)))
     check("报完 error 计数归零，不连喷", pl2.snapshot()["no_result_streak"] == 0)
 
