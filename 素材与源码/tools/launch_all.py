@@ -46,10 +46,20 @@ for _stream in (sys.stdout, sys.stderr):
 
 HERE = Path(__file__).resolve().parent          # 素材与源码/tools（源码）或 _MEIPASS/tools（打包）
 if getattr(sys, "frozen", False):
-    # 打包成 DualGuard.exe 后：exe 放 素材与源码/dist/ 下，所以 SRC = exe 的上一级
+    # 打包成 DualGuard.exe 后有两种摆法，都要能认：
+    #  ① 包根：DualGuard\DualGuard.exe        → SRC = DualGuard\素材与源码
+    #  ② 旧摆法：素材与源码\dist\DualGuard.exe → SRC = 素材与源码
     _exe_dir = Path(sys.executable).resolve().parent
-    SRC = _exe_dir.parent if _exe_dir.name.lower() == "dist" else _exe_dir
-    ROOT = SRC.parent
+    _sibling = _exe_dir / "素材与源码"
+    if _sibling.is_dir():
+        ROOT = _exe_dir
+        SRC = _sibling
+    elif _exe_dir.name.lower() == "dist":
+        SRC = _exe_dir.parent
+        ROOT = SRC.parent
+    else:
+        SRC = _exe_dir
+        ROOT = _exe_dir.parent
 else:
     SRC = HERE.parent                            # 素材与源码/
     ROOT = SRC.parent                            # 项目根
@@ -593,8 +603,12 @@ def check(c: dict) -> int:
 def main() -> int:
     # 被重定向到文件时（4号 录屏、演示排障都这么跑）print 默认块缓冲，
     # 日志会一直空着直到进程退出 —— 排查时看不到"卡在哪一步"。
+    # 顺带把重定向时的编码钉成 UTF-8：cmd 里 exe 输出是 GBK，用 PowerShell
+    # 的 Out-File -Encoding utf8 接就会整片乱码（2026-12-09 实测）。
     try:
-        sys.stdout.reconfigure(line_buffering=True)
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
+        if not sys.stdout.isatty():
+            sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
     ap = argparse.ArgumentParser(description="一键启动 DualGuard 三进程")
