@@ -464,7 +464,7 @@ class SettingsPoller(threading.Thread):
         self.stop_flag.set()
 
 
-BALL_HEAL_S = 20.0
+BALL_HEAL_S = 6.0
 
 
 class BlankWatch(threading.Thread):
@@ -508,14 +508,14 @@ class BlankWatch(threading.Thread):
                 if r.right - r.left < 8 or r.bottom - r.top < 8:
                     continue
                 im = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom)).convert("RGB")
-                if float(np.asarray(im).astype("int16").std()) >= 3.0:
+                if float(np.asarray(im).astype("int16").std()) >= 10.0:
                     self.warned = False
                     continue
                 print("[ball] 球没画面了，先强制重绘一次")
                 self.heal(hwnd)
                 time.sleep(0.4)
                 im = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom)).convert("RGB")
-                if float(np.asarray(im).astype("int16").std()) >= 3.0:
+                if float(np.asarray(im).astype("int16").std()) >= 10.0:
                     print("[ball] 重绘已恢复")
                     self.warned = False
                     continue
@@ -523,7 +523,7 @@ class BlankWatch(threading.Thread):
                 self.rebuild()
                 time.sleep(1.0)
                 im = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom)).convert("RGB")
-                if float(np.asarray(im).astype("int16").std()) >= 3.0:
+                if float(np.asarray(im).astype("int16").std()) >= 10.0:
                     print("[ball] 重建后恢复")
                     self.warned = False
                 elif not self.warned:
@@ -726,6 +726,7 @@ def main(argv: list[str] | None = None) -> int:
     # 球窗口自己的消息循环去应用。
     WM_APP_APPLY = 0x8000 + 1
     WM_APP_REBUILD = 0x8000 + 2
+    WM_APP_REPAINT = 0x8000 + 3
     pending: list = []
     pending_lock = threading.Lock()
     last = {"message": None, "risk": None, "monitoring": True}
@@ -782,12 +783,43 @@ def main(argv: list[str] | None = None) -> int:
 
     _orig_ball_msg = ball.ball.on_message
 
+    def _force_paint() -> None:
+        """把球重新画一次。
+
+        UpdateLayeredWindow 的窗口，ShowWindow/RedrawWindow 都不会让它重新出图 ——
+        必须重新抓背景 + 重新渲染位图并推给窗口。球"窗口在、画面是空的"时，
+        真正有效的只有这一条路。
+        """
+        b = ball_holder.get("ball")
+        if b is None:
+            return
+        try:
+            b._refresh_bg(fast=False)
+        except Exception:
+            pass
+        try:
+            b._render()
+        except Exception:
+            pass
+        try:
+            layered.user32.RedrawWindow(int(getattr(b.ball, "hwnd", 0)),
+                                        None, None, 0x0001 | 0x0004 | 0x0100)
+        except Exception:
+            pass
+
     def _ball_msg(hwnd, msg, wp, lp):
         if msg == WM_APP_APPLY:
             try:
                 _apply_pending()
             except Exception as exc:  # noqa: BLE001
                 sys.stderr.write(f"[warn] 应用状态失败：{exc!r}\n")
+                sys.stderr.flush()
+            return 0
+        if msg == WM_APP_REPAINT:
+            try:
+                _force_paint()
+            except Exception as exc:  # noqa: BLE001
+                sys.stderr.write(f"[warn] 重绘失败：{exc!r}\n")
                 sys.stderr.flush()
             return 0
         if msg == WM_APP_REBUILD:
@@ -848,19 +880,52 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             pass
         print(f"[ball] 球径已改为 {int(round(64 * target))}px")
+        _force_paint()
+
+        # 只补一次不够：紧跟 show() 抓背景会抓到还没画好的空屏。隔一段时间再补两次。
+        def _late_paint() -> None:
+            try:
+                layered.user32.PostMessageW(
+                    int(getattr(ball_holder.get("ball").ball, "hwnd", 0)), WM_APP_REPAINT, 0, 0)
+            except Exception:
+                pass
+
+        threading.Timer(0.6, _late_paint).start()
+        threading.Timer(1.8, _late_paint).start()
 
     ball.ball.on_message = _ball_msg
 
-    # 设置页「保存」之后球要真的变：轮询 ball_scale，变了就重建（UI 线程里做）。
-    def _request_scale(v: float) -> None:
-        ui["want_scale"] = float(v)
+    # 设置页「保存」之后球要真的变。
+    # 试过在进程内销毁重建 BallUI：窗口尺寸变了，但新窗口永远画不出东西
+    # （UpdateLayeredWindow + set_qa_capture 的组合在重建路径上拿不到位图，
+    # 补重绘、延迟重绘都救不回来）。所以改成"换球径 = 换个进程起球"：
+    # 新进程从零建球，第一次绘制一定正常，位置也从 ball_pos.json 接着来。
+    def _restart_with_scale(v: float) -> None:
+        # 只比"设置值 vs 本进程启动时的 --scale"：相等就不动。
+        # 之前用 BALL_RESTARTED 环境变量防套娃，那个标记会跟着新进程活下去，
+        # 于是"改第一次生效，之后再改毫无反应"——这里不再用标记。
+        if abs(float(v) - float(args.scale)) < 1e-6:
+            return
+        argv = [a for a in sys.argv[1:]]
+        for i, a in enumerate(argv):
+            if a == "--scale" and i + 1 < len(argv):
+                argv[i + 1] = f"{float(v):.3f}"
+                break
+        else:
+            argv += ["--scale", f"{float(v):.3f}"]
+        env = dict(os.environ)
+        env.pop("BALL_RESTARTED", None)
+        cmd = [sys.executable, str(Path(__file__).resolve()), *argv]
+        print(f"[ball] 球径改为 {float(v):.3f}，换进程重启：{' '.join(cmd)}", flush=True)
         try:
-            hwnd = ball_holder["ball"].ball.hwnd
-            layered.user32.PostMessageW(hwnd, WM_APP_REBUILD, 0, 0)
-        except Exception:
-            pass
+            subprocess.Popen(cmd, cwd=str(ROOT), env=env, close_fds=True,
+                             creationflags=0x00000008)      # DETACHED_PROCESS
+        except Exception as exc:  # noqa: BLE001
+            print(f"[ball][warn] 重启失败：{exc!r}", flush=True)
+            return
+        app_state["running"] = False
 
-    settings_poller = SettingsPoller(args.api, args.token, _request_scale)
+    settings_poller = SettingsPoller(args.api, args.token, _restart_with_scale)
     settings_poller.start()
 
     def on_state(monitoring: bool, risk: str, message: str | None,
@@ -886,9 +951,22 @@ def main(argv: list[str] | None = None) -> int:
         u = layered.user32
         u.ShowWindow(hwnd, 1)                                  # SW_SHOWNORMAL
         u.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)  # TOPMOST|NOSIZE|NOSIZE2
-        u.RedrawWindow(hwnd, None, None, 0x0001 | 0x0004 | 0x0100)      # INVALIDATE|ERASE|UPDATENOW
+        # RedrawWindow 对 UpdateLayeredWindow 的窗口无效，真正让球出图的是 UI 线程里
+        # 的"重新抓背景 + 重新渲染"，所以这里排队交回去，而不是原地刷。
+        try:
+            layered.user32.PostMessageW(int(hwnd), WM_APP_REPAINT, 0, 0)
+        except Exception:
+            pass
 
     def _rebuild_ball() -> None:
+        # 没有待应用的球径时不要重建（重建出来的新球同样不会自动出图，等于白折腾）；
+        # 这种情况只重绘。
+        if not ui.get("want_scale"):
+            try:
+                layered.user32.PostMessageW(int(getattr(ball.ball, "hwnd", 0)), WM_APP_REPAINT, 0, 0)
+            except Exception:
+                pass
+            return
         layered.user32.PostMessageW(ball.ball.hwnd, WM_APP_REBUILD, 0, 0)
 
     healer = BlankWatch(lambda: getattr(ball.ball, "hwnd", 0), _heal, _rebuild_ball)
