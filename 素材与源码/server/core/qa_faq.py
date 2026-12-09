@@ -28,7 +28,15 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "kb-ai-voice": ("克隆", "声音", "语音", "打电话", "亲人", "孩子", "救急", "模仿"),
     "kb-share-screen": ("共享屏幕", "远程", "向日葵", "ToDesk", "TeamViewer", "投屏", "控制"),
     "kb-code": ("验证码", "短信码", "转账口令", "动态码", "报给我", "念一下"),
+    # 2026-12-09 12:40 补：真人最常问的两句（"被骗了怎么办""我已经转了"）原来全落在
+    # "未命中"里，不是因为知识库没有这张卡，而是没有哪张卡的别名接得住它。
+    "kb-after-scam": ("被骗", "上当了", "已经转", "转出去了", "钱转走", "追回", "能追回",
+                      "报案", "报警", "怎么处理", "96110", "止损", "冻结"),
 }
+
+# 寒暄：用户第一句往往是"你好"，不是查询。直接回"未命中"很像坏掉，
+# 这里给一段引导 + 三张卡当 chip（不编造命中，topic.id 记作 greeting）。
+GREETINGS: tuple[str, ...] = ("你好", "您好", "在吗", "在么", "嗨", "哈喽", "hello", "hi")
 
 # 每一层的短名（页面 chip 与 meta 行都会显示）
 LAYER_NAME: dict[str, str] = {
@@ -40,7 +48,16 @@ LAYER_NAME: dict[str, str] = {
     "voice_clone": "AI 克隆声音",
     "screen_share": "共享屏幕",
     "code": "验证码/口令",
+    "after_scam": "已经被骗",
+    "greeting": "怎么问",
 }
+
+GREETING_SHORT = "我在。说说你遇到的情况，我帮你对一下是不是骗局。"
+GREETING_BODY = (
+    "直接描述就行：谁联系你的、让你做什么、有没有让你转钱/报验证码/共享屏幕。\n"
+    "也可以点下面几个常见问题。已经转了钱的，先看「已经被骗了怎么办」，"
+    "30 分钟内是止付黄金期。"
+)
 
 
 def layer_of(item: dict) -> tuple[str, str]:
@@ -94,8 +111,39 @@ NOT_FOUND_BODY = (
 DEMO_NOTICE = "演示态：答案取自本地防骗知识库（不联网、不调用大模型），每条都标了知识卡 id。"
 
 
+def is_greeting(question: str) -> bool:
+    """只认"短且只有寒暄"的问句，避免"你好，我被骗了"被当成打招呼。
+
+    做法：把寒暄词与标点从问句里剥掉，**剩下的字不超过 2 个**才算寒暄。
+    第一版只判长度 ≤8 且含寒暄词，结果"你好，我被骗了"（7 字）被吞成 greeting，
+    正好吞掉最该答的那句。
+    """
+    q = (question or "").strip().lower()
+    if not q or len(q) > 12:
+        return False
+    core = q
+    for g in GREETINGS:
+        core = core.replace(g, "")
+    core = core.strip("。！？!?~～…,，、 \t")
+    return len(core) <= 2 and any(g in q for g in GREETINGS)
+
+
 def answer_payload(items: list[dict], question: str, latency_ms: int) -> dict[str, Any]:
     """拼出前端要的形状（见 前端整合V3\\web\\monitor-live.js 的 qaAnswerNode）。"""
+    if is_greeting(question):
+        return {
+            "answer_short": GREETING_SHORT,
+            "answer_body": GREETING_BODY,
+            "steps": [],
+            "sources": ["DualGuard 防骗知识库"],
+            "related_queries": [it["title"] for it in items[:3]],
+            "risk_flags": [],
+            "confidence": 0.9,
+            "latency_ms": latency_ms,
+            "notice": DEMO_NOTICE,
+            "topic": {"id": "greeting", "layer": "greeting", "layer_name": LAYER_NAME["greeting"]},
+            "agent": {"mode": "local", "model": "", "demo": True},
+        }
     item, top = best_match(items, question)
     if item is None:
         return {

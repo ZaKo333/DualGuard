@@ -767,6 +767,7 @@ async def kb(tags: str | None = Query(default=None)) -> dict:
 # id（不接模型，页面标「演示态」）。形状对齐 前端整合V3\web\monitor-live.js:5944 起。
 
 from server.core import qa_faq  # noqa: E402
+from server.core import qa_llm  # noqa: E402
 
 
 @app.get("/api/qa/health")
@@ -784,8 +785,11 @@ async def qa_health() -> dict:
         "kb_version": data.get("version") or (data.get("updated_at") or "")[:10] or "—",
         "counts": {"cards": len(items), "laws": 0, "eval_questions": 0},
         "layers": sorted(layers.values(), key=lambda r: (-r["count"], r["layer"])),
-        "agent": {"mode": "local", "model": "", "demo": True},
-        "llm": {"available": False, "last_error": "演示态：未接大模型，答案全部来自本地知识库"},
+        "agent": {"mode": "llm" if qa_llm.shared().available else "local",
+                  "model": qa_llm.shared().cfg.model if qa_llm.shared().available else "",
+                  "demo": True},
+        "llm": {**qa_llm.shared().snapshot(),
+                "last_error": qa_llm.shared().last_error or qa_llm.shared().disabled_reason},
     }
 
 
@@ -819,6 +823,25 @@ async def qa_agent(body: dict = Body(...)) -> dict:
     payload = qa_faq.answer_payload(items, question, ms)
     payload["ok"] = True
     payload["question"] = question
+
+    # 知识库没这张卡时，用大模型兜一句人话（有 key 才调；没 key 保持"未命中"）。
+    # 放在知识库之后、且**只兜 not_found**，是为了让能溯源的答案永远优先。
+    llm = qa_llm.shared()
+    if "not_found" in (payload.get("risk_flags") or []) and llm.available:
+        try:
+            res = await asyncio.wait_for(asyncio.to_thread(llm.answer, question), timeout=9.0)
+        except (asyncio.TimeoutError, Exception):  # noqa: B014 - 兜底层不能拖垮答题
+            res = {"ok": False, "error": "timeout_or_error"}
+        if res.get("ok"):
+            level = str(res.get("level") or "none")
+            payload["answer_short"] = res["answer_short"] or payload["answer_short"]
+            payload["answer_body"] = res["answer_body"] or payload["answer_body"]
+            payload["risk_flags"] = {"danger": ["scam"], "warn": ["suspicious"]}.get(level, [])
+            payload["confidence"] = {"danger": 0.82, "warn": 0.66}.get(level, 0.55)
+            payload["sources"] = [f"模型 · {llm.cfg.model}", "DualGuard 防骗知识库"]
+            payload["notice"] = qa_llm.NOTICE_LLM
+            payload["agent"] = {"mode": "llm", "model": llm.cfg.model, "demo": True, "level": level}
+            payload["latency_ms"] = int((time.perf_counter() - t0) * 1000)
     return payload
 
 
@@ -861,7 +884,7 @@ async def pet_history(n: int = 20) -> dict:
 
 
 # ------------------------------------------------------------------ 桌宠设置
-# 契约见 设计与开发文档\47-桌宠设置接口.md（5号 16:25 定死字段与鉴权）。
+# 契约见 设计与开发文档\04-接口与实现\47-桌宠设置接口.md（5号 16:25 定死字段与鉴权）。
 # 生效链路：服务端只负责"存 + 回真值"，球每 3 秒读同一份文件（5号 16:08 拍板：
 # 球只读不写）。这样球重启、页面刷新、托盘改开关，都落到同一份 JSON 上。
 
