@@ -1,6 +1,11 @@
 const { app, BrowserWindow, shell } = require('electron');
 const path = require('path');
 
+// 本地页面没有"版本号"，Chromium 会把 js/css 缓存在 userData 里：改完代码
+// 刷新一下看不出变化，很容易被当成没生效（今天就踩过一次）。桌面壳不需要
+// HTTP 缓存，直接关掉，配套 route-settings.js 给动态脚本加的 ?v=。
+app.commandLine.appendSwitch('disable-http-cache');
+
 // 方案 A（2号 2026-12-08 20:30）：壳不再向 8000 要页面
 //   - 页面：本地 file:// 加载 web\index.html（1号 已关掉服务端静态托管，0ab7a12）
 //   - 后端：地址经 ?api= 传给页面，route-settings.js 启动时落成 dg_cfg.svc

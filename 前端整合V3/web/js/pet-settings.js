@@ -3,7 +3,7 @@
  * 这一页是「人看的页面层」：把桌宠现在散在托盘菜单、命令行参数里的开关
  * 变成看得见、改得动、撤得回的东西。球本体和状态内容不在这一层。
  *
- * 接口契约（schema 见 设计与开发文档\47-桌宠设置接口.md）：
+ * 接口契约（schema 见 设计与开发文档\04-接口与实现\47-桌宠设置接口.md）：
  *   GET    /healthz                 免 token   服务连通性
  *   GET    /api/pet/settings        免 token   读设置（未上线时 401/404）
  *   PUT    /api/pet/settings        必带 token 写设置（整对象覆盖）
@@ -94,6 +94,8 @@
     healthState: 'loading',
     consent: null,
     consentState: 'loading',
+    confirmRevoke: false,   // 撤销是破坏性动作，先亮一次「确认撤销 / 取消」
+    revokedJustNow: false,  // 刚撤成功，卡里留一句结果，别让状态无声地变
     moreOpen: false,
     busy: false,
     note: ''
@@ -170,6 +172,7 @@
       '.pet-itx{min-width:0;flex:1}',
       '.pet-itm{font-size:12.5px;line-height:1.5;color:#1c1c1e;word-break:break-word}',
       '.pet-itt{font-size:11px;color:rgba(0,0,0,.36);margin-top:2px;font-variant-numeric:tabular-nums}',
+    '.pet-silent{font-style:normal;margin-left:6px;padding:1px 5px;border-radius:5px;background:rgba(16,24,40,.06);color:rgba(16,24,40,.55);font-size:10px}',
       '.pet-empty{font-size:12px;color:rgba(0,0,0,.4);padding:14px 0;text-align:center}',
       '.pet-note{font-size:11.5px;color:rgba(0,0,0,.45);min-height:16px;margin-top:10px}',
       '.pet-note.is-ok{color:#1D6E52}.pet-note.is-bad{color:#B3261E}',
@@ -194,6 +197,11 @@
       '.pet-sub{padding:16px 20px 20px}',
       '.pet-sub + .pet-sub{border-top:1px solid rgba(0,0,0,.055)}',
       '.pet-sub .pet-ch{margin-bottom:10px}',
+      '.pet-meet{display:flex;align-items:flex-start;gap:9px;margin-top:12px;padding:10px 12px;border-radius:10px;background:#F7F6F3}',
+      '.pet-meet.is-on{background:#FFF8EA}',
+      '.pet-meet > div{min-width:0}',
+      '.pet-meet b{display:block;font-size:12.5px;font-weight:600;color:#111;line-height:1.3}',
+      '.pet-meet span{display:block;margin-top:2px;font-size:11.5px;color:rgba(0,0,0,.45);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '@media (max-width:1180px){.pet-slider{min-width:180px}}'
     ].join('');
     document.head.appendChild(st);
@@ -214,6 +222,30 @@
     if (isNaN(d.getTime())) return String(iso);
     function p(n) { return n < 10 ? '0' + n : '' + n; }
     return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+
+  // 会议状态带：字段由 2号 定（state.meeting = {active,app,title,since_s,source}）。
+  // 后端还没上报时显式说「未上报」，别让人以为是「没在开会」。
+  var MEET_APP = { wemeeting: '腾讯会议', qq: 'QQ', wechat: '微信', unknown: '其它会议' };
+  function meetBar(st) {
+    var m = st && st.meeting;
+    if (!m || typeof m !== 'object') {
+      return '<div class="pet-meet is-off"><span class="pet-dot"></span>' +
+        '<div><b>会议状态未上报</b><span>桌宠进程还没把 meeting 字段发上来</span></div></div>';
+    }
+    if (!m.active) {
+      return '<div class="pet-meet is-off"><span class="pet-dot"></span>' +
+        '<div><b>未在会议中</b><span>检测到会议进程后自动开始监听</span></div></div>';
+    }
+    var app = MEET_APP[m.app] || m.app || '会议';
+    var since = Number(m.since_s);
+    var sinceTxt = isFinite(since) && since >= 0
+      ? (since >= 60 ? Math.floor(since / 60) + ' 分 ' + Math.round(since % 60) + ' 秒' : Math.round(since) + ' 秒')
+      : '';
+    var src = m.source === 'process' ? '按进程识别' : (m.source ? '按' + m.source : '');
+    return '<div class="pet-meet is-on"><span class="pet-dot warn"></span>' +
+      '<div><b>' + esc(app) + ' · 已监听' + (sinceTxt ? ' ' + esc(sinceTxt) : '') + '</b>' +
+      '<span>' + esc([m.title, src].filter(Boolean).join(' · ') || '正在从回环取音') + '</span></div></div>';
   }
 
   // ---------------- 渲染：主列 ----------------
@@ -270,6 +302,7 @@
           '<div class="pet-itx"><div class="pet-itm">' + esc(st.message) + '</div>' +
           '<div class="pet-itt">' + esc(st.status) + ' · ' + esc(st.message_level) + '</div></div></div>'
         : '') +
+      meetBar(st) +
       '</div>' +
 
       '<div class="pet-card">' +
@@ -309,16 +342,55 @@
   // ---------------- 渲染：右列 ----------------
   function renderSide() {
     var hist = S.hist || [];
+    // silent=true：按级别过滤被压下的那一条 —— 记了，但球不弹气泡（1号 2026-12-09 14:10 的语义）。
+    // 这里照常显示一行，末尾挂个「仅留痕」告诉用户"它其实没响"。
     var items = hist.length ? hist.map(function (it) {
+      var tag = it.silent ? '<i class="pet-silent" title="低于所选级别：记进历史，但不弹气泡">仅留痕</i>' : '';
       return '<div class="pet-it"><span class="pet-dot ' + esc(it.message_level || 'info') + '"></span>' +
         '<div class="pet-itx"><div class="pet-itm">' + esc(it.message || '(无内容)') + '</div>' +
-        '<div class="pet-itt">' + hhmmss(it.received_at) + ' · ' + esc(it.status || '') + '</div></div></div>';
+        '<div class="pet-itt">' + hhmmss(it.received_at) + ' · ' + esc(it.status || '') + tag + '</div></div></div>';
     }).join('') : '<div class="pet-empty">' +
       (S.histState === 'loading' ? '读取中…' : (S.histState === 'error' ? '读取失败' : '还没有播报记录')) + '</div>';
 
+    // 三种状态分开说，别用「待确认」这种半截话：
+    //   已授权  → 有 objection，可以撤销
+    //   未授权  → 桌宠启动时会自己弹窗征求，页面没有「授权」按钮（授权动作在桌宠那边）
+    //   未接入  → /api/pet/consent 没回话
+    var granted = !!(S.consent && S.consent.granted);
     var consentTxt = S.consentState === 'live'
-      ? ((S.consent && S.consent.granted) ? '已授权' : '待确认')
+      ? (granted ? '已授权' : '未授权')
       : (S.consentState === 'loading' ? '检测中' : '未接入');
+
+    // 撤销是破坏性动作：先问一句再动手，动完把结果留在卡里
+    var consentBody;
+    if (S.consentState !== 'live') {
+      consentBody =
+        '<div class="pet-rd">读不到 <code>/api/pet/consent</code>，是不是 ' + esc(base()) + ' 没起来？' +
+        q('GET /api/pet/consent 应当返回 {granted, granted_at, scope, version}。') + '</div>';
+    } else if (!granted) {
+      consentBody =
+        '<div class="pet-rd">没授权时桌宠不收音。点下面按钮当场同意，等同桌宠自己弹的那次窗。' +
+        q('写 %LOCALAPPDATA%\\ShenYingGuard\\consent.json 的 mic 段，与「上传音视频」那份授权互不影响。', true) + '</div>' +
+        '<div class="pet-bar">' +
+        '<button class="pet-btn pet-btn-primary" type="button" data-pet="grant">同意授权</button>' +
+        '</div>' +
+        '<div class="pet-note' + (S.revokedJustNow ? ' is-ok' : '') + '" id="petConsentNote">' +
+        (S.revokedJustNow ? '已撤销 · 下次收音前会重新征求同意' : '') + '</div>';
+    } else if (S.confirmRevoke) {
+      consentBody =
+        '<div class="pet-rd">撤销后，桌宠下次收音前会重新弹窗征求同意，中途不再收音。</div>' +
+        '<div class="pet-bar">' +
+        '<button class="pet-btn pet-btn-danger" type="button" data-pet="revoke-yes">确认撤销</button>' +
+        '<button class="pet-btn" type="button" data-pet="revoke-no">取消</button>' +
+        '</div>' +
+        '<div class="pet-note" id="petConsentNote"></div>';
+    } else {
+      consentBody =
+        '<div class="pet-rd">撤销后，下次收音前会重新征求同意。' +
+        q('删除 %LOCALAPPDATA%\\ShenYingGuard\\consent.json；只影响本机。', true) + '</div>' +
+        '<div class="pet-bar"><button class="pet-btn pet-btn-danger" type="button" data-pet="revoke">撤销授权</button></div>' +
+        (S.revokedJustNow ? '' : '');
+    }
 
     elSide.innerHTML =
       '<div class="pet-card">' +
@@ -336,10 +408,7 @@
       '<div class="pet-ch"><div><span class="pet-eyebrow">CONSENT</span>' +
       '<span class="pet-ct">麦克风授权</span></div>' +
       '<span class="pet-cs">' + consentTxt + '</span></div>' +
-      '<div class="pet-rd">撤销后，下次收音前会重新征求同意。' +
-      q('删除 consent.json。' + (S.consentState === 'live' ? '' : 'DELETE /api/pet/consent 还没做，暂时只能显示状态。'), true) +
-      '</div>' +
-      '<div class="pet-bar"><button class="pet-btn pet-btn-danger" type="button" data-pet="revoke">撤销授权</button></div>' +
+      consentBody +
       '</div>' +
 
       // 连通性和播报记录平时用不上，收起来，点标题再展开
@@ -493,13 +562,64 @@
       .catch(function (e) { if (note) note.textContent = '失败：' + ((e && e.message) || e); });
   }
 
-  function revoke() {
-    var note = document.getElementById('petActNote');
-    req('DELETE', '/api/pet/consent', undefined, true).then(function (r) {
-      if (r.ok) { S.consent = { granted: false }; S.consentState = 'live'; render(); }
-      else if (note) note.textContent = '撤销失败：接口未接入（HTTP ' + r.status + '）';
+  // 授权：写 consent.json 的 mic 段。后端 POST /api/pet/consent 是 1号 那边
+  // 新增的（原本只有 GET / DELETE），没上线就如实报 404，不假装成功。
+  function grant() {
+    var note = document.getElementById('petConsentNote');
+    if (note) { note.textContent = '提交中…'; note.className = 'pet-note'; }
+    req('POST', '/api/pet/consent', { scope: 'mic', version: '1' }, true).then(function (r) {
+      if (r.ok) {
+        S.consent = { granted: true, granted_at: (r.data && r.data.granted_at) || '', scope: 'mic', version: '1' };
+        S.consentState = 'live';
+        S.confirmRevoke = false;
+        S.revokedJustNow = false;
+        render();
+        return;
+      }
+      if (note) {
+        note.textContent = (r.status === 404 || r.status === 405)
+          ? '授权失败：后端还没有 POST /api/pet/consent（HTTP ' + r.status + '）'
+          : '授权失败：HTTP ' + r.status;
+        note.className = 'pet-note is-bad';
+      }
     }).catch(function (e) {
-      if (note) note.textContent = '撤销失败：' + ((e && e.message) || e);
+      if (note) {
+        note.textContent = '授权失败：' + ((e && e.message) || e);
+        note.className = 'pet-note is-bad';
+      }
+    });
+  }
+
+  function revoke() {
+    // 第一步：先切到确认态，不发请求（破坏性动作不该一点就走）
+    S.confirmRevoke = true;
+    S.revokedJustNow = false;
+    render();
+  }
+
+  function revokeYes() {
+    var note = document.getElementById('petConsentNote');
+    if (note) note.textContent = '撤销中…';
+    req('DELETE', '/api/pet/consent', undefined, true).then(function (r) {
+      if (r.ok) {
+        S.consent = { granted: false };
+        S.consentState = 'live';
+        S.confirmRevoke = false;
+        S.revokedJustNow = true;
+        render();
+        return;
+      }
+      if (note) {
+        note.textContent = (r.status === 404 || r.status === 405)
+          ? '撤销失败：后端还没有 DELETE /api/pet/consent（HTTP ' + r.status + '）'
+          : '撤销失败：HTTP ' + r.status;
+        note.className = 'pet-note is-bad';
+      }
+    }).catch(function (e) {
+      if (note) {
+        note.textContent = '撤销失败：' + ((e && e.message) || e);
+        note.className = 'pet-note is-bad';
+      }
     });
   }
 
@@ -531,7 +651,10 @@
       else if (act === 'health') { S.healthState = 'loading'; render(); loadHealth().then(render); }
       else if (act === 'show') fire('idle', '我在', 'info', 'petActNote');
       else if (act === 'speak') fire('educate', '这段声音是合成的，先别转账', 'warn', 'petActNote');
+      else if (act === 'grant') grant();
       else if (act === 'revoke') revoke();
+      else if (act === 'revoke-yes') revokeYes();
+      else if (act === 'revoke-no') { S.confirmRevoke = false; render(); }
       else if (act === 'monitor') {
         var nav = document.querySelector('.m-item[data-label="实时监控"]');
         if (nav) nav.click();

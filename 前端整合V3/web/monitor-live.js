@@ -429,12 +429,45 @@ async function refreshHealth() {
   try { syncLivenessUi(); } catch { /* ignore */ }
 }
 
+// 进程内的 /api/sessions.recent 重启即空，而落盘账本 stats_ledger.jsonl 里还有记录。
+// 账本只有一行摘要（没有逐帧分数、没有画质分级），所以这里只搬能对得上的字段，
+// 对不上的留给表格自己显示「—」，不拿 0 冒充。
+function ledgerToRecent(it) {
+  if (!it || typeof it !== 'object') return null;
+  const dur = Number(it.duration_s);
+  const frames = Number(it.face_frames);
+  return {
+    sid: it.sid,
+    ended_at: it.ended_at || null,
+    duration_s: Number.isFinite(dur) ? dur : null,
+    face_fps: Number.isFinite(dur) && dur > 0 && Number.isFinite(frames) ? frames / dur : null,
+    face_frames: Number.isFinite(frames) ? frames : null,
+    level: it.level || null,
+    p: it.p == null ? null : Number(it.p),
+    generated: it.generated == null ? null : it.generated,
+    first_alarm_ms: it.first_alarm_ms == null ? null : it.first_alarm_ms,
+    // 1号 14:31 起账本多了画质分级：grades{0,1,2} 与 degraded_ratio(0~1)。
+    // 老行没有这两个键，保持 undefined/null，表格自己显示「—」，不画 0%。
+    grades: it.grades && typeof it.grades === 'object' ? it.grades : null,
+    degraded_ratio: it.degraded_ratio == null ? null : Number(it.degraded_ratio),
+    from_ledger: true
+  };
+}
+
 async function refreshSessions() {
   if (cfg.demo) return;
   try {
     const { data } = await getJSON('/api/sessions', 4000);
     const live = Array.isArray(data?.live) ? data.live : [];
-    const recent = Array.isArray(data?.recent) ? data.recent : [];
+    let recent = Array.isArray(data?.recent) ? data.recent : [];
+    if (!recent.length) {
+      // 账本兜底：/api/stats/sessions 免令牌，和 /api/stats 同一份数据、同一个窗口
+      try {
+        const { data: led } = await getJSON('/api/stats/sessions?limit=10', 4000);
+        const items = Array.isArray(led?.items) ? led.items : [];
+        recent = items.map(ledgerToRecent).filter(Boolean);
+      } catch { /* 账本接口没上线就保持空态，不报错 */ }
+    }
     S.sessions = { live, recent, at: Date.now() };
     S.sessionsErr = null;
     ensureSelection();
@@ -2344,6 +2377,16 @@ function closeAllDrawers() {
 }
 
 /* ---------- 历史回看 ---------- */
+// 「结论」列：账本 level 只有 high / grey / low / null 四种。
+// null 不能显示成「正常」——它的意思是这一场没有任何一路给出过结论。
+function historyLevelCell(level) {
+  const v = String(level || '').toLowerCase();
+  const map = { high: ['高危', 'hl-high'], grey: ['可疑', 'hl-grey'], low: ['正常', 'hl-low'] };
+  const hit = map[v];
+  if (!hit) return `<span class="hl-badge hl-none" title="这一场没有任何一路给出过结论">—</span>`;
+  return `<span class="hl-badge ${hit[1]}">${hit[0]}</span>`;
+}
+
 function renderHistory() {
   const recent = S.sessions.recent || [];
   setText($('#hsCount'), String(recent.length));
@@ -2352,7 +2395,19 @@ function renderHistory() {
   const fps = recent.map((s) => s.face_fps).filter(isNum).map(Number);
   const degraded = recent.map((s) => s.degraded_ratio).filter(isNum).map(Number);
   setText($('#hsDuration'), durations.length ? fmtDuration(durations.reduce((a, b) => a + b, 0) / durations.length) : DASH);
-  setText($('#hsFps'), fps.length ? `${(fps.reduce((a, b) => a + b, 0) / fps.length).toFixed(1)} fps` : DASH);
+  // 平均帧率按「Σ帧数 / Σ时长」加权：账本那几条纯音频会话 face_frames=0，
+  // 用各行 fps 的算术平均会让 3 秒的会话和 60 秒的同权，把平均值压到接近 0。
+  const allFrames = recent.map((s) => s.face_frames).filter(isNum).map(Number);
+  const allDur = recent.map((s) => s.duration_s).filter(isNum).map(Number);
+  let fpsWeighted = null;
+  if (recent.length && allFrames.length === recent.length && allDur.length === recent.length) {
+    const sumF = allFrames.reduce((a, b) => a + b, 0);
+    const sumD = allDur.reduce((a, b) => a + b, 0);
+    fpsWeighted = sumD > 0 ? sumF / sumD : null;
+  } else if (fps.length) {
+    fpsWeighted = fps.reduce((a, b) => a + b, 0) / fps.length;
+  }
+  setText($('#hsFps'), fpsWeighted == null ? DASH : `${fpsWeighted.toFixed(1)} fps`);
   setText($('#hsDegraded'), degraded.length ? fmtPct(degraded.reduce((a, b) => a + b, 0) / degraded.length, 1) : DASH);
 
   const body = $('#historyBody');
@@ -2377,6 +2432,7 @@ function renderHistory() {
     const contract = isNum(s.contract_errors) ? Math.round(Number(s.contract_errors)) : 0;
     return `<tr data-sid="${esc(s.sid)}" title="点击查看完整字段">
       <td><span class="cell-sid">${esc(s.sid)}</span></td>
+      <td>${historyLevelCell(s.level)}</td>
       <td class="cell-num">${esc(fmtDuration(s.duration_s))}</td>
       <td class="cell-num">${isNum(s.face_fps) ? `${Number(s.face_fps).toFixed(1)} fps` : DASH}</td>
       <td class="cell-num">${esc(fmtInt(s.faces_done))} <span class="cell-mute">/ ${esc(fmtInt(s.faces_dropped))}</span></td>
@@ -5578,14 +5634,17 @@ function qaRenderMeta(health) {
   const stats = $('#qaStats');
   if (stats) {
     stats.replaceChildren();
+    // kb.json 只收知识卡，没有法条数组也没有测评题数组（2号 2026-12-09 13:45 口径）。
+    // 这两格给 0 会被读成"收录了但解析失败"，所以恒显示「—」并挂说明。
     const rows = [
-      [counts.cards, '知识卡'],
-      [counts.laws, '法规原文'],
-      [counts.eval_questions, '评测题'],
+      [counts.cards, '知识卡', ''],
+      ['—', '法规原文', '知识库暂未收录'],
+      ['—', '评测题', '知识库暂未收录'],
     ];
-    for (const [value, label] of rows) {
+    for (const [value, label, tip] of rows) {
       const cell = el('div', 'qa-stat');
       cell.append(el('b', '', value === undefined || value === null ? '—' : String(value)), el('span', '', label));
+      if (tip) cell.title = tip;
       stats.append(cell);
     }
   }

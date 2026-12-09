@@ -38,3 +38,4 @@
 | 24 | `script-01.js` | 35 | 1.5 KB | (function(){ |
 | — | `pet-settings.js` | 590 | 28.7 KB | 桌宠管理页整段渲染（由 route-settings.js 在切到该页时动态注入） |
 | — | `stats-bind.js` | 276 | 12.8 KB | 检测统计页读取 /api/stats 并渲染进 #statsMount（同样由 route-settings.js 动态注入） |
+| — | `home-bind.js` | 173 | 7.5 KB | 首页侧栏四格接 /api/stats + /api/sessions（由 route-settings.js 动态注入） |

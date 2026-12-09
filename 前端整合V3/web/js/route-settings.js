@@ -8,6 +8,10 @@
   'use strict';
   var KEY = 'dg_cfg';
 
+  // 动态拉进来的三个驱动脚本（home-bind / stats-bind / pet-settings）带一个时间戳，
+  // 否则 Electron 会拿缓存里的旧版本：改完代码刷新页面看不出变化，很容易被当成没生效。
+  var ASSET_VER = String(Date.now());
+
   function cfg() {
     try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; }
   }
@@ -203,11 +207,20 @@
   paneA.innerHTML = '';
   paneB.innerHTML = '';
 
+  // 首页侧栏四个格子：接 /api/stats + /api/sessions（2号 12-09 10:25 的 G4）
+  if (document.querySelector('[data-label="首页"] .pgcol-b .sc') && !document.getElementById('homeBind')) {
+    var _hmJs = document.createElement('script');
+    _hmJs.id = 'homeBind';
+    _hmJs.src = 'js/home-bind.js?v=' + ASSET_VER;
+    _hmJs.async = true;
+    document.body.appendChild(_hmJs);
+  }
+
   // 检测统计：把 /api/stats 的结果渲染进 #statsMount（1号 18:30 交付的接口）
   if (document.getElementById('monStats') && !document.getElementById('statsBind')) {
     var _stJs = document.createElement('script');
     _stJs.id = 'statsBind';
-    _stJs.src = 'js/stats-bind.js';
+    _stJs.src = 'js/stats-bind.js?v=' + ASSET_VER;
     _stJs.async = true;
     document.body.appendChild(_stJs);
   }
@@ -216,7 +229,7 @@
   if (document.querySelector('[data-pet-slot="main"]') && !document.getElementById('petBoot')) {
     var _petJs = document.createElement('script');
     _petJs.id = 'petBoot';
-    _petJs.src = 'js/pet-settings.js';
+    _petJs.src = 'js/pet-settings.js?v=' + ASSET_VER;
     _petJs.async = true;
     document.body.appendChild(_petJs);
   }

@@ -106,8 +106,13 @@
 
     var fa = d.first_alarm_ms || {};
     var p50 = fa.samples ? fa.p50 : null;
-    setKpi(2, p50 == null ? null : Math.round(Number(p50)) + 'ms',
-      { lit: 0 });
+    // 16375ms 这种五位数在卡片里太挤，超过 1 秒就换成「16.4 s」
+    var p50Text = null;
+    if (p50 != null) {
+      var n = Number(p50);
+      p50Text = n >= 1000 ? (n / 1000).toFixed(1) + ' s' : Math.round(n) + ' ms';
+    }
+    setKpi(2, p50Text, { lit: 0 });
 
     // 标签对齐口径：第 3 格原来是「平均耗时」，接口没有这个数
     var t0 = kpis[0].querySelector('.sc-t');
@@ -146,7 +151,12 @@
     if (document.hidden) return;
     req('/api/stats?range=week', false).then(renderStats).catch(renderError);
     req('/api/sessions', true).then(function (d) {
-      renderRecent((d && d.recent) || []);
+      var recent = (d && d.recent) || [];
+      if (recent.length) return renderRecent(recent);
+      // 进程内的 recent 重启即空，退回落盘账本（和「历史回看」用同一条接口）
+      return req('/api/stats/sessions?limit=3', false).then(function (led) {
+        renderRecent((led && led.items) || []);
+      });
     }).catch(function () { /* 没会话或者 401 都保持空态，不刷红 */ });
   }
 

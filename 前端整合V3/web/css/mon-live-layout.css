@@ -103,6 +103,8 @@
 
 /* 知识库还没接上时，右栏那块空的分层容器会露出一条边框，空的就别占位 */
 [data-monitor]#monQa .qa-layers:empty{ display:none; }
+/* 层名是「key 中文名」，窄栏里 64px 只剩 after_…；放宽，全文仍在 title 里 */
+[data-monitor]#monQa .qa-layer-name{ width:104px; }
 
 /* 欢迎区块离下面的输入区太挤：留出一行，同时把它整体往上推 */
 [data-monitor]#monQa .qa-hero{ margin:0 auto 30px; }
@@ -239,3 +241,14 @@ body:has(.drawer.is-open) #toasts{ bottom:101px; }
 [data-monitor].lm-fold-2,
 [data-monitor].lm-fold-3,
 [data-monitor].lm-fold-4{ row-gap:18px; }
+
+/* 历史回看的「结论」列：high 红 / grey 琥珀 / low 绿 / null 灰破折号 */
+[data-monitor] .hl-badge{
+  display:inline-block; padding:1px 7px; border-radius:6px;
+  font-size:11px; line-height:18px; font-style:normal; white-space:nowrap;
+  background:rgba(16,24,40,.06); color:rgba(16,24,40,.42);
+}
+[data-monitor] .hl-badge.hl-high{ background:rgba(220,38,38,.10); color:#c02626; }
+[data-monitor] .hl-badge.hl-grey{ background:rgba(202,138,4,.13); color:#a06a00; }
+[data-monitor] .hl-badge.hl-low{ background:rgba(15,138,95,.12); color:#0b6b4f; }
+[data-monitor] .hl-badge.hl-none{ background:transparent; padding-left:2px; }

@@ -1,10 +1,8 @@
 /* 自动生成：node _qa/build-monitor-live.mjs —— 不要手改 */
 /* 来源 monitor-core.css，全部选择器已收进 #monLive 作用域 */
-
 /* 嵌入外壳时的样式对齐（项目 logo / 圆角 / 字号） */
 [data-monitor] .brand-img{ width:34px; height:34px; object-fit:contain; display:block; border-radius:9px; }
 [data-monitor]{ --r-lg:18px; --r-md:14px; --r-sm:10px; }
-
 /* 声影鉴真 SV02 · 监控台样式（自 monitor.html L13–1752 抽取） */
 /* ==========================================================================
    声影鉴真 SV02 · 只读监控控制台

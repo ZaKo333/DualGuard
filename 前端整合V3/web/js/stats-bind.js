@@ -80,6 +80,7 @@
       '.st-legend s{text-decoration:none;display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}',
       '.st-days{display:flex;align-items:flex-end;gap:4px;height:86px;margin-top:14px}',
       '.st-days i{flex:1;min-width:4px;background:linear-gradient(180deg,#2f9e7a,#0e6b5e);border-radius:2px 2px 0 0;opacity:.85}',
+    '.st-days-axis{display:flex;justify-content:space-between;margin-top:6px;font-size:10.5px;color:rgba(16,24,40,.42);font-variant-numeric:tabular-nums}',
       '.st-days-empty{height:86px;display:flex;align-items:center;justify-content:center;margin-top:14px;',
       '  border:1px dashed rgba(16,24,40,.14);border-radius:10px;font-size:12.5px;color:#8a94a3}',
       '.st-note{margin:2px 0 0;font-size:11.5px;line-height:1.6;color:#8a94a3}',
@@ -116,7 +117,9 @@
   function ms(v) {
     if (v == null || v === '') return '—';
     var n = Number(v);
-    return isFinite(n) ? Math.round(n) + ' ms' : '—';
+    if (!isFinite(n)) return '—';
+    // 五位数毫秒在卡片里太挤，超过 1 秒按秒显示（16375 → 16.4 s）
+    return n >= 1000 ? (n / 1000).toFixed(1) + ' s' : Math.round(n) + ' ms';
   }
 
   function setBadge(text, cls) {
@@ -177,17 +180,24 @@
     if (!days.length) {
       dayHTML = '<div class="st-days-empty">暂无按天数据 · 账本还没有已结束的会话</div>';
     } else {
-      var vals = days.map(function (x) {
-        if (x == null) return 0;
-        if (typeof x === 'number') return x;
-        var n = x.ai_hits != null ? x.ai_hits : (x.hits != null ? x.hits : (x.sessions != null ? x.sessions : x.count));
-        return Number(n || 0);
+      /* 柱子画「当天会话数」，命中数是副读（tooltip）—— 之前优先取 ai_hits，
+         结果全是 0 的日子只剩 2px 头发丝，看着像图坏了。 */
+      var rows = days.map(function (x) {
+        if (x == null) return { day: '', n: 0, hits: 0 };
+        if (typeof x === 'number') return { day: '', n: x, hits: 0 };
+        var n = Number(x.sessions != null ? x.sessions : (x.count != null ? x.count : 0)) || 0;
+        var hits = Number(x.ai_hits != null ? x.ai_hits : (x.hits != null ? x.hits : 0)) || 0;
+        return { day: String(x.date || x.day || ''), n: n, hits: hits };
       });
-      var max = Math.max.apply(null, vals.concat([1]));
-      dayHTML = '<div class="st-days">' + vals.map(function (v) {
-        var h = Math.max(2, Math.round(v / max * 84));
-        return '<i style="height:' + h + 'px" title="' + v + '"></i>';
-      }).join('') + '</div>';
+      var max = Math.max.apply(null, rows.map(function (r) { return r.n; }).concat([1]));
+      var firstDay = rows[0] && rows[0].day ? rows[0].day.slice(5) : '';
+      var lastDay = rows[rows.length - 1] && rows[rows.length - 1].day ? rows[rows.length - 1].day.slice(5) : '';
+      dayHTML = '<div class="st-days">' + rows.map(function (r) {
+        var h = r.n > 0 ? Math.max(6, Math.round(r.n / max * 84)) : 2;
+        var tip = (r.day || '—') + ' · ' + r.n + ' 场会话 · ' + r.hits + ' 次命中';
+        return '<i style="height:' + h + 'px" title="' + tip + '"></i>';
+      }).join('') + '</div>' +
+        '<div class="st-days-axis"><span>' + (firstDay || '') + '</span><span>' + (lastDay || '') + '</span></div>';
     }
 
     mount.innerHTML =
