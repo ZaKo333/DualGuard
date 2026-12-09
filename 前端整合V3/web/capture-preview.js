@@ -1,12 +1,15 @@
 /* 让「实时画面」真的接上流。
  *
- * 背景：index.html / monitor.html 里那一大块 <video id="streamVideo"> 一直是空的，
- * 旁边的说明文字写着 getDisplayMedia，但页面里没有任何一行代码真的调它，
- * 所以永远显示"画面未接入"。这个脚本补上那一行。
+ * 两条来源，按优先级：
+ *   ① 采集在跑 → 轮询 http://127.0.0.1:8770/capture/frame.jpg
+ *      这一路由采集控制口（capture_host.py 的 FrameTap）用 Windows Graphics Capture
+ *      直接抓"被采集的那个窗口"本身，和采集端 `client/app.py --hwnd N` 看到的是同一块画面，
+ *      所以画面里就是腾讯会议窗口 + 人像，没有桌面、没有自己的镜像。
+ *   ② 采集没跑 → 退回浏览器 getDisplayMedia（Electron 主进程注册了取流回调，
+ *      会挑一个窗口源；窗口源抓不动时自动退整屏）。
  *
- * 取流走 Electron 主进程注册的 setDisplayMediaRequestHandler（见 ui-shell/main.js），
- * 它会挑一个窗口源（优先标题含"腾讯会议"的）交给这里。
- * 在普通浏览器里打开会弹系统的选择框，一样能用。
+ * 为什么不能全靠 ②：Chromium 的窗口源对腾讯会议这类 DirectComposition 窗口
+ * 直接 NotReadableError，只能拿整屏，演示时画面里会出现整个桌面。
  *
  * 挂在 index.html / monitor.html 末尾，一行 <script src="capture-preview.js" defer>。
  */
@@ -15,36 +18,23 @@
   var video = document.getElementById('streamVideo');
   var empty = document.getElementById('streamEmpty');
   var frame = document.getElementById('streamFrame');
-  console.log('[capPreview] loaded, video=', !!video);
   if (!video) return;
+  console.log('[capPreview] loaded');
 
+  var CAP_HOST = 'http://127.0.0.1:8770';
   var stream = null;
   var starting = false;
-  var wanted = true;          // 默认自动接上；用户点"停止"后置 false
-  var failures = 0;
   var screenFallback = false;
+  var useTap = false;
 
-  // 把"画面到底接上没有"回报给本机采集口（8770），这样不靠肉眼也能查：
-  //   curl http://127.0.0.1:8770/capture/state  →  preview: {ok:true,w,h,label}
-  // 页面自己看不到主进程的日志，这条路是唯一能验证的通道。
-  var REPORT_URL = 'http://127.0.0.1:8770/capture/preview';
-  function report(ok, s) {
-    var w = 0, h = 0, label = '';
-    try {
-      var track = s && s.getVideoTracks()[0];
-      var st = track && track.getSettings ? track.getSettings() : null;
-      w = (st && st.width) || 0;
-      h = (st && st.height) || 0;
-      label = (track && track.label) || '';
-    } catch (e) {}
-    try {
-      fetch(REPORT_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ok: !!ok, w: w, h: h, label: label, at: Date.now() / 1000 })
-      }).catch(function () {});
-    } catch (e) {}
-  }
+  // ---------------------------------------------------------------- ① 采集口抓帧
+  var tapImg = document.createElement('img');
+  tapImg.id = 'capTap';
+  tapImg.alt = '采集画面';
+  tapImg.style.cssText =
+    'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;' +
+    'background:#0b0f14;display:none;';
+  (frame || video.parentNode || document.body).appendChild(tapImg);
 
   function setEmpty(show, text) {
     if (empty) {
@@ -57,85 +47,88 @@
     if (frame) frame.setAttribute('data-state', show ? 'idle' : 'live');
   }
 
-  function stop() {
-    wanted = false;
+  function tapTick() {
+    fetch(CAP_HOST + '/capture/state', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (s) {
+        var run = !!(s && s.ok && s.running);
+        if (run) {
+          useTap = true;
+          tapImg.style.display = '';
+          if (empty) empty.style.display = 'none';
+          if (frame) frame.setAttribute('data-state', 'live');
+          // 加时间戳绕开缓存；采集口那边最多 4fps，页面 1.5s 换一张足够
+          tapImg.src = CAP_HOST + '/capture/frame.jpg?ts=' + Date.now();
+          stopStream();                       // 采集口已经有画面，别让浏览器那路白占 CPU
+        } else if (useTap) {
+          useTap = false;
+          tapImg.style.display = 'none';
+          tapImg.removeAttribute('src');
+          setEmpty(true, '采集未启动');
+          startStream();
+        }
+      })
+      .catch(function () { /* 采集口没开：不管，走 ② */ });
+  }
+  setInterval(tapTick, 1500);
+  setTimeout(tapTick, 200);
+
+  // ---------------------------------------------------------------- ② 浏览器取流
+  function stopStream() {
     if (stream) {
       stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
       stream = null;
     }
     try { video.srcObject = null; } catch (e) {}
-    setEmpty(true, '画面未接入');
   }
 
-  function start() {
-    if (starting || stream) return;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-      setEmpty(true, '这个环境拿不到画面');
-      return;
-    }
+  function startStream() {
+    if (starting || stream || useTap) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return;
     starting = true;
-    wanted = true;
-    console.log('[capPreview] requesting getDisplayMedia');
     navigator.mediaDevices
-      .getDisplayMedia({
-        video: { frameRate: 15 },
-        audio: false
-      })
+      .getDisplayMedia({ video: { frameRate: 15 }, audio: false })
       .then(function (s) {
+        if (useTap) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
         stream = s;
-        failures = 0;
         video.srcObject = s;
         video.play().catch(function () {});
         setEmpty(false);
-        try { var tr = s.getVideoTracks()[0]; console.log('[capPreview] stream ok', tr && tr.label, JSON.stringify(tr && tr.getSettings ? tr.getSettings() : {})); } catch (e) {}
-        report(true, s);
         s.getVideoTracks()[0].addEventListener('ended', function () {
           stream = null;
-          report(false, null);
-          if (wanted) setTimeout(start, 1200);   // 采集窗口关掉后自动重连
+          if (!useTap) setTimeout(startStream, 1200);
         });
       })
       .catch(function (err) {
         console.log('[capPreview] fail', err && err.name, err && err.message);
-        // 窗口源常见失败：目标窗口最小化 / 被 DWM 合成丢弃（NotReadableError）。
-        // 退一步抓整屏 —— 演示时"看得到画面"比"抓得准"更重要。
+        // 窗口源抓不动 → 让主进程改抓整屏再试一次
         if (err && err.name === 'NotReadableError' && !screenFallback &&
             window.shellAPI && window.shellAPI.capSetMode) {
           screenFallback = true;
           try { window.shellAPI.capSetMode('screen'); } catch (e) {}
-          console.log('[capPreview] 退整屏再试一次');
           starting = false;
-          setTimeout(start, 600);
+          setTimeout(startStream, 600);
           return;
         }
-        failures += 1;
-        setEmpty(true, failures > 3 ? '画面没接上（可点右侧「开始采集」重试）' : '正在接画面…');
-        // 失败一般是"窗口还没出来/被最小化"，退避重试几次就够，不刷屏
-        if (wanted && failures <= 6) setTimeout(start, 2000 * failures);
+        if (!useTap) setEmpty(true, '画面没接上（点「开始采集」后这里显示采集画面）');
       })
       .finally(function () { starting = false; });
   }
 
-  // 让页面上那两个原本没接线的按钮真的起作用
-  var btnOpen = document.getElementById('btnOpenScreen');
-  if (btnOpen) {
-    btnOpen.addEventListener('click', function () { start(); }, true);
-  }
-  var btnCamera = document.getElementById('btnCamera');
-  if (btnCamera) {
-    btnCamera.addEventListener('click', function () { start(); }, true);
-  }
-  var btnStop = document.getElementById('btnStopCapture');
-  if (btnStop) {
-    btnStop.addEventListener('click', function () { stop(); }, true);
-  }
+  // 页面一打开就试一次；拿不到就等采集口那边起
+  setTimeout(startStream, 400);
 
-  // 页面一进来就接（壳里没有"授权对话框"，不会打扰用户）
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () { setTimeout(start, 300); });
-  } else {
-    setTimeout(start, 300);
-  }
+  // 页面会随数据刷新重渲染 #streamCard，注入的 <img> 会被一起清掉。
+  // 观察 DOM，发现它不在文档里就重新挂回去 —— 否则"采集在跑但画面又变回空态"。
+  var mo = new MutationObserver(function () {
+    if (useTap && tapImg.parentNode !== (frame || video.parentNode)) {
+      (frame || video.parentNode || document.body).appendChild(tapImg);
+      tapImg.style.display = '';
+      tapImg.src = CAP_HOST + '/capture/frame.jpg?ts=' + Date.now();
+      if (empty) empty.style.display = 'none';
+    }
+  });
+  mo.observe(document.body, { childList: true, subtree: true });
 
-  window.__capPreview = { start: start, stop: stop, get stream() { return stream; } };
+  window.__capPreview = { refresh: tapTick, get usingTap() { return useTap; } };
 })();

@@ -77,6 +77,101 @@ def _python() -> str:
     return sys.executable
 
 
+class FrameTap(threading.Thread):
+    """抓"被采集的那个窗口"的最新一帧，给网页里的实时画面用。
+
+    为什么不用浏览器自己的 getDisplayMedia：Chromium 的窗口源走它那套 picker，
+    实测对腾讯会议直接 NotReadableError（DirectComposition 窗口拿不到），只能退整屏。
+    而采集端用的 windows_capture（WGC）抓同一个 hwnd 是正常的 —— 所以预览也走 WGC，
+    顺便还能拿到"被抓的那块画面"，演示时和右侧判定对得上。
+    """
+
+    def __init__(self, hwnd: int, max_w: int = 960, fps: float = 4.0) -> None:
+        super().__init__(daemon=True, name="frame-tap")
+        self.hwnd = int(hwnd)
+        self.max_w = int(max_w)
+        self.min_interval = int(1000 / max(fps, 1.0))
+        self.lock = threading.Lock()
+        self._jpeg: bytes | None = None
+        self.err = ""
+        self.stop_flag = threading.Event()
+        self.ctl = None
+
+    # ------------------------------------------------------------------ 读
+    def jpeg(self) -> bytes | None:
+        with self.lock:
+            return self._jpeg
+
+    def stop(self) -> None:
+        """只置位，不去碰 capture_control。
+
+        实测：从 HTTP 请求线程调 ctl.stop() 会让整个进程静默退出
+        （日志停在"采集已停"就没了）。WGC 的 control 只能在它自己的回调线程里停 ——
+        on_frame_arrived 里已经加了"看到 stop_flag 就 stop"的分支。
+        窗口静止时 WGC 本来就不产帧，回调不会再来，此时这个线程作为 daemon 一直挂着，
+        进程退出时随之回收，不影响功能。
+        """
+        self.stop_flag.set()
+
+    # ------------------------------------------------------------------ 跑
+    def run(self) -> None:
+        try:
+            from windows_capture import WindowsCapture
+        except Exception as e:                     # noqa: BLE001
+            self.err = f"没有 windows_capture：{e}"
+            return
+        try:
+            cap = WindowsCapture(
+                window_hwnd=self.hwnd,
+                cursor_capture=False,
+                minimum_update_interval=self.min_interval,
+            )
+        except Exception as e:                     # noqa: BLE001
+            self.err = f"WGC 初始化失败：{type(e).__name__}: {e}"
+            return
+
+        @cap.event
+        def on_frame_arrived(frame, capture_control):   # noqa: ANN001, ARG001
+            if self.stop_flag.is_set():
+                try:
+                    capture_control.stop()
+                except Exception:
+                    pass
+                return
+            try:
+                import cv2
+                import numpy as np
+
+                buf = frame.frame_buffer
+                if buf is None:
+                    return
+                arr = np.asarray(buf)
+                if arr.ndim != 3:
+                    return
+                bgr = cv2.cvtColor(arr, cv2.COLOR_BGRA2BGR) if arr.shape[2] == 4 else arr
+                h, w = bgr.shape[:2]
+                if w > self.max_w:
+                    s = self.max_w / float(w)
+                    bgr = cv2.resize(bgr, (self.max_w, max(1, int(h * s))))
+                ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+                if ok:
+                    with self.lock:
+                        self._jpeg = enc.tobytes()
+            except Exception:
+                pass
+
+        @cap.event
+        def on_closed():                                # noqa: ANN202
+            self.err = "窗口已关闭"
+            self.stop_flag.set()
+
+        try:
+            self.ctl = cap.start_free_threaded()
+            self.ctl.wait()
+        except Exception as e:                     # noqa: BLE001
+            self.err = f"WGC 运行失败：{type(e).__name__}: {e}"
+
+
 class Capture:
     """只管一个子进程；同一时刻只允许一路采集。"""
 
@@ -89,6 +184,8 @@ class Capture:
         self.log_path: Path | None = None
         # 页面里那块「实时画面」到底接上没有：由 capture-preview.js 回报
         self.preview: dict = {}
+        # WGC 预览（拿被采窗口本身，而不是浏览器那套屏幕捕获）
+        self.tap: subprocess.Popen | None = None
 
     def set_preview(self, info: dict) -> None:
         with self.lock:
@@ -115,6 +212,52 @@ class Capture:
         d["preview"] = dict(self.preview)
         return d
 
+    def start_tap(self, hwnd: int) -> None:
+        """预览抓帧单独起一个进程（tools/frame_tap.py）。
+
+        不能在本进程里开 WGC：同一个 hwnd 开第二次会把整个进程带走（实测第二轮
+        start 直接连接被 reset）。子进程用 taskkill /T /F 收，这条路验证过不会波及自己。
+        """
+        self.stop_tap()
+        out = OUT / "tap.jpg"
+        cmd = [_python(), "-m", "tools.frame_tap", "--hwnd", str(hwnd), "--out", str(out)]
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(SRC) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
+        env.pop("ELECTRON_RUN_AS_NODE", None)
+        try:
+            fh = open(OUT / "frame_tap.log", "w", encoding="utf-8")   # noqa: SIM115
+            self.tap = subprocess.Popen(
+                cmd, cwd=str(SRC), env=env, stdout=fh, stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            _log(f"预览抓帧已启动 pid={self.tap.pid} hwnd={hwnd} -> {out.name}")
+        except Exception as e:                     # noqa: BLE001
+            self.tap = None
+            _log(f"预览抓帧启动失败：{e!r}")
+
+    def stop_tap(self) -> None:
+        p = self.tap
+        self.tap = None
+        if p is None or p.poll() is not None:
+            return
+        try:
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
+                           capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            p.terminate()
+
+    def frame_jpeg(self) -> bytes | None:
+        """读 tools/frame_tap.py 写出来的那张图；超过 3 秒没更新就当没有。"""
+        p = OUT / "tap.jpg"
+        try:
+            if not p.exists() or time.time() - p.stat().st_mtime > 3.0:
+                return None
+            data = p.read_bytes()
+            return data or None
+        except OSError:
+            return None
+
     def start(self, hwnd: int, title: str) -> dict:
         if self.running():
             return {"ok": False, "error": "已经在采了，先停再起", **self.state()}
@@ -138,6 +281,8 @@ class Capture:
             self.hwnd, self.title, self.started = hwnd, title, time.time()
             pid = self.proc.pid
         _log(f"采集启动 pid={pid} hwnd={hwnd} {title!r} log={self.log_path.name}")
+        # 预览单独开一路 WGC：拿的就是这个窗口，和采集端看到的是同一块画面
+        self.start_tap(hwnd)
         time.sleep(1.2)                      # 给它时间连上 WS，状态查询才有意义
         st = self.state()
         if not st["running"]:
@@ -158,6 +303,7 @@ class Capture:
             p.wait(timeout=5)
         except subprocess.TimeoutExpired:
             p.kill()
+        self.stop_tap()
         _log("采集已停")
         return {"ok": True, **self.state()}
 
@@ -184,6 +330,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self._cors()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_bytes(self, code: int, body: bytes, ctype: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self._cors()
         self.end_headers()
         self.wfile.write(body)
@@ -215,6 +370,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True, "windows": wins, "count": len(wins)})
         elif path == "/capture/state":
             self._send(200, {"ok": True, **CAP.state()})
+        elif path == "/capture/frame.jpg":
+            # 网页里的「实时画面」直接 <img src="/capture/frame.jpg?ts=…"> 轮询这一路。
+            # 走 WGC 抓被采窗口本身，不依赖 Chromium 的屏幕捕获。
+            jpg = CAP.frame_jpeg()
+            if not jpg:
+                self._send(404, {"ok": False, "error": "还没有画面（采集没在跑，或窗口抓不到）"})
+                return
+            self._send_bytes(200, jpg, "image/jpeg")
         elif path in ("/", "/capture"):
             self._send(200, {"ok": True, "service": "capture-host",
                              "routes": ["/capture/windows", "/capture/start",
