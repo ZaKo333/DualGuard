@@ -410,7 +410,7 @@ class MicCue(QWidget):
         menu = QMenu()
         self._act_toggle = QAction("暂停监听（关麦克风）", self)
         self._act_toggle.triggered.connect(self.toggle_pause)
-        act_show = QAction("显示窗口", self)
+        act_show = QAction("显示探针窗", self)
         act_show.triggered.connect(self._raise)
         act_quit = QAction("退出", self)
         act_quit.triggered.connect(self.close)
@@ -470,6 +470,10 @@ def main() -> int:
                     help="采集源：auto=先回环后麦克风，loopback=系统回环，mic=物理麦克风")
     ap.add_argument("--no-meeting-gate", action="store_true",
                     help="不按会议门控（默认：不在会议里不跑识别）")
+    ap.add_argument("--quiet", action="store_true",
+                    help="隐藏探针窗、保留托盘（演示用：桌面别出现探针，监听照跑、状态照报）")
+    ap.add_argument("--no-gui", action="store_true",
+                    help="完全不建 GUI（无窗无托盘，纯后台）；与 --quiet 同给时以 --quiet 为准")
     ap.add_argument("--i-consent", action="store_true", help="跳过麦克风授权弹窗，直接记为已授权（自动化用）")
     ap.add_argument("--pause-after", type=float, default=0.0,
                     help="测试钩子：N 秒后自动暂停（验证「关设备」而不是静音）")
@@ -498,13 +502,36 @@ def main() -> int:
                llm=args.llm,
                publish=(None if args.no_publish else (args.publish or None)),
                always_recheck=args.always_recheck)
-    w.show()
+    # --quiet：建 GUI 但不显示主窗（托盘常驻）；--no-gui：连托盘都不要（纯后台）。
+    # 两者同时给时以 --quiet 为准（托盘留着，出问题还能手动显示/退出）。
+    quiet = bool(args.quiet or args.no_gui)
+    if quiet:
+        # 隐藏主窗后不能一个可见窗口都没有：Qt 的默认行为是"最后一个窗口关闭即退出"，
+        # 那样进程会静默死掉、用户以为在监听。托盘图标撑着事件循环，并显式关掉该行为。
+        app.setQuitOnLastWindowClosed(False)
+        if args.no_gui and not args.quiet and w._tray is not None:
+            w._tray.hide()
+            print("[mic] --no-gui：无窗口、无托盘，纯后台", flush=True)
+        else:
+            # 托盘是这套静默模式唯一可见的入口：连它都没有，就等于"看不见的常驻进程"，
+            # 用户只能靠任务管理器关掉——所以把有没有托盘打出来，便于现场一眼确认。
+            has_tray = w._tray is not None and w._tray.isVisible()
+            print("[mic] --quiet：探针窗已隐藏，托盘%s（右键可显示/退出）"
+                  % ("常驻" if has_tray else "不可用"), flush=True)
+    else:
+        w.show()
     if args.pause_after > 0:
         QTimer.singleShot(int(args.pause_after * 1000), w.toggle_pause)
     if args.resume_after > 0:
         QTimer.singleShot(int(args.resume_after * 1000), w.toggle_pause)
     if args.seconds > 0:
-        QTimer.singleShot(int(args.seconds * 1000), w.close)
+        # 静默模式下 setQuitOnLastWindowClosed(False) 会让 close() 只关窗不退进程，
+        # 所以自动关窗必须连 app.quit() 一起做。
+        def _bye() -> None:
+            w.close()
+            app.quit()
+
+        QTimer.singleShot(int(args.seconds * 1000), _bye)
     return app.exec()
 
 

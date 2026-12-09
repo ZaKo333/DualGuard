@@ -185,9 +185,54 @@ def test_publisher_real_post() -> None:
         srv.shutdown()
 
 
+def test_hub_meeting_passthrough():
+    """`meeting` 是新增顶层字段，必须原样透传（2号 2026-12-09 10:25 · G3）。
+
+    形状固定 `{active, app, title, since_s, source}`；它是**字段不是状态**，
+    所以既不进六态枚举，也不该被 update() 拦、被 snapshot() 改。
+    """
+    hub = PetHub()
+    mt = {"active": True, "app": "wemeeting", "title": "腾讯会议 - 项目沟通",
+          "since_s": 12.4, "source": "process"}
+    rec = hub.update({"status": "listening", "message": "腾讯会议 · 已监听",
+                      "message_level": "info", "meeting": mt})
+    check(rec.get("meeting") == mt, "update() 原样保留 meeting")
+    snap = hub.snapshot()
+    check(snap.get("meeting") == mt, "snapshot() 能看到 meeting")
+    check(snap["status"] == "listening", "六态枚举不受 meeting 影响")
+
+    hub.update({"status": "idle", "meeting": {"active": False, "app": "", "since_s": 0, "source": ""}})
+    check(hub.snapshot().get("meeting", {}).get("active") is False, "active=false 也原样保留（不删字段）")
+
+    # 旧版桌宠不带这个字段：不能凭空塞一个假的会议状态
+    hub.update({"status": "idle", "message": "普通事件"})
+    check("meeting" not in hub.snapshot(), "没有 meeting 的旧事件不补字段")
+
+
+def test_hub_snapshot_never_throws():
+    """上游 20091 挂了、事件字段歪了，snapshot() 都不许抛（2号 10:25 交付物 3）。
+
+    `/api/pet/state` 是前端 5 秒轮询的那个口：它抛一次，页面就白屏一次。
+    """
+    hub = PetHub()
+    weird = [{"status": None}, {"status": "alert", "message": None},
+             {"status": "alert", "meeting": "not-a-dict"},
+             {"status": 123, "message_level": "DANGER"}, {}]
+    for ev in weird:
+        try:
+            hub.update(ev)
+            snap = hub.snapshot()
+            check(isinstance(snap, dict) and "status" in snap, f"snapshot 可用：{ev}")
+            check(snap["message_level"] in ("info", "warn", "danger"),
+                  f"message_level 三档兜住：{ev}")
+        except Exception as exc:  # noqa: BLE001
+            check(False, f"snapshot() 抛异常（{ev}）: {exc}")
+
+
 def main() -> int:
     for fn in (test_hub_basic, test_hub_invalid, test_hub_stale,
-               test_publisher_queue, test_publisher_offline, test_publisher_real_post):
+               test_publisher_queue, test_publisher_offline, test_publisher_real_post,
+               test_hub_meeting_passthrough, test_hub_snapshot_never_throws):
         fn()
     print()
     if _fails:
