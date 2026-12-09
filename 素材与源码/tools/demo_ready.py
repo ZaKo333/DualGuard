@@ -210,8 +210,13 @@ def check_target() -> None:
 # ---------------------------------------------------------------------------
 DEMO_AUDIO = [
     ("演示音频·合成声", ROOT / "_qa" / "demo" / "合成声-领导转账.wav", "python tools\\make_demo_audio.py 可重生成"),
-    ("演示音频·话术", ROOT / "_qa" / "demo" / "真人话术.wav", "4号 录 30 秒内、正常音量、离麦克风一拳"),
+    ("演示音频·真人正常", ROOT / "_qa" / "demo" / "真人-正常.wav", "幕3 要它（基线视频全无音轨）：4号 录一句正常办公对话"),
+    ("演示音频·真人话术", ROOT / "_qa" / "demo" / "真人话术.wav", "幕5B：4号 录，或用 _qa\\demo\\真人-诈骗原声.wav"),
 ]
+
+# 幕5B 的现成退路：基线测试里的真人原声，内容是冒充公检法，实测 voice_p=0.071 + scam danger。
+SCAM_REAL_AUDIO = ROOT / "_qa" / "demo" / "真人-诈骗原声.wav"
+SCAM_REAL_AUDIO_FALLBACK = ROOT / "鉴真基线测试" / "视频" / "B" / "B-real--01_src-b01.wav"
 
 
 def check_demo_audio() -> None:
@@ -221,9 +226,17 @@ def check_demo_audio() -> None:
             add(PASS, name, f"{path.name} {path.stat().st_size / 1024:.0f}KB", "")
         else:
             add(WARN, name, "缺", hint)
-    real_norm = TARGET_VIDEO  # 幕3 用真人视频的音轨，只要靶子视频在就够了
-    if not real_norm.is_file():
-        add(WARN, "演示音频·真人正常", "缺真人视频", "幕3 可砍，也可以随便播一段真人视频")
+
+    # 幕5B 只要有一条真人诈话术就够：4号 录的优先，没有就用基线原声。
+    recorded = ROOT / "_qa" / "demo" / "真人话术.wav"
+    if recorded.is_file() and recorded.stat().st_size > 20_000:
+        add(PASS, "幕5B 素材", "4号 录的真人话术.wav", "")
+    elif SCAM_REAL_AUDIO.is_file():
+        add(PASS, "幕5B 素材", f"用真人-诈骗原声.wav（voice_p≈0.07 + 话术 danger）", "")
+    elif SCAM_REAL_AUDIO_FALLBACK.is_file():
+        add(WARN, "幕5B 素材", "用基线原声（没拷进 demo 目录）", "python tools\\make_demo_audio.py --copy-scam 可拷一份")
+    else:
+        add(WARN, "幕5B 素材", "缺", "幕5B 可只演 A，说真人那条用离线样本验过")
 
 
 
