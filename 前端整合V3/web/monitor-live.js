@@ -351,6 +351,25 @@ async function resolveBase() {
   S.net.directFallback = S.net.apiBase !== '';
 }
 
+/* 冷启动那几个口子（/healthz、/api/model-info）实测要 2.5 秒上下，
+ * 而首屏会并发打七八个请求，4~5 秒的超时不够用 —— 表现就是两条红横幅
+ * 「会话列表拉取失败」和「/api/model-info 未加载」，但紧接着又自己好了。
+ * 这里统一放宽到 8 秒，并对超时/网络错误各重试一次（4xx 是契约问题，不重试）。
+ */
+async function getJSONRetry(path, timeout = 8000, tries = 2) {
+  let lastErr = null;
+  for (let i = 0; i < tries; i += 1) {
+    try {
+      return await getJSON(path, timeout);
+    } catch (err) {
+      lastErr = err;
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) break;
+      if (i < tries - 1) await new Promise((r) => setTimeout(r, 600));
+    }
+  }
+  throw lastErr;
+}
+
 async function getJSON(path, timeout = 4500) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
@@ -409,7 +428,8 @@ function startPolling() {
 async function refreshHealth() {
   if (cfg.demo) return;
   try {
-    const { data, ms } = await getJSON('/healthz', 4000);
+    // 冷启动实测 1.7~2.6 秒：超时放宽到 8 秒并重试一次，避免首屏误报离线
+    const { data, ms } = await getJSONRetry('/healthz', 8000, 2);
     S.health = data || null;
     S.healthAt = Date.now();
     S.healthErr = null;
@@ -457,13 +477,13 @@ function ledgerToRecent(it) {
 async function refreshSessions() {
   if (cfg.demo) return;
   try {
-    const { data } = await getJSON('/api/sessions', 4000);
+    const { data } = await getJSONRetry('/api/sessions', 8000, 2);
     const live = Array.isArray(data?.live) ? data.live : [];
     let recent = Array.isArray(data?.recent) ? data.recent : [];
     if (!recent.length) {
       // 账本兜底：/api/stats/sessions 免令牌，和 /api/stats 同一份数据、同一个窗口
       try {
-        const { data: led } = await getJSON('/api/stats/sessions?limit=10', 4000);
+        const { data: led } = await getJSONRetry('/api/stats/sessions?limit=10', 8000, 2);
         const items = Array.isArray(led?.items) ? led.items : [];
         recent = items.map(ledgerToRecent).filter(Boolean);
       } catch { /* 账本接口没上线就保持空态，不报错 */ }
@@ -488,7 +508,7 @@ async function refreshModelInfo(force = false) {
   if (cfg.demo) return;
   if (S.modelInfo && !force) return;
   try {
-    const { data } = await getJSON('/api/model-info', 5000);
+    const { data } = await getJSONRetry('/api/model-info', 8000, 2);
     S.modelInfo = data || null;
     S.modelAt = Date.now();
     S.modelErr = null;
@@ -545,16 +565,45 @@ function mergeSyntheticSessions() {
   }
 }
 
+/* 在线会话里"最值得看"的那一路：有人脸帧的优先，纯语音（桌宠监听）排最后。
+ * 桌宠那路常常先起，直接取 live[0] 会把判定卡指到一路没有画面的会话上。
+ */
+function bestLiveSid() {
+  const score = (s) => {
+    if (!s) return -1;
+    if ((Number(s.face_frames) || 0) > 0) return 2;
+    if ((Number(s.audio_frames) || 0) > 0) return 0;
+    return 1;
+  };
+  const best = liveSessions().slice().sort((a, b) => score(b) - score(a))[0];
+  return best?.sid || null;
+}
+
 function ensureSelection() {
   const live = liveSessions();
-  if (S.selectedSid && live.some((s) => s && s.sid === S.selectedSid)) return;
-  if (S.selectedSid && isRecentSid(S.selectedSid)) return;
-  S.selectedSid = live[0]?.sid || S.selectedSid || null;
+  const cur = live.find((s) => s && s.sid === S.selectedSid) || null;
+  // 用户手点过的会话不抢（右上角会话下拉选谁就是谁）
+  if (S.userPicked) return;
+  if (!cur) {
+    if (S.selectedSid && isRecentSid(S.selectedSid)) return; // 已结束的历史会话，保持不动
+    const best = bestLiveSid();
+    if (best) S.selectedSid = best;
+    return;
+  }
+  if ((Number(cur.face_frames) || 0) > 0) return; // 当前这路本来就有画面
+  // 当前这路没画面（例如桌宠那条纯语音会话），而另一路有人脸帧 —— 跟过去。
+  // 否则判定卡会一直念「还没有收到画面帧 —— 采集端没连上只读通道」，
+  // 但屏幕上明明有人在开会。
+  const best = bestLiveSid();
+  if (!best || best === S.selectedSid) return;
+  const b = live.find((s) => s && s.sid === best);
+  if (b && (Number(b.face_frames) || 0) > 0) S.selectedSid = best;
 }
 
 function selectSid(sid) {
   if (!sid) return;
   S.selectedSid = sid;
+  S.userPicked = true; // 用户手点过，之后不再自动跟到别的会话
   renderSessions();
   renderLive();
   renderMetrics();
@@ -1285,15 +1334,70 @@ function renderSessions() {
 }
 
 /* ---------- 主判定 ---------- */
-function insufficientReason(frame) {
+/* 「证据不足」到底是因为什么。
+ *
+ * 以前这里直接吐服务端的 fused.note（"两路均未接入 · 无有效判定"），但实测有一条
+ * live 会话 face_frames=493、face_fps=8.57、帧一直在来，只是 patch_px_median=89
+ * （人脸补丁太小）导致整段降级 —— 那时候说"未接入"是错的，现场没人答得上
+ * "到底连上没有"。所以优先用 /api/sessions 的会话级统计自己判一次，
+ * 判不出来才退回 fused.note。
+ *
+ * 判据顺序与后端 reason 枚举对齐（no_frames / face_too_small / no_face /
+ * degraded / recheck_unavailable），后端补上 reason 字段后直接把这里换掉即可。
+ */
+function insufficientReason(frame, summary) {
+  const m = summary || {};
+  const n = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+  const ff = n(m.face_frames);
+  const sf = n(m.small_face_frames);
+  const fd = n(m.faces_done);
+  const nr = n(m.faces_no_result);
+  const deg = n(m.degraded_ratio);
+  const patch = n(m.patch_px_median);
+  const rk = m.recheck || {};
+  const rkRuns = n(rk.runs);
+  const rkOk = n(rk.ok);
+
+  if (m.reason) {
+    // 后端已经给出结构化原因：只做翻译，不再自己猜
+    const map = {
+      no_frames: '还没有收到画面帧 —— 采集端没连上只读通道。',
+      face_too_small: `已接入画面，但人脸太小${patch !== null ? `（补丁中位数 ${patch} 像素）` : ''}，整段被判降级。请把会议窗口放大，或让人靠近镜头。`,
+      no_face: '已接入画面，但画面里没有稳定找到人脸。',
+      degraded: `已接入画面，本段 ${deg !== null ? Math.round(deg * 100) + '% ' : ''}的帧被降级（画质/尺寸不足），结论仅供参考。`,
+      recheck_unavailable: '复核服务暂不可用，本帧只走本地判据。',
+    };
+    if (map[m.reason]) return map[m.reason];
+  }
+
+  if (ff !== null && ff === 0) return '还没有收到画面帧 —— 采集端没连上只读通道。';
+  if (sf !== null && ff) {
+    const ratio = sf / ff;
+    if (ratio > 0.5) {
+      return `已接入画面，但人脸太小${patch !== null ? `（补丁中位数 ${patch} 像素，${Math.round(ratio * 100)}% 的帧被判过小）` : `（${Math.round(ratio * 100)}% 的帧被判过小）`}。请把会议窗口放大，或让人靠近镜头。`;
+    }
+  }
+  if (nr !== null && fd && nr / fd > 0.5) return '已接入画面，但画面里没有稳定找到人脸。';
+  if (deg !== null && deg > 0.8) return `已接入画面，本段 ${Math.round(deg * 100)}% 的帧被降级（画质/尺寸不足），结论仅供参考。`;
+  if (rkRuns && rkOk !== null && rkOk / rkRuns < 0.5) {
+    return `复核服务异常：${rkRuns} 次复核只有 ${rkOk} 次成功，本帧只走本地判据。`;
+  }
+
   const note = frame?.fused?.note;
-  if (note) return /[。！？]$/.test(note) ? note : `${note}。`;
+  // 服务端的兜底文案「两路均未接入 · 无有效判定」在"已接入但降级"时是错的：
+  // 那时会话统计还没取到（列表接口超时/刚重启），不能把它当成"没连上"。
+  const genericNote = !!note && /未接入|无有效判定/.test(note);
+  if (note && !genericNote) return /[。！？]$/.test(note) ? note : `${note}。`;
   const reasons = [];
   const face = frame?.face;
   const audio = frame?.audio;
   if (!face || face.p_fake === null || face.p_fake === undefined) reasons.push('未检出可用人脸 / 人脸过小');
   if (!audio || audio.p_fake === null || audio.p_fake === undefined) reasons.push('语音通道暂无有效结论');
-  return reasons.length ? `${reasons.join('；')}。` : (frame?.fused?.note || '等待足够证据。');
+  if (reasons.length) return `${reasons.join('；')}。`;
+  if (genericNote) {
+    return '只读通道已连上，但会话统计还没取到（列表接口超时或服务刚重启），几秒后会自动重试。';
+  }
+  return '等待足够证据。';
 }
 
 function qualityName(q) {
@@ -1315,11 +1419,14 @@ function renderLive() {
   // 兜底：选中的会话已经结束、但还有在线会话时，自动跟到在线的那一路，
   // 避免“重开检测后大卡一直停在上一场的会话已结束”。
   if (sid && !isLiveSid(sid) && liveSessions().length) {
-    sid = liveSessions()[0].sid;
+    sid = bestLiveSid() || liveSessions()[0].sid;
     S.selectedSid = sid;
   }
   const frame = sid ? S.frames.get(sid) : null;
-  const summary = sid ? findSummary(sid) : null;
+  // 帧的 sid 有时属于刚结束的那一场（WS 还在推旧帧），它的统计已从 live 里消失；
+  // 这种情况下退回"当前选中的在线会话"的统计，别让判定卡去念服务端的兜底 note。
+  const summary = (sid ? findSummary(sid) : null) ||
+                  (S.selectedSid ? findSummary(S.selectedSid) : null);
   const ended = !!(sid && isRecentSid(sid) && !isLiveSid(sid));
   const fused = !ended && frame?.fused ? frame.fused : null;
   const faceOff = !cfg.demo && faceBackend() === 'off';
@@ -1331,6 +1438,7 @@ function renderLive() {
   let showGauge = false;
   let chips = [];
   let note = '';
+  let subFromSession = false;   // 结论说明来自会话级统计（而不是服务端 fused.note）
 
   if (ended) {
     title = '会话已结束';
@@ -1367,7 +1475,18 @@ function renderLive() {
     switch (fused.state) {
       case 'insufficient':
         title = '证据不足';
-        sub = insufficientReason(frame);
+        {
+          const why = insufficientReason(frame, summary);
+          const rawNote = fused.note ? (/[。！？]$/.test(fused.note) ? fused.note : `${fused.note}。`) : '';
+          sub = why;
+          // 能走到这里说明 /ws/view 已经送来了这一帧 —— 那就是"接了但没结论"，
+          // 不能说"未接入"。服务端那句措辞在现场会被追问，这里兜一层。
+          if (sub === rawNote && /未接入/.test(rawNote)) {
+            sub = '已接入画面，但这一帧两路都没给出可用分数（人脸过小 / 语音暂无结论），暂不下结论。';
+          }
+          // 自己按会话统计判出来了就别再把服务端那句「两路均未接入」贴到卡片底部
+          subFromSession = sub !== rawNote;
+        }
         break;
       case 'ok':
         if (Array.isArray(fused.basis) && fused.basis.includes('static')) {
@@ -1446,7 +1565,7 @@ function renderLive() {
       chips.push({ text: 'L2 静止/翻拍证据', tone: 'orange', title: String(fused.static_suspect) });
     }
     const noteParts = [];
-    if (fused.note) noteParts.push(fused.note);
+    if (fused.note && !subFromSession) noteParts.push(fused.note);
     if (fused.generated_alert) {
       noteParts.push(`整脸生成判定头命中（score ${isNum(fused.generated_alert.score) ? Number(fused.generated_alert.score).toFixed(2) : '?'}，补丁 ${fused.generated_alert.patch_px ?? '?'}px），${fused.generated_alert.hold_s ?? 30}s 内有效`);
     }
