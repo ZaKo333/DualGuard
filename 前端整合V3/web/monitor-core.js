@@ -1386,8 +1386,7 @@ function insufficientReason(frame, summary) {
       face_too_small: `已接入画面，但人脸太小${patch !== null ? `（补丁中位数 ${patch} 像素）` : ''}，整段被判降级。把会议窗口放大，或让人靠近镜头 —— 目标是人脸短边 ≥139 像素（补丁 ≥200 像素）才判得动，≥208 像素才是满档。`,
       no_result: noResultText,
       too_few_frames: '刚开会话，有效帧还不够 3 帧，正在累计。',
-      recheck_failed: '复核服务连不上（有调用但一次都没成功），本帧只走本地判据。',
-      // 2号 18:2x 踩过的坑：抓了会议「详情页」（空白 + 一个 40px 头像），
+      recheck_failed: '复核服务连不上（有调用但一次都没成功），本帧只走本地判据。',      // 2号 18:2x 踩过的坑：抓了会议「详情页」（空白 + 一个 40px 头像），
       // reason 是 patch_no_face、face_fps 正常，光看 reason 会误判成「框选错位」。
       // 上游同时报 2102 就说明画面里压根没人脸，先让人入镜 / 换窗口。
       patch_no_face: nfu !== null && nfu > 0
@@ -1401,7 +1400,15 @@ function insufficientReason(frame, summary) {
       degraded: `已接入画面，本段 ${deg !== null ? Math.round(deg * 100) + '% ' : ''}的帧被降级（画质/尺寸不足），结论仅供参考。`,
       recheck_unavailable: '复核服务暂不可用，本帧只走本地判据。',
     };
-    if (map[m.reason]) return map[m.reason];
+    if (map[m.reason]) {
+      // 2号 20:08 P1-12：frame_misalign=true 时优先说「框对不上」。
+      // 这时 reason 仍是 patch_no_face / no_result，照 reason 说会把我们自己的
+      // 坐标错位讲成「窗口里没人」，方向刚好反了。
+      if (m.frame_misalign === true) {
+        return '上游说补丁里没脸，但本地判定头认为补丁里有脸 —— 框取和画面坐标系可能不一致（frame_misalign），先重开采集或重新框选，不是「窗口里没人」。';
+      }
+      return map[m.reason];
+    }
   }
 
   if (ff !== null && ff === 0) return '还没有收到画面帧 —— 采集端没连上只读通道。';
@@ -1634,14 +1641,11 @@ function renderLive() {
     if (fused.static_suspect) {
       chips.push({ text: 'L2 静止/翻拍证据', tone: 'orange', title: String(fused.static_suspect) });
     }
-    // 2号 17:31：2102 不进枚举，用计数器说人话（fused.counters 每帧都带）
-    const fc = fused.counters && typeof fused.counters === 'object' ? fused.counters : null;
-    if (fc) {
-      const nfu = isNum(fc.no_face_upstream) ? Number(fc.no_face_upstream) : null;
-      if (nfu) chips.push({ text: `上游没脸 ${nfu}`, tone: 'warning', title: '上游 2102「未检测到人脸」的次数（counters.no_face_upstream）；和「补丁没脸」不是一回事' });
-      const pn = isNum(fc.patch_noface) ? Number(fc.patch_noface) : null;
-      if (pn) chips.push({ text: `补丁没脸 ${pn}`, tone: 'warning', title: '判定头连续在补丁里检不到脸（counters.patch_noface）' });
-    }
+    // 2号 17:31 → 20:08 P1-12：2102 不进枚举，用 counters 说人话。
+    // 五个计数全给（0 也显示，灰），单看某个键会漏掉"这一场到底有没有帧"。
+    counterItems(fused.counters, fused.frame_misalign).forEach((it) => {
+      chips.push({ text: it.text, tone: it.tone, title: it.title });
+    });
     const noteParts = [];
     if (fused.note && !subFromSession) noteParts.push(fused.note);
     if (fused.generated_alert) {
@@ -2574,6 +2578,43 @@ function closeAllDrawers() {
 }
 
 /* ---------- 历史回看 ---------- */
+// 2号 20:08 P1-12：counters 五个计数做一行 chips。
+// 口径统一：null / 缺席 → 灰「—」，0 → 灰「0」（不是"没有这回事"，是"这一场真的是 0"），
+// 非 0 → 高亮，且 no_face_upstream>0 时单独给一句人话。
+const COUNTER_META = [
+  ['face_frames', '帧', '本场收到的画面帧数（counters.face_frames）'],
+  ['no_result', '无结论', '上游复核没给出结论的帧数（counters.no_result）'],
+  ['too_small', '脸太小', '人脸太小没有送复核的帧数（counters.too_small）'],
+  ['patch_noface', '补丁没脸', '判定头连续在补丁里检不到脸（counters.patch_noface）'],
+  ['no_face_upstream', '上游没脸', '上游 2102「未检测到人脸」次数（counters.no_face_upstream）'],
+];
+function counterItems(cnt, misalign) {
+  const c = cnt && typeof cnt === 'object' ? cnt : null;
+  const out = COUNTER_META.map(([key, label, title]) => {
+    const raw = c ? c[key] : null;
+    const n = typeof raw === 'number' && isFinite(raw) ? raw : null;
+    return {
+      key, label, n,
+      text: `${label} ${n == null ? '—' : fmtInt(n)}`,
+      tone: n ? 'warning' : 'neutral',
+      title: n == null ? `${title}；本行没有这个字段` : title,
+    };
+  });
+  if (misalign === true) {
+    out.push({ key: 'frame_misalign', label: '框错位', n: 1, text: '疑似框错位', tone: 'danger', title: 'frame_misalign=true：上游说补丁里没脸，但本地判定头认为补丁里有脸 —— 框取和画面坐标系可能不一致，不是"窗口里没人"' });
+  }
+  return out;
+}
+function counterChipsHTML(cnt, misalign) {
+  const items = counterItems(cnt, misalign);
+  const chips = items.map((it) => `<span class="rc${it.n ? ' rc-on' : ''}${it.key === 'frame_misalign' ? ' rc-bad' : ''}" title="${esc(it.title)}">${esc(it.text)}</span>`).join('');
+  const nfu = items.find((x) => x.key === 'no_face_upstream');
+  const hint = misalign === true
+    ? '<div class="cell-mute">框和画面坐标系疑似对不上（不是没人脸）——上游说补丁里没脸，本地判定头却说有脸。</div>'
+    : (nfu && nfu.n ? '<div class="cell-mute">靶子窗口里没找到人脸 —— 先确认选中的窗口里有人，别选会议详情页 / 空白页。</div>' : '');
+  return `<div class="reason-chips">${chips}</div>${hint}`;
+}
+
 // 「结论」列：账本 level 只有 high / grey / low / null 四种。
 // null 不能显示成「正常」——它的意思是这一场没有任何一路给出过结论。
 function historyLevelCell(level) {
@@ -2810,6 +2851,7 @@ function openSessionDrawer(sid, _hydrated) {
     <section class="session-section">
       <h4>为什么是这个结论 <span>reason</span></h4>
       ${reasonBlock}
+      ${counterChipsHTML(s.counters, s.frame_misalign)}
     </section>
     <section class="session-section">
       <h4>退化档位分布 <span>grades · 共 ${total} 帧</span></h4>

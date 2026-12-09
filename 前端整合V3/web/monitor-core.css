@@ -1739,3 +1739,12 @@ body.qa-full .content{overflow:hidden;min-height:0;padding-bottom:14px}
 .live-bottom{align-items:stretch}
 .live-bottom .events-card{display:flex;flex-direction:column;min-height:0}
 .live-bottom .events-card .event-list{flex:1 1 auto;min-height:0;max-height:none}
+/* 2号 20:08 P1-12：counters 五个计数一行 chips；0 灰、非 0 高亮、框错位单独一色 */
+.reason-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.reason-chips .rc{
+  display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;
+  border:1px solid var(--line-2);background:var(--panel);color:var(--dim);
+  font-size:10.5px;line-height:1.5;font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+.reason-chips .rc-on{color:#8a5b00;border-color:rgba(154,100,0,.28);background:rgba(154,100,0,.07)}
+.reason-chips .rc-bad{color:#a01b2c;border-color:rgba(192,42,58,.3);background:rgba(192,42,58,.08);font-weight:600}
