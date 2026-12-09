@@ -150,24 +150,44 @@
   function mount() {
     if (mounted) return;
     var bar = document.getElementById('capBar');
-    if (!bar) return;
+    var face = document.getElementById('btnFaceBox');
+    if (!bar || !face) return;
     mounted = true;
 
-    var btn = document.createElement('button');
-    btn.id = 'capRoiBtn';
-    btn.type = 'button';
-    btn.textContent = '框选人脸';
-    btn.style.cssText = 'padding:4px 10px;border:1px solid rgba(0,0,0,.12);border-radius:8px;' +
-      'background:#fff;cursor:pointer;font-size:12px';
-    btn.addEventListener('click', startPick);
+    // 2026-12-09：不再另起一个「框选人脸」按钮。页面上原来有两个同名按钮，
+    // 演示时没人知道该点哪个。这里直接接管产品自带的 #btnFaceBox。
+    //   ⚠ 实时监控页是从 <template> 克隆进来的，每次切页 #btnFaceBox 都是新元素，
+    //     所以监听必须挂在 document 上（capture 阶段），不能绑在某个具体节点上。
+    function faceBtn() { return document.getElementById('btnFaceBox'); }
+    function enable() {
+      var b = faceBtn();
+      if (!b) return;
+      if (b.disabled) b.disabled = false;
+      if (b.style.opacity !== '1') b.style.opacity = '1';
+      if (b.style.pointerEvents !== 'auto') b.style.pointerEvents = 'auto';
+      if (b.title !== '框选采集区域：圈出画面里要送鉴真的那一块（不框就自动找人脸）') {
+        b.title = '框选采集区域：圈出画面里要送鉴真的那一块（不框就自动找人脸）';
+      }
+    }
+    enable();
+    document.addEventListener('click', function (e) {
+      var t = e.target;
+      while (t && t !== document) {
+        if (t.id === 'btnFaceBox') {
+          e.preventDefault();
+          e.stopPropagation();
+          startPick();
+          return;
+        }
+        t = t.parentNode;
+      }
+    }, true);
+    // 产品脚本会在切来源/开关画面时把它重新置灰，或被整页替换，这里盯着抢回来
+    new MutationObserver(enable).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
 
     var t = document.createElement('span');
     t.id = 'capRoiToast';
     t.style.cssText = 'font-size:11.5px;color:#0f5f58;opacity:0;transition:opacity .25s';
-
-    var stop = document.getElementById('capStop');
-    if (stop && stop.nextSibling) bar.insertBefore(btn, stop.nextSibling);
-    else bar.appendChild(btn);
     bar.appendChild(t);
   }
 
