@@ -1348,6 +1348,9 @@ function insufficientReason(frame, summary) {
       no_face: '已接入画面，但画面里没有稳定找到人脸。',
       degraded: `已接入画面，本段 ${deg !== null ? Math.round(deg * 100) + '% ' : ''}的帧被降级（画质/尺寸不足），结论仅供参考。`,
       recheck_unavailable: '复核服务暂不可用，本帧只走本地判据。',
+      // 服务端 fusion.py 在"收到帧、但两路都没给出可用分数"时用的原因码
+      // fusion.py 在「收到帧、但两路都没给出可用分数」时给的原因码
+      no_usable_score: '已接入画面，但这一帧两路都没给出可用分数，暂不下结论。',
     };
     if (map[m.reason]) return map[m.reason];
   }

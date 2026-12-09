@@ -113,7 +113,15 @@ class Fuser:
         present = {k: v for k, v in src.items() if v is not None}
         if not present and not static:
             self.st.level = "unknown"
-            return {"state": "insufficient", "basis": [], "note": "两路均未接入/无有效判定"}, False
+            # 措辞：走到这里说明这一帧**收到了**，只是两路都没给出可用分数。
+            # 原文案"两路均未接入"会被现场追问"到底连上没有"（实测 live 会话
+            # face_frames=493、帧一直在来，只是 patch_px_median=89 人脸太小）。
+            return {
+                "state": "insufficient",
+                "basis": [],
+                "reason": "no_usable_score",
+                "note": "已接入画面，但这一帧两路都没给出可用分数（人脸过小或语音未达定案门槛），暂不下结论",
+            }, False
 
         if not present:
             # 只有"画面静止"这一条证据：分数无所谓，结论照样给
