@@ -182,6 +182,43 @@ def main() -> int:
     check("日常对话 scam_level=none", e7 is not None and e7.evidence.get("scam_level") == "none",
           f"实际 {e7.evidence.get('scam_level') if e7 else None}")
 
+    print("\n== 滚动窗口：拆句不漏报，但过期的句子不许往后串（1号 19:38 提的边界）==")
+    # 现场踩到：说「…需要你配合退款，把卡号报一下」被 VAD 切成两句，
+    # 后半句单独判级是 none —— 要害词落在前半句，R2 组合凑不齐。
+    rk9 = FakeRechecker()
+    pl9 = PetListener(rk9)
+    w1 = pl9.note_utterance(FakeUtt(pcm, "您好，我是淘宝客服，你的订单有问题，需要你配合退款"), now=1000.0)
+    check("前半句自己就 warn", w1 is not None and w1.evidence.get("scam_level") == "warn",
+          f"实际 {w1.evidence.get('scam_level') if w1 else None}")
+    w2 = pl9.note_utterance(FakeUtt(pcm, "把卡号报一下"), now=1005.0)
+    check("后半句靠窗口凑成 danger", w2 is not None and w2.evidence.get("scam_level") == "danger",
+          f"实际 {w2.evidence.get('scam_level') if w2 else None}")
+    check("后半句标了 windowed", bool((w2.evidence.get("scam_hits") is not None) and w2.evidence.get("scam_text")),
+          f"scam_text={w2.evidence.get('scam_text') if w2 else None}")
+    check("scam_text 同时含两句",
+          w2 is not None and "退款" in str(w2.evidence.get("scam_text", ""))
+          and "卡号" in str(w2.evidence.get("scam_text", "")),
+          f"scam_text={w2.evidence.get('scam_text') if w2 else None}")
+
+    # 这条是 1号 要求的"必红用例"：窗口边界必须用调用方给的 now，不能用墙钟。
+    rk10 = FakeRechecker()
+    pl10 = PetListener(rk10)
+    pl10.note_utterance(FakeUtt(pcm, "我是淘宝客服，需要你配合退款"), now=900.0)
+    far = pl10.note_utterance(FakeUtt(pcm, "把卡号报一下"), now=930.0)   # 隔 30 秒 > window_s=15
+    check("隔 30 秒：前半句已过期，不升级", far is not None and far.evidence.get("scam_level") == "none",
+          f"实际 {far.evidence.get('scam_level') if far else None}")
+    pl11 = PetListener(FakeRechecker())
+    pl11.note_utterance(FakeUtt(pcm, "我是淘宝客服，需要你配合退款"), now=900.0)
+    near = pl11.note_utterance(FakeUtt(pcm, "把卡号报一下"), now=905.0)   # 隔 5 秒，仍在窗口内
+    check("隔 5 秒：仍在窗口内，升级 danger",
+          near is not None and near.evidence.get("scam_level") == "danger",
+          f"实际 {near.evidence.get('scam_level') if near else None}")
+    pl12 = PetListener(FakeRechecker())
+    pl12.note_utterance(FakeUtt(pcm, "我是淘宝客服，需要你配合退款"), now=900.0)
+    plain = pl12.note_utterance(FakeUtt(pcm, "今天下午三点开会"), now=902.0)
+    check("窗口内无关句不被带偏", plain is not None and plain.evidence.get("scam_level") == "none",
+          f"实际 {plain.evidence.get('scam_level') if plain else None}")
+
     print("\n== thinking 两句文案轮换（2号 12-06 拍板）==")
     rk5 = FakeRechecker()
     pl7 = PetListener(rk5)

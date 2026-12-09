@@ -258,10 +258,13 @@ class PetListener:
                 break
         return out
 
-    def _window_text(self, raw: str) -> str:
-        """把最近几句拼成判级用的滚动窗口：新句在前，逐句往前加，超时或超长就停。"""
-        import time as _t
-        now = _t.time()
+    def _window_text(self, raw: str, now: float) -> str:
+        """把最近几句拼成判级用的滚动窗口：新句在前，逐句往前加，超时或超长就停。
+
+        2026-12-09 19:45（1号 报的 bug）：窗口边界必须用**调用方给的 now**，
+        不能用墙钟 —— 否则离线回放/假时钟复跑时，窗口永远是"刚说过"，
+        「30 秒前那句该过期」这条根本验不出来。
+        """
         raw = (raw or "").strip()
         parts = [raw] if raw else []
         total = len(raw)
@@ -282,7 +285,7 @@ class PetListener:
                              if now - ts <= self.window_s][-6:]
         return win
 
-    def _judge(self, raw: str) -> tuple[dict, dict, str, list[str]]:
+    def _judge(self, raw: str, win: str = "") -> tuple[dict, dict, str, list[str]]:
         """一次判级，返回 (规则结论, 语义结论, 合成级, 依据)。
 
         prefilter 模式下要在"喂音频之前"就知道危险词有没有命中，
@@ -296,7 +299,7 @@ class PetListener:
             # 只有当前句自己判不出结论时，才用滚动窗口补一刀 ——
             # 且**只接受组合命中**（两个要素分处两句，例如"需要你配合退款" + "把卡号报一下"）。
             # 这样"危险词后面的普通句"不会被上一句带偏（tools\test_pet_prefilter.py 守着这条）。
-            win = self._window_text(raw)
+            win = (win or "").strip() or raw.strip()
             self._last_window = win
             scam = _sr.analyze(raw)
             semantic = _ss.analyze(raw) if self.use_semantic else {
@@ -345,12 +348,12 @@ class PetListener:
             level, why = "none", []
         return scam, semantic, level, list(why)
 
-    def _judge_cached(self, raw: str) -> tuple[dict, dict, str, list[str]]:
+    def _judge_cached(self, raw: str, win: str = "") -> tuple[dict, dict, str, list[str]]:
         c = self._judge_cache
-        if c is not None and c[0] == raw:
+        if c is not None and c[0] == raw and c[5] == win:
             return c[1], c[2], c[3], c[4]
-        res = self._judge(raw)
-        self._judge_cache = (raw, res[0], res[1], res[2], res[3])
+        res = self._judge(raw, win)
+        self._judge_cache = (raw, res[0], res[1], res[2], res[3], win)
         return res
 
     def set_meeting_active(self, getter: Callable[[], bool] | None) -> None:
@@ -378,7 +381,8 @@ class PetListener:
         norm = normalize_text(raw)
 
         # 先判文本（毫秒级、纯本地），再决定要不要开鉴真。
-        judg = self._judge_cached(raw) if norm else None
+        _win = self._window_text(raw, now) if norm else ""
+        judg = self._judge_cached(raw, _win) if norm else None
         # 「为什么送检」要留痕：2号 20:40 要求每句带 trigger_rule + in_window_s，
         # 否则录屏只看得到"球变红了"，说不清是哪条规则触发的。
         trigger_rule = self._trigger_rule(judg)
@@ -442,7 +446,7 @@ class PetListener:
         # P3 三层：规则（关键词）→ 语义（施压结构）→ LLM（兜底，异步）。
         # 前两层都是毫秒级、都在本地；LLM 只在"前两层没到 danger"时才问一次。
         # 合成规则只在 scam_semantic.combine() 里写一份，避免三处各一套。
-        scam, semantic, level, why = judg if judg is not None else self._judge(raw)
+        scam, semantic, level, why = judg if judg is not None else self._judge(raw, _win)
         self._scam, self._semantic, self._level, self._level_why = scam, semantic, level, why
 
         lvl = self._level
