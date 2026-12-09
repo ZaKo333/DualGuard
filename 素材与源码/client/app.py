@@ -169,10 +169,17 @@ class App:
             vs: CaptureStats = self.video.stats if self.video else CaptureStats()
             au: CaptureStats = self.audio.stats if self.audio else CaptureStats()
             face = self.last_face_p
+            # 2026-12-09：静音时 dbfs 落到 20*log10(1e-12) = -240.0，打出来像"设备坏了"，
+            # 其实是这一秒确实没有任何声音（会议对端静音 / 本机静音）。改成显式的字，
+            # 免得现场盯着 -240 去查设备。
+            if au.audio_level_dbfs <= -200.0:
+                audio_txt = "音频 静音(没收到声音) "
+            else:
+                audio_txt = f"音频 {au.audio_level_dbfs:6.1f}dBFS "
             print(
                 f"[{time.perf_counter() - t0:5.1f}s] "
                 f"视频 {vs.video_fps:.1f}fps src={vs.source or '-'} "
-                f"音频 {au.audio_level_dbfs:6.1f}dBFS {au.device.split('(')[0][:18] or '-'} "
+                f"{audio_txt}{au.device.split('(')[0][:18] or '-'} "
                 f"门控跳过 {au.audio_gated} "
                 f"| 上行 {st.bytes_out / 1024:6.1f}KB 发帧 {st.face_sent} 回包 {st.replies} "
                 f"rtt {st.rtt_ms:.0f}ms | face_p={face} "
