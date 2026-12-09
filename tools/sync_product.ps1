@@ -28,7 +28,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # PS 5.1 用 -File 调用时，param 默认值里 $PSScriptRoot 取不到，挪到脚本体格算
-if (-not $Source) { $Source = Split-Path -Parent $PSCommandPath }
+# 注意要上跳两层：本脚本在 <项目根>\tools\ 下，只跳一层会得到 tools 自己，
+# 那样 robocopy /MIR 的源就成了 tools\ —— 会把产品包镜像成只剩一个 tools 目录（灾难）。
+if (-not $Source) { $Source = Split-Path -Parent (Split-Path -Parent $PSCommandPath) }
+$Source = (Resolve-Path $Source).Path.TrimEnd('\')
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+if ($Source -ne $repoRoot) { throw "源目录必须是项目根（$repoRoot），当前是 $Source" }
 
 # 这些目录不进产品包
 $excludeDirs = @(
