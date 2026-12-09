@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (QApplication, QLabel, QMenu, QSystemTrayIcon,
                                QVBoxLayout, QWidget)
 
 from server.core.asr_sensevoice import AsrNotReady, SenseVoiceAsr
+from server.core.audio_source import SourceSwitcher
 from server.core.mic_vad import MicConfig, MicVad, dbfs, list_input_devices
 
 
@@ -135,7 +136,15 @@ class MicCue(QWidget):
         self._source = source
         self._meeting_only = bool(meeting_only)
         self._src_label = "回环" if source in ("auto", "loopback") else "麦克风"
-        self._switch_to_mic = False
+        # 2026-12-09 三条（2号 指派）：P0-a 会议门控 / P0-b 定时试听回环 / P0-c 显式源不混用。
+        # 规则本身在 server/core/audio_source.py（可单测），这里只负责喂电平和换设备。
+        self._audio_source = "loopback" if source in ("auto", "loopback") else "mic"
+        self._audio_device = ""       # 实际设备名，stream() 打开设备后填
+        self._want_source = None      # 想换到哪条源（非 None 时让 stream() 退出重开设备）
+        self._switch_reason = ""
+        self._last_mw_poll = 0.0      # 会议检测的轮询节流（0.5s 一次）
+        self._mw_active = None        # 上一状态，只在变化时打日志
+        self._pub = None
         self._recheck = recheck
         self._llm = llm
         self._listener = None
@@ -236,18 +245,59 @@ class MicCue(QWidget):
             except Exception:  # noqa: BLE001
                 return True
 
+        def meeting_active() -> bool:
+            """换源用的会议判定，与 ASR 门控**故意不同**：
+
+            - 门控关掉（watcher is None，`--no-meeting-gate`）→ 按"会议外"处理，
+              否则 P0-a 会让演示现场永远切不到麦克风；
+            - 检测异常 → 按"会议里"处理，宁可先不切，也别把会议音频弄丢。
+            """
+            if watcher is None:
+                return False
+            try:
+                return bool(watcher.current().active)
+            except Exception:  # noqa: BLE001
+                return True
+
         # 回环静音 6 秒 → 切麦克风（演示时对方没开麦也能听到现场说话）
+        # 三条规则（P0-a/b/c）在 server/core/audio_source.py 里，可单独测。
         self._voiced_at = time.monotonic()
-        self._silence_switch_s = 6.0
+        self._switcher = SourceSwitcher(self._source, now=self._voiced_at)
 
         def on_block(_n: int, _t: float, lvl: float) -> None:
             self._q.put(("level", lvl))
-            if lvl > cfg.silence_dbfs:
-                self._voiced_at = time.monotonic()
-            elif (self._src_label == "回环"
-                  and time.monotonic() - self._voiced_at > self._silence_switch_s
-                  and not self._switch_to_mic):
-                self._switch_to_mic = True
+            # device_name 只有 stream() 打开设备后才有；留着给事件里的 audio_device 用
+            got = getattr(vad, "device_name", "")
+            if got:
+                self._audio_device = got
+            # 会议状态必须"喂 + 轮询"两条都做：current() 只回上一次 poll() 的缓存，
+            # 以前这里只读不 poll，导致门控永远看到"不在会议"（P0-a 等于没生效）。
+            if watcher is not None:
+                nowm = time.monotonic()
+                try:
+                    watcher.note_audio(lvl, nowm)
+                    if nowm - self._last_mw_poll >= 0.5:
+                        self._last_mw_poll = nowm
+                        watcher.poll(nowm)
+                except Exception:  # noqa: BLE001 检测抖动不该打断采集
+                    pass
+            active_now = meeting_active()
+            if active_now != self._mw_active:
+                self._mw_active = active_now
+                label = "在会议里" if active_now else "不在会议里"
+                extra = ""
+                if active_now and watcher is not None:
+                    cur = watcher.current()
+                    extra = (f"（{getattr(cur, 'app', '') or '未知'} · "
+                             f"{getattr(cur, 'reason', '')}）")
+                print(f"[mic] 会议状态 → {label}{extra}", flush=True)
+                self._q.put(("sub", f"会议状态：{label}"))
+            target, reason = self._switcher.feed(
+                lvl > cfg.silence_dbfs, time.monotonic(), active_now
+            )
+            if target and self._want_source is None:
+                self._switch_reason = reason
+                self._want_source = target
 
         def on_utt(u) -> None:
             self._q.put(("state", ("识别中…", "#e6c34a")))
@@ -281,7 +331,7 @@ class MicCue(QWidget):
                     vad.stream(
                         on_utterance=on_utt,
                         stop=lambda: (self._stop.is_set() or self._paused.is_set()
-                                      or self._switch_to_mic),
+                                      or self._want_source is not None),
                         on_block=on_block,
                     )
                 except Exception as exc:  # noqa: BLE001 设备被占用等
@@ -291,16 +341,60 @@ class MicCue(QWidget):
                         if self._stop.is_set() or self._paused.is_set():
                             break
                         time.sleep(0.1)
-                # 回环 6 秒没声音 → 切麦克风（切完不再切回，避免来回跳）
-                if self._switch_to_mic and not self._stop.is_set():
-                    self._switch_to_mic = False
-                    cfg.source = "mic"
-                    self._src_label = "麦克风"
-                    self._voiced_at = time.monotonic()
-                    self._q.put(("sub", "回环 6 秒没声音，已切到麦克风"))
-                    self._q.put(("state", ("在听…（麦克风）", "#38d39f")))
+                # 换源：让 stream() 退出（释放设备）后在这里重开，device 才真的换掉
+                if self._want_source and not self._stop.is_set():
+                    self._apply_source(cfg, self._want_source, self._switch_reason)
         except Exception as exc:  # noqa: BLE001
             self._q.put(("state", (f"采集失败：{exc}", "#e0575b")))
+
+    # ---------- 换源 ----------
+    def _apply_source(self, cfg, target: str, reason: str) -> None:
+        """换音频源：改 cfg + 记事件 + 排下一次试听。
+
+        `stream()` 每次都调 `resolve_source(self.cfg)`，所以只改 cfg 就能换设备；
+        必须让上一次 stream() 先退出（with mic.recorder 退出才释放设备）。
+        """
+        self._want_source = None
+        now = time.monotonic()
+        cfg.source = target
+        self._audio_source = target
+        self._src_label = "回环" if target == "loopback" else "麦克风"
+        self._switcher.apply(target, now)
+        if target == "mic":
+            self._q.put(("state", ("在听…（麦克风）", "#38d39f")))
+        else:
+            self._q.put(("state", ("在听…（回环）", "#38d39f")))
+        print(f"[mic] 换源 → {self._src_label}（{reason}）", flush=True)
+        self._push_source(target, reason)
+
+    def _push_source(self, target: str, reason: str) -> None:
+        """把换源记进事件流。
+
+        `--quiet` 之后没有探针窗，事件流（8000 `/ws/pet`、`/api/pet/state`）是唯一
+        能看出"现在在哪条源上"的地方，所以这一条不能省。
+        """
+        if target == "mic":
+            msg = "对方没声音，先听这台电脑的麦克风"
+            frm, to = "回环", "麦克风"
+        else:
+            msg = "回环又听到声音了，改回会议音频"
+            frm, to = "麦克风", "回环"
+        d = {
+            "status": "listening",
+            "message": msg,
+            "message_level": "info",
+            "evidence": {"source_switch": {"from": frm, "to": to, "reason": reason}},
+            "ts": time.time(),
+            "audio_source": self._audio_source,
+            "audio_device": self._audio_device,
+        }
+        self._q.put(("verdict", (f"{msg}（{reason}）", "#8b96a5")))
+        pub = getattr(self, "_pub", None)
+        if pub is not None:
+            try:
+                pub.publish(d)
+            except Exception:  # noqa: BLE001 推不出去也不该影响采集
+                pass
 
     # ---------- UI 槽 ----------
     def _on_level(self, d: float) -> None:
@@ -347,6 +441,10 @@ class MicCue(QWidget):
             d["meeting"] = self._meeting_dict()
         except Exception:  # noqa: BLE001
             pass
+        # 2号 2026-12-09 10:58：状态里必须有 audio_source / audio_device，
+        # 因为 --quiet 之后没有探针窗，这是唯一能看出在哪条源上的地方
+        d["audio_source"] = self._audio_source
+        d["audio_device"] = self._audio_device
         p = d.get("evidence", {}).get("voice_p")
         head = {"alert": "⚠ ", "error": "? ", "thinking": "… "}.get(d.get("status", ""), "")
         tail = f"   p={p:.2f}" if isinstance(p, (int, float)) else ""
@@ -501,7 +599,11 @@ def main() -> int:
     w = MicCue(args.device, args.threshold, args.min_silence, recheck=args.recheck,
                llm=args.llm,
                publish=(None if args.no_publish else (args.publish or None)),
-               always_recheck=args.always_recheck)
+               always_recheck=args.always_recheck,
+               # 2026-12-09：这两个以前忘了传，命令行给了也白给——
+               # `--source loopback` 实际跑的是 auto，会议门控也永远"不在会议里"。
+               source=args.source,
+               meeting_only=not args.no_meeting_gate)
     # --quiet：建 GUI 但不显示主窗（托盘常驻）；--no-gui：连托盘都不要（纯后台）。
     # 两者同时给时以 --quiet 为准（托盘留着，出问题还能手动显示/退出）。
     quiet = bool(args.quiet or args.no_gui)

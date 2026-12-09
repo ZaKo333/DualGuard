@@ -247,6 +247,7 @@ class MicVad:
         """
         mic, label = resolve_source(self.cfg)
         self.source_label = label
+        self.device_name = mic.name          # 上层要报"现在在哪条源上"，见 mic_cue.audio_device
         print(f"[mic] 使用录音设备（{label}）：{mic.name}", flush=True)
         chunk = int(self.cfg.sample_rate * self.cfg.block_ms / 1000)
         self._t0 = time.monotonic()
