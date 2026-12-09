@@ -82,15 +82,31 @@
     return fetch(BASE + path, opt).then(function (r) { return r.json(); });
   }
 
+  // 覆盖层窗口（NVIDIA Overlay / Share 这类全屏透明层）截出来永远 0 帧：
+  // 1号 的客户端 exe 已经把它们从候选里剔了，页面这边同样排到最后并标出来，
+  // 免得一进来默认选中面积最大的那个覆盖层，点了「开始采集」以为在抓屏。
+  function isOverlay(w) {
+    var exe = String(w.exe || '').toLowerCase();
+    var t = String(w.title || '').toLowerCase();
+    return exe.indexOf('overlay') >= 0 || exe.indexOf('nvidia share') >= 0 || t.indexOf('overlay') >= 0;
+  }
+
   function loadWindows() {
     return call('/capture/windows').then(function (d) {
       var keep = sel.value;
       sel.innerHTML = '';
-      (d.windows || []).forEach(function (w) {
+      var wins = (d.windows || []).slice().sort(function (a, b) {
+        var ra = (a.meeting ? 0 : 1) + (isOverlay(a) ? 2 : 0);
+        var rb = (b.meeting ? 0 : 1) + (isOverlay(b) ? 2 : 0);
+        if (ra !== rb) return ra - rb;
+        return ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0));
+      });
+      wins.forEach(function (w) {
         var o = document.createElement('option');
         o.value = w.hwnd;
         o.textContent = (w.meeting ? '★ ' : '') + (w.title || '(无标题)') + '  ·  ' + w.exe +
-                        '  ·  ' + w.width + 'x' + w.height;
+                        '  ·  ' + w.width + 'x' + w.height +
+                        (isOverlay(w) ? '  ⚠ 覆盖层，抓不到画面' : '');
         sel.appendChild(o);
       });
       if (keep) sel.value = keep;
