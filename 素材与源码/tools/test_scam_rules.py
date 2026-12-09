@@ -118,6 +118,28 @@ def main() -> int:
     check("level_of 映射 danger=3", sr.level_of(sr.match("安全账户转账")) == 3)
     check("level_of 映射 none=0", sr.level_of(sr.match("你好")) == 0)
 
+    # 2号 2026-12-09 19:05：判级器不该调私有接口 —— `norm`/`rule_by_id`/`rule_words`/`rule_in_text`
+    # 是这次补的公开面，`_norm` 退成别名（老调用点不用改）。
+    print("\n== 公开接口（判级器用的那四个） ==")
+    check("norm 公开且与 _norm 一致", sr.norm("安全 账户！") == sr._norm("安全 账户！"),
+          f"{sr.norm('安全 账户！')!r}")
+    check("norm 去句读", sr.norm("把卡号，报一下。") == "把卡号报一下")
+    r2 = sr.rule_by_id("R2")
+    check("rule_by_id 取到 R2", r2 is not None and r2.rule_id == "R2")
+    check("rule_by_id 取不到 → None", sr.rule_by_id("R99") is None)
+    check("rule_by_id 空串 → None", sr.rule_by_id("") is None)
+    words = sr.rule_words(r2)
+    check("rule_words 非空且都是非空串", bool(words) and all(isinstance(w, str) and w for w in words),
+          f"{len(words)} 个")
+    check("rule_words 去重", len(words) == len(set(words)), f"{len(words)} vs {len(set(words))}")
+    check("rule_words(None) → []", sr.rule_words(None) == [])
+    # 判"这一句有没有参与那条结论"：片段句只含要素（卡号），不含关键词（退款）
+    check("rule_in_text：片段句里有要素 → True", sr.rule_in_text("R2", "把卡号报一下") is True)
+    check("rule_in_text：完全无关 → False", sr.rule_in_text("R2", "今天下午三点开会") is False)
+    check("rule_in_text：空文本 → False", sr.rule_in_text("R2", "") is False)
+    check("rule_in_text：规则不存在 → False", sr.rule_in_text("R99", "把卡号报一下") is False)
+
+
     print(f"\n结果：{PASS} 通过 / {FAIL} 失败")
     return 0 if FAIL == 0 else 1
 

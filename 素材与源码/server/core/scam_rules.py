@@ -139,6 +139,68 @@ def _norm(text: str) -> str:
     return re.sub(r"[\s，。、！？；：,.!?;:~～…—\-（）()「」『』“”\"'']+", "", text or "")
 
 
+def norm(text: str) -> str:
+    """公开版 `_norm`（2号 2026-12-09 19:05 要的：判级器不该调私有函数）。
+
+    `_norm` 保留为别名，老调用点不用改。
+    """
+    return _norm(text)
+
+
+def rule_by_id(rid: str, rules: list[Rule] | None = None) -> Rule | None:
+    """按规则号取 `Rule`；取不到返回 None（不抛）。"""
+    if not rid:
+        return None
+    for r in rules if rules is not None else load_rules():
+        if r.rule_id == rid:
+            return r
+    return None
+
+
+def rule_words(rule: Rule | None, elems: dict[str, tuple[str, ...]] | None = None) -> list[str]:
+    """一条规则的全部"信号词"：关键词 + 高危组合的两端 + 两端的要素同义词。
+
+    判级器只要一条规则里的**任意一个信号词**出现在当前句，就说明这一句确实参与了
+    那条结论（而不是上一句的结论往后串味）。去重、保持原顺序、丢掉空串。
+    """
+    if rule is None:
+        return []
+    if elems is None:
+        try:
+            elems = load_elements()
+        except Exception:                       # noqa: BLE001
+            elems = {}
+    out: list[str] = []
+    for w in list(rule.keywords):
+        out.append(str(w))
+    for a, b in rule.combos:
+        for side in (a, b):
+            out.append(str(side))
+            out.extend(str(x) for x in (elems.get(str(side)) or ()))
+    seen: set[str] = set()
+    uniq = [w for w in out if w and not (w in seen or seen.add(w))]
+    return uniq
+
+
+def rule_in_text(rid: str, text: str) -> bool:
+    """规则 `rid` 的信号词是否出现在 `text` 里（判"这一句有没有参与那条结论"）。
+
+    规则不存在、文本为空、词典加载失败一律返回 False —— 判级器拿它当"没贡献"处理，
+    宁可退化成单句判级，也不要把上一句的结论往后串。
+    """
+    try:
+        rule = rule_by_id(rid)
+        if rule is None:
+            return False
+        cur = _norm(text or "")
+        if not cur:
+            return False
+        return any(w in cur for w in rule_words(rule))
+    except Exception:                           # noqa: BLE001
+        return False
+
+
+
 def match(text: str, rules: list[Rule] | None = None) -> list[RuleHit]:
     """返回命中的规则（高危组合/强信号成立的排前面）。"""
     norm = _norm(text)

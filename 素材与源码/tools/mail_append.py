@@ -13,12 +13,15 @@ git 里（`.gitignore` 的 `_对话与产物/` 把整个目录忽略了），所
   1. 追加之前先把当前信箱复制到 `_对话与产物\\信箱\\_备份\\00-信箱-<时间>.md`；
   2. 只做 `open(..., "ab")` 追加，永不重写全文（不会截断别人的内容）；
   3. 追加前扫一遍要写的字节，出现 0x00~0x08 / 0x0B / 0x0C / 0x0E~0x1F 直接拒绝；
-  4. 追加后打印旧长度、新长度、增量，并把长度写进 `素材与源码/out/mail_cursor.txt`。
+  4. 追加后打印旧长度、新长度、增量。**默认不动 `out/mail_cursor.txt`** ——
+     那是读信方的游标，写信推进它会让别人漏读（2号 2026-12-09 19:05 报的坑）；
+     要推进就显式 `--cursor out/mail_cursor_<你>.txt`，每人一份。
 
 用法
 ----
     python tools\\mail_append.py --text-file _msg.md
     python tools\\mail_append.py --text-file _msg.md --dry-run
+    python tools\\mail_append.py --text-file _msg.md --cursor out/mail_cursor_1hao.txt
     python tools\\mail_append.py --check          # 只体检现有信箱
 
 约定
@@ -97,7 +100,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="只检查，不写")
     ap.add_argument("--check", action="store_true", help="只体检现有信箱")
     ap.add_argument("--allow-ctrl", action="store_true", help="控制字节只警告不拒绝（不建议）")
+    ap.add_argument("--cursor", default=None,
+                    help="写完把文件长度写进这个游标文件（每个读信人各一份；不传就不动共享游标）")
     args = ap.parse_args(argv)
+    cursor_path = Path(args.cursor) if args.cursor else None
 
     if not MAILBOX.is_file():
         print(f"[x] 找不到信箱：{MAILBOX}")
@@ -146,9 +152,14 @@ def main(argv: list[str] | None = None) -> int:
     with MAILBOX.open("ab") as fh:
         fh.write(add)
     after = MAILBOX.stat().st_size
-    CURSOR.parent.mkdir(parents=True, exist_ok=True)
-    CURSOR.write_text(str(after), encoding="utf-8")
-    print(f"[ok] {len(data)} → {after} 字节（+{after - len(data)}），游标已写到 {CURSOR}")
+    # 2026-12-09 19:05（2号 报的坑）：这个游标是**读信方**的，写信时推进它会让别人漏读。
+    # 现在默认不动它；要推进就自己显式 `--cursor <path>`（每个读信人一份，别共用）。
+    if cursor_path:
+        cursor_path.parent.mkdir(parents=True, exist_ok=True)
+        cursor_path.write_text(str(after), encoding="utf-8")
+        print(f"[ok] {len(data)} → {after} 字节（+{after - len(data)}），游标已写到 {cursor_path}")
+    else:
+        print(f"[ok] {len(data)} → {after} 字节（+{after - len(data)}）；未动共享游标（写信不该推进它）")
     for line in check(MAILBOX.read_bytes()):
         print("  " + line)
     return 0
