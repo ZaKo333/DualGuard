@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from datetime import datetime
@@ -71,6 +72,42 @@ $s.Dispose()
     if r.returncode != 0 or not path.is_file():
         raise RuntimeError(f"SAPI 失败：{r.stderr.strip()[:300]}")
 
+
+def copy_scam(src_name: str = r"鉴真基线测试\视频\B\B-real--01_src-b01.wav",
+              start_s: float = 26.0, seconds: float = 22.0) -> list[str]:
+    """把基线里的真人诈话术拷进 demo 目录，并剪一段"开头就是那句"的短版。
+
+    为什么剪：141.9 秒的原声里那句在 36 秒处，演示要等半分钟；剪到 26s 起 22 秒，
+    实测 0.1s listening → 10.0s alert/danger（2026-12-09 19:24）。
+    """
+    import wave
+    root = ROOT
+    src = root / src_name
+    out_dir = root / "_qa" / "demo"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    made: list[Path] = []
+    if not src.is_file():
+        print(f"[skip] 源文件不在：{src}")
+        return made
+
+    full = out_dir / "真人-诈骗原声.wav"
+    if not full.is_file():
+        shutil.copy2(src, full)
+    made.append(full)
+
+    w = wave.open(str(src))
+    sr, sw, ch = w.getframerate(), w.getsampwidth(), w.getnchannels()
+    w.setpos(int(start_s * sr))
+    frames = w.readframes(int(seconds * sr))
+    w.close()
+    clip = out_dir / "真人-诈骗原声-26s.wav"
+    o = wave.open(str(clip), "wb")
+    o.setnchannels(ch); o.setsampwidth(sw); o.setframerate(sr)
+    o.writeframes(frames); o.close()
+    made.append(clip)
+    for p in made:
+        print(f"[ok] {p}  {p.stat().st_size / 1024:.0f}KB")
+    return made
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="生成演示用 TTS 素材")
