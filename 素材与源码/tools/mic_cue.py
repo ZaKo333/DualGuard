@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
 import queue
 import sys
@@ -26,6 +27,9 @@ import time
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from single_instance import claim, release  # noqa: E402  (tools/ 同目录)
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -665,6 +669,14 @@ def main() -> int:
     ap.add_argument("--resume-after", type=float, default=0.0,
                     help="测试钩子：N 秒后自动恢复（需配合 --pause-after）")
     args = ap.parse_args()
+
+    # 2026-12-09：单实例闸。launch_all 用 out\*.pid 记账，但手工起的实例以前不写 pid，
+    # 于是它会再起一份 —— 实测两套 mic_cue 抢同一个回环，声音忽有忽无、很难归因。
+    _ok, _other = claim("pet")
+    if not _ok:
+        print(f"[mic] 已经有一份在跑（pid={_other}），本进程退出", flush=True)
+        return 3
+    atexit.register(lambda: release("pet"))
 
     app = QApplication(sys.argv)
 

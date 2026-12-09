@@ -31,6 +31,7 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
 import sys
@@ -42,6 +43,9 @@ import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from single_instance import claim, release  # noqa: E402  (tools/ 同目录)
 DEFAULT_BALL_DIR = ROOT.parent / "悬浮球_定版" / "01_源码"
 POS_FILE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DualGuard" / "ball_pos.json"
 
@@ -313,6 +317,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--own-toast", action="store_true",
                     help="用宿主的自绘提示条代替交付包的 ball.toast()（默认不用，仅在球包气泡又坏时兜底）")
     args = ap.parse_args(argv)
+
+    # 2026-12-09：单实例闸。launch_all 用 out\*.pid 记账，但手工起的实例以前不写 pid，
+    # 于是它会再起一份 —— 实测桌面上同时出现过两颗球（一颗在旧位置、一颗新的），
+    # 看起来像"球跑掉了"，其实是两份进程各画各的。
+    _ok, _other = claim("ball")
+    if not _ok:
+        print(f"[ball] 已经有一份在跑（pid={_other}），本进程退出", flush=True)
+        return 3
+    atexit.register(lambda: release("ball"))
 
     ball_dir = Path(args.ball_dir)
     if not (ball_dir / "ball_ui.py").exists():
