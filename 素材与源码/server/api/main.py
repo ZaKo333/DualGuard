@@ -621,7 +621,27 @@ def _record_session_close(ses, sid: str) -> None:
         print(f"[stats] 记账失败（不影响会话收尾）：{type(e).__name__}: {e}")
 
 
-_KB_PATH = Path(__file__).resolve().parents[2] / "data" / "kb.json"
+def _kb_path() -> Path:
+    """知识库文件在哪。
+
+    2026-12-09 13:55 修：原来写 `Path(__file__).parents[2]/data/kb.json`，
+    源码模式碰巧对（=素材与源码/data/kb.json），**打包后错**——frozen 下
+    `__file__` 在 `_internal\\server\\api\\main.py`，parents[2] 落到 `_internal`，
+    于是 `/api/kb` 与 `/api/qa/health` 在打包版里恒 0 卡（5号 12:33 报的就是这个）。
+    现在按优先级找：环境变量 → exe 同级 data/ → _internal/data/ → 源码位置。
+    """
+    env = os.environ.get("SHENYING_KB")
+    cands = [Path(env)] if env else []
+    cands += [ROOT / "data" / "kb.json",
+              ROOT / "_internal" / "data" / "kb.json",
+              Path(__file__).resolve().parents[2] / "data" / "kb.json"]
+    for c in cands:
+        if c.is_file():
+            return c
+    return cands[0]
+
+
+_KB_PATH = _kb_path()
 _KB_CACHE: dict = {"mtime": None, "data": None}
 
 
@@ -760,7 +780,12 @@ async def kb(tags: str | None = Query(default=None)) -> dict:
         # 命中标签多的排前面；同分保持文件顺序（稳定排序）
         scored.sort(key=lambda x: -x[0])
         items = [it for _n, it in scored][:3]   # 2号：折叠区最多三条
+    # 2026-12-09 13:50：补 kb_version。5号 首页/统计页要从 /api/kb 读版本号，
+    # 而它原先只回 items/updated_at，于是页面那行版本号永远是空。
+    # 口径与 /api/qa/health 的 kb_version 一致（同一份数据的同一字段），
+    # 让 2号 不用再决定"版本只从哪取"——两处都是真值，取哪个都行。
     return {"items": items, "updated_at": data.get("updated_at"),
+            "kb_version": data.get("version") or (data.get("updated_at") or "")[:10] or "—",
             **({"note": data["note"]} if data.get("note") else {})}
 
 

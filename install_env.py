@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -369,6 +370,43 @@ def ensure_secrets() -> None:
     say(WARN, "已从模板生成 素材与源码\\secrets.bat —— 里面的 change-me 要换成真实 key，否则复核全 403")
 
 
+def check_secrets_values() -> bool:
+    """secrets.bat 里是否还留着模板占位值。
+
+    2026-12-09 产品包通知里 2号 问的："要不要在环境自检里加一条
+    secrets.bat 仍是 change-me → 红字提示？" —— 加，而且放在这里：
+    环境自检.bat 只是一个壳（有 DualGuard.exe 就交给它 --check，否则调本文件），
+    所以校验逻辑写在 Python 里，两条入口都能看到同一句结论。
+
+    占位值不是"配置不完整"这种软警告：留着 change-me 起来以后，复核会一路
+    403/401，而日志里只会写"上游没响应"——现场排查会绕很久。所以判 FAIL。
+    """
+    real = SRC / "secrets.bat"
+    if not real.is_file():
+        say(BAD, "secrets.bat 不存在 —— 复核与鉴权会全失败，先复制 secrets.sample.bat")
+        return False
+    try:
+        raw = real.read_text(encoding="utf-8", errors="ignore")
+    except OSError as exc:
+        say(WARN, f"secrets.bat 读不出来（{exc.__class__.__name__}），跳过占位值检查")
+        return True
+    placeholders = {"change-me", "changeme", "your-key", "your-key-here", "xxx", ""}
+    bad: list[str] = []
+    for line in raw.splitlines():
+        m = re.match(r'\s*set\s+"?([A-Za-z_][A-Za-z0-9_]*)=([^"\r\n]*)', line)
+        if not m:
+            continue
+        name, value = m.group(1), m.group(2).strip()
+        if value.lower() in placeholders or "change-me" in value.lower():
+            bad.append(name)
+    if bad:
+        say(BAD, "secrets.bat 里还有模板占位值：" + "、".join(bad))
+        say(BAD, "  → 换成真实 key，否则复核全 403/401（日志只会写'上游没响应'，很难查）")
+        return False
+    say(OK, "secrets.bat 的 key 已填（没有 change-me 占位值）")
+    return True
+
+
 def check_env_vars() -> None:
     if os.environ.get("SHENYING_TOKEN"):
         say(OK, "SHENYING_TOKEN 已在环境里")
@@ -418,6 +456,7 @@ def main() -> int:
     print("\n[3/3] 配置与密钥")
     ensure_secrets()
     check_env_vars()
+    ok = check_secrets_values() and ok
 
     exe = ROOT / "DualGuard.exe"
     if exe.is_file():

@@ -34,6 +34,11 @@ datas = [
     (str(ROOT / "models" / "yunet.onnx"), "models"),
     (str(ROOT / "configs" / "genlike_baseline.json"), "configs"),
     (str(ROOT / "configs" / "spsl_baseline.json"), "configs"),
+    # 2026-12-09 13:55：防骗知识库要进包。打包版 ROOT 是 exe 所在目录，
+    # 而 data/kb.json 原先既没进包、路径也按 __file__ 算到 _internal 里，
+    # 结果打包版 /api/kb 与 /api/qa/health 恒 0 卡（5号 12:33 报的"0 卡"就是这个）。
+    # 文件只有 8KB，进 _internal\data\ 由 _kb_path() 的第二候选命中。
+    (str(ROOT / "data" / "kb.json"), "data"),
 ]
 
 a = Analysis(
