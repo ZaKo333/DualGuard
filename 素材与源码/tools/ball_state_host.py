@@ -411,6 +411,49 @@ def main(argv: list[str] | None = None) -> int:
         ball.set_qa_capture(True)
         print("[ball] 已启用录屏可见 + 背景冻结（避免球把自己折射成白色）")
 
+    # 2026-12-09 12:30 又踩一次"球看不见"：进程活着、DGBall 窗口 IsWindowVisible=True、
+    # rect 也对，但整块区域像素方差 <3（等于什么都没画）。根因是启动方式——
+    # 用 `Start-Process -WindowStyle Hidden` 拉起时 STARTUPINFO 带 SW_HIDE，分层窗口
+    # 建出来就不再重绘，于是"窗口在、画面是空的"。
+    # 这里加一道自检：抓自己那块屏，若是一张平图就强制按正常方式显示 + 重绘一次。
+    def _hwnd_of(obj) -> int:
+        if obj is None:
+            return 0
+        for name in ("hwnd", "hWnd", "_hwnd"):
+            h = getattr(obj, name, None)
+            if h:
+                return int(h)
+        win = getattr(obj, "win", None)
+        return int(getattr(win, "hwnd", 0) or 0) if win is not None else 0
+
+    def _blank(hwnd: int) -> bool:
+        import ctypes
+        import ctypes.wintypes as wt
+        import numpy as np
+        from PIL import ImageGrab
+        r = wt.RECT()
+        ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r))
+        im = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom)).convert("RGB")
+        return float(np.asarray(im).astype("int16").std()) < 3.0
+
+    check_hwnd = _hwnd_of(getattr(ball, "ball", None)) or _hwnd_of(ball)
+    if check_hwnd:
+        try:
+            if _blank(check_hwnd):
+                import ctypes
+                u = ctypes.windll.user32
+                u.ShowWindow(check_hwnd, 1)          # SW_SHOWNORMAL
+                u.SetWindowPos(check_hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+                u.RedrawWindow(check_hwnd, None, None, 0x0001 | 0x0004 | 0x0100)
+                time.sleep(0.3)
+                if _blank(check_hwnd):
+                    print("[ball][warn] 球窗口仍然没有画面；若你是用 -WindowStyle Hidden 启动的，"
+                          "请改成普通方式重启（GUI/分层窗口不能被 SW_HIDE 拉起）")
+                else:
+                    print("[ball] 检测到窗口空白，已强制重绘恢复显示")
+        except Exception as exc:  # noqa: BLE001 - 自检失败不该挡住球的显示
+            print(f"[ball][warn] 显示自检跳过：{exc!r}")
+
     # 轮询线程不是 UI 线程：跨线程直接调 UpdateLayeredWindow 会静默失败
     # （实测球色能变、气泡永远不出来）。所以状态先入队，再 PostMessage 交回
     # 球窗口自己的消息循环去应用。
