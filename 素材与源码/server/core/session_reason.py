@@ -87,16 +87,23 @@ def reason_of(snap: dict) -> str:
 
 
 def counters_of(snap: dict) -> dict:
-    """页面要能截图的四个计数（2号 17:15 给的形状）。
+    """页面要能截图的五个计数（2号 17:15 给四个，4号 17:34 补第五个）。
 
     `no_result` 用**票数**（`faces_no_result`）而不是比例：现场拍照时 53 这个数字
     比 0.53 好解释，而且和 `face_frames` 摆在一起能立刻看出"票都白投了"。
+    `no_face_upstream` 是上游 2102「未检测到人脸」的次数，来自复核器计数
+    （`RecheckStats.no_face_2102`，判据与 `recheck_dump.is_face_miss` 同源）；
+    它和 `patch_noface` 是两回事：前者是**上游**在补丁里找不到脸，后者是**我们**
+    判定头自检时找不到脸。两者都大涨才说明框选错了。
     """
     if not isinstance(snap, dict):
         snap = {}
+    rc = snap.get("recheck")
+    rc = rc if isinstance(rc, dict) else {}
     return {
         "face_frames": _int(snap.get("face_frames")),
         "no_result": _int(snap.get("faces_no_result")),
         "too_small": _int(snap.get("small_face_frames")),
         "patch_noface": _int(snap.get("gen_gate_noface")),
+        "no_face_upstream": _int(rc.get("no_face_2102")),
     }

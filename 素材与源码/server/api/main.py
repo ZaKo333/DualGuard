@@ -44,7 +44,7 @@ from server.core.fusion import FusionConfig
 from server.core.liveness import LivenessGate, NullLiveness, RemoteLiveness
 from server.core.recheck import NullRecheck, Rechecker, RemoteRecheck
 from server.core.session import Session
-from server.core.session_reason import reason_of
+from server.core.session_reason import counters_of, reason_of
 from server.core.viewfilter import ViewFilter
 from shared.protocol import PROTOCOL_VERSION, Frame, MsgType, score_message
 
@@ -615,6 +615,10 @@ def _public_session(ses) -> dict:
     snap = ses.summary()
     snap.pop("first_frame_high_ms", None)
     snap["reason"] = _session_reason(snap)
+    # 2026-12-09 17:42：`counters` 原先只挂在 WS 的 `fused` 里，4号 要用 HTTP 验收
+    # "上游 2102 涨没涨"就得抓 WS 帧。这里同时放到会话顶层（只增字段，不改旧键），
+    # `/api/sessions` 一眼能读；两处都是同一个 `counters_of`，不会各说一套。
+    snap["counters"] = counters_of(snap)
     return snap
 
 
@@ -710,6 +714,9 @@ def _record_session_close(ses, sid: str) -> None:
             "gen_calls": int(snap.get("gen_calls") or 0),
             "gen_gate_noface": int(snap.get("gen_gate_noface") or 0),
             "patch_px_median": snap.get("patch_px_median"),
+            # 4号 17:34 按 2号 18:05 契约要的第五个计数：上游 2102 次数。
+            # 与 `gen_gate_noface` 分开落盘，复盘时才分得清"上游找不到脸"和"我们自检找不到脸"。
+            "no_face_upstream": int((snap.get("recheck") or {}).get("no_face_2102") or 0),
         })
     except Exception as e:  # noqa: BLE001
         print(f"[stats] 记账失败（不影响会话收尾）：{type(e).__name__}: {e}")
@@ -906,9 +913,10 @@ async def stats_sessions(limit: int = Query(default=10, ge=1, le=100)) -> dict:
             "gen_calls": r.get("gen_calls"),
             "gen_gate_noface": r.get("gen_gate_noface"),
             "patch_px_median": r.get("patch_px_median"),
+            "no_face_upstream": r.get("no_face_upstream"),
         })
     return {"items": items, "total": len(recs),
-            "note": "由 stats_ledger.jsonl 尾部聚合；grades/degraded_ratio 只有 2026-12-09 14:25 之后关闭的会话才有，reason/gen_calls/gen_gate_noface/patch_px_median 只有 18:10 之后的有"}
+            "note": "由 stats_ledger.jsonl 尾部聚合；grades/degraded_ratio 只有 2026-12-09 14:25 之后关闭的会话才有，reason/gen_calls/gen_gate_noface/patch_px_median 只有 17:15 之后的有，no_face_upstream 只有 17:40 之后的有"}
 
 
 @app.get("/api/kb")

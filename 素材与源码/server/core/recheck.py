@@ -410,6 +410,10 @@ class RecheckStats:
     dropped: int = 0  # 队列里被更新的一批顶掉（来不及跑）
     dropped_stale: int = 0  # 跑完了但会话已切换，结论作废
     slow: int = 0  # 超过 timeout_s 但仍采纳（慢轮不再是失败）
+    # 2026-12-09 17:40（4号 按 2号 18:05 契约要求）：上游 2102「未检测到人脸」的次数。
+    # 单独计数而不是并进 invalid：invalid 还含 401/5xx/拒绝判定，混在一起就分不清
+    # "补丁被上游退回来了"和"服务端没配好"。判据与 recheck_dump.is_face_miss 一致（只认 2102 与那句原话）。
+    no_face_2102: int = 0
     latencies: deque = field(default_factory=lambda: deque(maxlen=50))
 
     def snapshot(self) -> dict:
@@ -425,6 +429,7 @@ class RecheckStats:
             "dropped": self.dropped,
             "dropped_stale": self.dropped_stale,
             "slow": self.slow,
+            "no_face_2102": self.no_face_2102,
             "latency_p50_ms": None if p50 is None else round(p50, 1),
         }
 
@@ -622,6 +627,15 @@ class Rechecker:
             # 轮次跑完了但没有有效分数（鉴权失败、上游 5xx、拒绝判定）：
             # 这不算一次成功的复核，别拿它去投票，也别让 ok 计数说谎。
             self.stats.invalid += 1
+            # 单独把"上游 2102 未检测到人脸"摘出来计数（判据与 recheck_dump.is_face_miss 同源，
+            # 免得两个地方各认一套）。超时/401/5xx 不算，它们是另一类原因。
+            try:
+                from .recheck_dump import is_face_miss
+
+                if is_face_miss(outcome):
+                    self.stats.no_face_2102 += 1
+            except Exception:  # noqa: BLE001 - 计数失败不影响主链路
+                pass
             print(f"[recheck] 轮次 {rid} 无效 {elapsed:.2f}s"
                   f"（上游 {outcome.latency_ms:.0f}ms）{outcome.note or ''}", flush=True)
             # 「2102 未检测到人脸」是最难归因的一类：可能补丁里真没脸、脸横着，

@@ -76,14 +76,40 @@ check(reason_of({"face_frames": 10, "small_face_frames": 6,
                  "gen_calls": 9, "gen_gate_noface": 9}) == "face_too_small",
       "人脸过小排在补丁无脸之前")
 
-# --- 3. counters ---
+# --- 3. counters（五个键，第五个是 4号 17:34 按 2号 18:05 契约补的 no_face_upstream） ---
 c = counters_of({"face_frames": 53, "faces_no_result": 53,
-                 "small_face_frames": 0, "gen_gate_noface": 5})
-check(c == {"face_frames": 53, "no_result": 53, "too_small": 0, "patch_noface": 5},
-      "counters 四个键", str(c))
+                 "small_face_frames": 0, "gen_gate_noface": 5,
+                 "recheck": {"runs": 6, "ok": 4, "invalid": 2, "no_face_2102": 2}})
+check(c == {"face_frames": 53, "no_result": 53, "too_small": 0, "patch_noface": 5,
+            "no_face_upstream": 2}, "counters 五个键", str(c))
 check(counters_of(None) == {"face_frames": 0, "no_result": 0, "too_small": 0,
-                            "patch_noface": 0}, "counters 对 None 不抛")
+                            "patch_noface": 0, "no_face_upstream": 0},
+      "counters 对 None 不抛")
+check(counters_of({"recheck": {"runs": 1}})["no_face_upstream"] == 0,
+      "recheck 里没有 no_face_2102 时记 0（老快照/上游没给）")
+check(counters_of({"recheck": "坏数据"})["no_face_upstream"] == 0,
+      "recheck 不是 dict 也不抛")
 check(len(REASONS) == 7 and "patch_no_face" in REASONS, "REASONS 七个值含 patch_no_face")
+
+# 复核器的 2102 计数：判据必须和 recheck_dump.is_face_miss 同源
+from server.core.recheck import RecheckStats  # noqa: E402
+from server.core.recheck_dump import is_face_miss  # noqa: E402
+
+
+class _Outcome:
+    def __init__(self, note: str) -> None:
+        self.note = note
+
+
+check(is_face_miss(_Outcome("上游 2102 未检测到人脸")) and
+      is_face_miss(_Outcome("code=2102 msg=未检测到人脸")) and
+      not is_face_miss(_Outcome("上游 401 鉴权失败")) and
+      not is_face_miss(_Outcome("上游 500 内部错误")),
+      "is_face_miss 只认 2102/未检测到人脸，不认 401/500")
+rs = RecheckStats()
+check(rs.snapshot().get("no_face_2102") == 0, "RecheckStats 默认 0 且 snapshot 透出")
+rs.no_face_2102 += 3
+check(rs.snapshot()["no_face_2102"] == 3, "RecheckStats 计数进 snapshot")
 
 # --- 4. 两个消费者共用一套判据 ---
 from server.core.session import Session  # noqa: E402  （import 较重，放在最后）
@@ -112,8 +138,15 @@ import server.api.main as _m  # noqa: E402
 led_src = inspect.getsource(_m._record_session_close)
 check('"reason": snap.get("reason")' in led_src, "账本写入 reason")
 check('"gen_calls": int(snap.get("gen_calls") or 0)' in led_src, "账本写入 gen_calls")
+check('"no_face_upstream": int((snap.get("recheck") or {}).get("no_face_2102") or 0)'
+      in led_src, "账本写入 no_face_upstream（4号 要的第五个计数）")
 hist_src = inspect.getsource(_m.stats_sessions)
 check('"reason": r.get("reason")' in hist_src, "/api/stats/sessions 透传 reason")
+pub_src = inspect.getsource(_m._public_session)
+check('snap["counters"] = counters_of(' in pub_src,
+      "/api/sessions 顶层也给 counters（HTTP 验收不用抓 WS）")
+check('"no_face_upstream": r.get("no_face_upstream")' in hist_src,
+      "/api/stats/sessions 透传 no_face_upstream")
 
 print(f"\n{'FAILED: ' + ', '.join(FAILED) if FAILED else 'ALL PASS'}  {TOTAL - len(FAILED)}/{TOTAL}")
 sys.exit(1 if FAILED else 0)
