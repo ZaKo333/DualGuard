@@ -1397,10 +1397,41 @@ function qualityName(q) {
   }
 }
 
+/* 判定卡到底该听哪一路。
+ *
+ * `/ws/view` 是一条流混两个会话：画面会话（face_frames>0）和桌宠的纯语音会话
+ * （face_frames=0，只有 audio_frames），两者的 fused 交替到达。之前按
+ * S.selectedSid 取帧，一旦选中的是纯语音那路，判定卡就会在两套结论之间来回跳，
+ * 或者干脆停在「证据不足 / 两路均未接入」。
+ *
+ * 规则（用户手点过就不管，尊重手动选择）：
+ *   1. 有人脸帧的会话优先；2. 有 fused 的优先；3. 其余按 face_frames 多少。
+ * 纯语音那路的帧只用来更新音频电平和时序，不覆盖结论卡。
+ */
+function verdictSid() {
+  if (S.userPicked && S.selectedSid) return S.selectedSid;
+  const cands = new Set();
+  liveSessions().forEach((s) => { if (s && s.sid) cands.add(s.sid); });
+  S.frames.forEach((f, sid) => { if (f && f.fused) cands.add(sid); });
+  let best = null;
+  let bestScore = -1;
+  cands.forEach((sid) => {
+    const sum = findSummary(sid);
+    const ff = Number(sum?.face_frames) || 0;
+    const fused = S.frames.get(sid)?.fused || null;
+    let score = 0;
+    if (ff > 0) score += 4;
+    if (fused) score += 2;
+    if (sid === S.selectedSid) score += 1;
+    if (score > bestScore) { bestScore = score; best = sid; }
+  });
+  return best || S.selectedSid || null;
+}
+
 function renderLive() {
   const card = $('#verdictCard');
   if (!card) return;
-  let sid = S.selectedSid;
+  let sid = verdictSid();
   // 兜底：选中的会话已经结束、但还有在线会话时，自动跟到在线的那一路，
   // 避免“重开检测后大卡一直停在上一场的会话已结束”。
   if (sid && !isLiveSid(sid) && liveSessions().length) {
