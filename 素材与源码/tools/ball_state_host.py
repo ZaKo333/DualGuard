@@ -281,7 +281,79 @@ class SettingsPoller(threading.Thread):
         self.stop_flag.set()
 
 
-# ---------------------------------------------------------------- 主程序
+BALL_HEAL_S = 20.0
+
+
+class BlankWatch(threading.Thread):
+    """盯着球有没有"还在、但没画面"。
+
+    2026-12-09 14:28 实测到：球 13:55 起、14:28 抓自己那块屏幕时像素 std 只有 7.5，
+    窗口 `IsWindowVisible=True`、`GetWindowDisplayAffinity=0`（没被排除抓取），就是
+    什么都没画。重启进程能恢复，但演练/长时间演示没人会盯着重启。
+
+    策略：每 20 秒抓一次自己那块屏幕——
+      std < 3  → 先 `ShowWindow + SetWindowPos(HWND_TOPMOST) + RedrawWindow` 救一次；
+      再抓还是空 → PostMessage 让 UI 线程重建球（跟改球径走同一条路径）。
+    连续救不回来只打一次警告，别每 20 秒刷屏。
+    """
+
+    def __init__(self, hwnd_getter, heal, rebuild, interval: float = BALL_HEAL_S):
+        super().__init__(daemon=True)
+        self.hwnd_getter = hwnd_getter
+        self.heal = heal
+        self.rebuild = rebuild
+        self.interval = interval
+        self.stop_flag = threading.Event()
+        self.warned = False
+
+    def run(self) -> None:
+        import ctypes
+        import ctypes.wintypes
+        import numpy as np
+        from PIL import ImageGrab
+
+        while not self.stop_flag.is_set():
+            self.stop_flag.wait(self.interval)
+            if self.stop_flag.is_set():
+                return
+            try:
+                hwnd = int(self.hwnd_getter() or 0)
+                if not hwnd:
+                    continue
+                r = ctypes.wintypes.RECT()
+                ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r))
+                if r.right - r.left < 8 or r.bottom - r.top < 8:
+                    continue
+                im = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom)).convert("RGB")
+                if float(np.asarray(im).astype("int16").std()) >= 3.0:
+                    self.warned = False
+                    continue
+                print("[ball] 球没画面了，先强制重绘一次")
+                self.heal(hwnd)
+                time.sleep(0.4)
+                im = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom)).convert("RGB")
+                if float(np.asarray(im).astype("int16").std()) >= 3.0:
+                    print("[ball] 重绘已恢复")
+                    self.warned = False
+                    continue
+                print("[ball] 重绘无效，重建球")
+                self.rebuild()
+                time.sleep(1.0)
+                im = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom)).convert("RGB")
+                if float(np.asarray(im).astype("int16").std()) >= 3.0:
+                    print("[ball] 重建后恢复")
+                    self.warned = False
+                elif not self.warned:
+                    self.warned = True
+                    print("[ball][warn] 重建后仍然没有画面，请手动重启 ball_state_host")
+            except Exception as exc:  # noqa: BLE001 - 自愈不该把主循环带走
+                if not self.warned:
+                    self.warned = True
+                    sys.stderr.write(f"[warn] 空白自愈跳过：{exc!r}\n")
+                    sys.stderr.flush()
+
+    def stop(self) -> None:
+        self.stop_flag.set()
 def load_pos() -> tuple[int, int] | None:
     try:
         # 交付包与 PowerShell 写出来的文件都可能带 UTF-8 BOM，用 utf-8-sig 一起吃
@@ -628,6 +700,18 @@ def main(argv: list[str] | None = None) -> int:
     poller = StatePoller(args.api, args.token, on_state)
     poller.start()
 
+    def _heal(hwnd: int) -> None:
+        u = layered.user32
+        u.ShowWindow(hwnd, 1)                                  # SW_SHOWNORMAL
+        u.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)  # TOPMOST|NOSIZE|NOSIZE2
+        u.RedrawWindow(hwnd, None, None, 0x0001 | 0x0004 | 0x0100)      # INVALIDATE|ERASE|UPDATENOW
+
+    def _rebuild_ball() -> None:
+        layered.user32.PostMessageW(ball.ball.hwnd, WM_APP_REBUILD, 0, 0)
+
+    healer = BlankWatch(lambda: getattr(ball.ball, "hwnd", 0), _heal, _rebuild_ball)
+    healer.start()
+
     print(f"[ball] 已启动：api={args.api}  ball_dir={ball_dir}")
     print("[ball] 右键球可隐藏；Ctrl+C 退出")
     try:
@@ -637,6 +721,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         poller.stop()
         settings_poller.stop()
+        healer.stop()
     return 0
 
 

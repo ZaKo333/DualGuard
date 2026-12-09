@@ -446,8 +446,11 @@ class MicCue(QWidget):
     def _push_source(self, target: str, reason: str) -> None:
         """把换源记进事件流。
 
-        `--quiet` 之后没有探针窗，事件流（8000 `/ws/pet`、`/api/pet/state`）是唯一
-        能看出"现在在哪条源上"的地方，所以这一条不能省。
+        2026-12-09 14:27 改：`--quiet`（桌宠常驻/演练）下**不再推换源事件**，只打日志。
+        起因是演练前自检抓到：回环静音 6 秒会触发"切麦克风"，恢复又切回来，这条
+        `listening/info` 事件会把 2 秒前的 `alert/danger` 顶掉——红球变绿、气泡被换掉，
+        看起来像"告警消失了"。换源本身照做（`_apply_source` 里照常改 cfg 与打印），
+        只是不上事件流；交互模式（非 --quiet）仍照旧推，方便调试时看现在在哪条源上。
         """
         if target == "mic":
             msg = "对方没声音，先听这台电脑的麦克风"
@@ -464,6 +467,9 @@ class MicCue(QWidget):
         }
         self._enrich(d)          # meeting/silent/audio_source/audio_device 一起补上
         self._q.put(("verdict", (f"{msg}（{reason}）", "#8b96a5")))
+        if getattr(self, "_quiet", False):
+            print(f"[mic] 换源不推事件（--quiet，避免顶掉告警）：{msg}（{reason}）", flush=True)
+            return
         pub = getattr(self, "_pub", None)
         if pub is not None:
             try:
@@ -706,6 +712,7 @@ def main() -> int:
     # --quiet：建 GUI 但不显示主窗（托盘常驻）；--no-gui：连托盘都不要（纯后台）。
     # 两者同时给时以 --quiet 为准（托盘留着，出问题还能手动显示/退出）。
     quiet = bool(args.quiet or args.no_gui)
+    w._quiet = quiet          # 换源事件要不要推给 /api/pet（见 _push_source）
     if quiet:
         # 隐藏主窗后不能一个可见窗口都没有：Qt 的默认行为是"最后一个窗口关闭即退出"，
         # 那样进程会静默死掉、用户以为在监听。托盘图标撑着事件循环，并显式关掉该行为。
