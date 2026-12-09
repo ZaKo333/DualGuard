@@ -230,6 +230,53 @@ class StatePoller(threading.Thread):
         self.stop_flag.set()
 
 
+SETTINGS_POLL_S = 3.0
+
+
+def read_settings(api: str, token: str, timeout: float = 2.0) -> dict:
+    """读 /api/pet/settings（桌宠管理页「保存」写的就是它）。读不到就当空。"""
+    req = urllib.request.Request(api.rstrip("/") + "/api/pet/settings")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            obj = json.loads(r.read().decode("utf-8"))
+            return obj if isinstance(obj, dict) else {}
+    except (urllib.error.URLError, urllib.error.HTTPError, OSError, ValueError):
+        return {}
+
+
+class SettingsPoller(threading.Thread):
+    """盯着球径设置。
+
+    设置由后端存盘、球是另一个进程：没有这条轮询，"保存"只等于写了个文件，
+    界面上不会有任何反应（用户 12-19 报的就是这个）。
+    """
+
+    def __init__(self, api: str, token: str, on_scale):
+        super().__init__(daemon=True)
+        self.api = api
+        self.token = token
+        self.on_scale = on_scale
+        self.stop_flag = threading.Event()
+        self.last: float | None = None
+
+    def run(self) -> None:
+        while not self.stop_flag.is_set():
+            v = read_settings(self.api, self.token, timeout=max(1.0, SETTINGS_POLL_S)).get("ball_scale")
+            if isinstance(v, (int, float)) and float(v) != self.last:
+                self.last = float(v)
+                try:
+                    self.on_scale(float(v))
+                except Exception as exc:  # noqa: BLE001
+                    sys.stderr.write(f"[warn] 球径设置应用失败：{exc!r}\n")
+                    sys.stderr.flush()
+            self.stop_flag.wait(SETTINGS_POLL_S)
+
+    def stop(self) -> None:
+        self.stop_flag.set()
+
+
 # ---------------------------------------------------------------- 主程序
 def load_pos() -> tuple[int, int] | None:
     try:
@@ -293,13 +340,17 @@ def main(argv: list[str] | None = None) -> int:
 
     # 球体尺寸：交付包是 round(64 * scale)，scale 传系统 DPI。这里再乘一个倍数，
     # 让球可以比交付包更小（用户反馈"太大"），同时保留 DPI 跟着缩放。
-    ball_scale = max(0.4, min(2.0, float(args.scale))) * layered.dpi_scale()
+    # 设置页存下来的 ball_scale 优先于命令行（页面上点了 64px，重启后还得是 64px）。
+    want_base = read_settings(args.api, args.token).get("ball_scale")
+    base_scale = float(want_base) if isinstance(want_base, (int, float)) else float(args.scale)
+    ball_scale = max(0.4, min(2.0, base_scale)) * layered.dpi_scale()
 
     app_state = {"running": True}
     ball_holder: dict = {}
     # 球被"隐藏悬浮球"藏起来之后，得有条路把它召回：监控台的「召唤桌宠」会 POST 一条
     # /api/pet/event，轮询看到 received_at 变新就重新 show 一次（见 _apply_pending）。
-    ui = {"hidden": False, "last_rx": None, "pos": None}
+    ui = {"hidden": False, "last_rx": None, "pos": None,
+          "want_scale": None, "cur_scale": ball_scale}
 
     def on_action(aid: str) -> None:
         ball = ball_holder.get("ball")
@@ -364,9 +415,10 @@ def main(argv: list[str] | None = None) -> int:
     # （实测球色能变、气泡永远不出来）。所以状态先入队，再 PostMessage 交回
     # 球窗口自己的消息循环去应用。
     WM_APP_APPLY = 0x8000 + 1
+    WM_APP_REBUILD = 0x8000 + 2
     pending: list = []
     pending_lock = threading.Lock()
-    last = {"message": None, "risk": None}
+    last = {"message": None, "risk": None, "monitoring": True}
     import glass  # noqa: E402  第三方模块
     toast = OwnToast(layered, glass, ball_scale)
 
@@ -389,6 +441,7 @@ def main(argv: list[str] | None = None) -> int:
                     sys.stderr.write(f"[warn] 召回失败：{exc!r}\n")
                     sys.stderr.flush()
             ball.set_monitoring(monitoring)
+            last["monitoring"] = monitoring
             if risk != last["risk"]:
                 ball.set_risk(risk)
                 if risk == "high":
@@ -427,9 +480,78 @@ def main(argv: list[str] | None = None) -> int:
                 sys.stderr.write(f"[warn] 应用状态失败：{exc!r}\n")
                 sys.stderr.flush()
             return 0
+        if msg == WM_APP_REBUILD:
+            try:
+                _do_rebuild()
+            except Exception as exc:  # noqa: BLE001
+                sys.stderr.write(f"[warn] 改球径失败：{exc!r}\n")
+                sys.stderr.flush()
+            return 0
         return _orig_ball_msg(hwnd, msg, wp, lp) if _orig_ball_msg else None
 
+    def _do_rebuild() -> None:
+        """按设置页的 ball_scale 重建球（交付包没有 resize，只能销毁重来）。"""
+        nonlocal ball, _orig_ball_msg, toast
+        want = ui.get("want_scale")
+        if not want:
+            return
+        target = max(0.4, min(2.0, float(want))) * layered.dpi_scale()
+        if abs(target - ui.get("cur_scale", 0.0)) < 1e-6:
+            return
+        # 记"视觉中心"而不是左上角：球变大时从中心往外长，看着不跳。
+        try:
+            cx, cy = ball.center()
+        except Exception:
+            cx = cy = None
+        if cx is None:
+            pos = ui.get("pos") or load_pos()
+        try:
+            ball.destroy()
+        except Exception as exc:  # noqa: BLE001
+            sys.stderr.write(f"[warn] 销毁旧球：{exc!r}\n")
+            sys.stderr.flush()
+        ball = ball_ui.BallUI(target, on_action, initial_pos=load_pos(), on_pos_changed=save_pos)
+        ball_holder["ball"] = ball
+        _orig_ball_msg = ball.ball.on_message
+        ball.ball.on_message = _ball_msg
+        if allow_capture:
+            for attr in ("ball", "shadow", "menu", "toast_win"):
+                _set_capture_affinity(layered, getattr(ball, attr, None))
+            if hasattr(ball, "set_qa_capture"):
+                ball.set_qa_capture(True)
+        if cx is not None:
+            half = ball.win_size // 2
+            ball.show(int(cx) - half, int(cy) - half)
+        elif pos:
+            ball.show(int(pos[0]), int(pos[1]))
+        else:
+            ball.show()
+        ui["hidden"] = False
+        ui["cur_scale"] = target
+        try:
+            toast = OwnToast(layered, glass, target)
+        except Exception:
+            pass
+        try:
+            ball.set_monitoring(bool(last.get("monitoring", True)))
+            ball.set_risk(last.get("risk") or "low")
+        except Exception:
+            pass
+        print(f"[ball] 球径已改为 {int(round(64 * target))}px")
+
     ball.ball.on_message = _ball_msg
+
+    # 设置页「保存」之后球要真的变：轮询 ball_scale，变了就重建（UI 线程里做）。
+    def _request_scale(v: float) -> None:
+        ui["want_scale"] = float(v)
+        try:
+            hwnd = ball_holder["ball"].ball.hwnd
+            layered.user32.PostMessageW(hwnd, WM_APP_REBUILD, 0, 0)
+        except Exception:
+            pass
+
+    settings_poller = SettingsPoller(args.api, args.token, _request_scale)
+    settings_poller.start()
 
     def on_state(monitoring: bool, risk: str, message: str | None,
                  changed: bool, state: dict) -> None:
@@ -458,6 +580,7 @@ def main(argv: list[str] | None = None) -> int:
         pass
     finally:
         poller.stop()
+        settings_poller.stop()
     return 0
 
 
