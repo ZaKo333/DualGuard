@@ -1,0 +1,10 @@
+﻿clip,t0_s,voiced,peak_dbfs,p_fake,verdict,windows,latency_ms,note
+B-real--01_src-b01,8.07,1.0,-10.8,0.9918,ai,1,758,ai · 可用窗口 1
+B-real--01_src-b01,20.19,0.866,-6.6,0.0481,human,1,404,human · 可用窗口 1
+B-real--01_src-b01,32.3,0.527,-9.2,0.0417,human,1,375,human · 可用窗口 1
+B-real--01_src-b01,50.47,0.91,-8.9,0.0306,human,1,390,human · 可用窗口 1
+B-real--01_src-b01,62.58,0.602,-9.7,0.1024,human,1,386,human · 可用窗口 1
+B-real--02b_src-b02,62.58,1.0,-8.6,0.9933,ai,1,788,ai · 可用窗口 1
+B-real--02b_src-b02,64.6,1.0,-8.4,0.9927,ai,1,824,ai · 可用窗口 1
+B-real--02b_src-b02,96.9,1.0,-8.5,0.9931,ai,1,755,ai · 可用窗口 1
+B-real--02b_src-b02,98.92,1.0,-8.4,0.9928,ai,1,816,ai · 可用窗口 1

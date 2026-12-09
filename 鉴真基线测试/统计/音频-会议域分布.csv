@@ -1,0 +1,11 @@
+﻿clip,t0_s,voiced,peak_dbfs,p_fake,verdict,windows,latency_ms,note
+B-real--01_src-b01,26.24,0.736,-8.0,0.0581,human,1,1951,human · 可用窗口 1
+B-real--01_src-b01,62.58,0.602,-9.7,0.1024,human,1,328,human · 可用窗口 1
+B-real--02b_src-b02,96.9,1.0,-8.5,0.9931,ai,1,666,ai · 可用窗口 1
+B-real--01_src-b01,58.54,0.816,-8.0,0.0302,human,1,291,human · 可用窗口 1
+B-real--01_src-b01,30.28,0.831,-6.6,0.0352,human,1,330,human · 可用窗口 1
+B-real--01_src-b01,34.32,1.0,-12.4,,uncertain,0,8,无可用的语音片段，未给出结论
+B-real--01_src-b01,48.45,0.886,-6.1,0.0287,human,1,309,human · 可用窗口 1
+B-real--01_src-b01,24.23,0.741,-7.6,0.0389,human,1,332,human · 可用窗口 1
+B-real--01_src-b01,54.51,0.836,-9.5,0.0291,human,1,347,human · 可用窗口 1
+B-real--01_src-b01,52.49,0.821,-9.3,0.0348,human,1,335,human · 可用窗口 1
