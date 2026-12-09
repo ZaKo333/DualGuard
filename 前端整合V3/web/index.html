@@ -143,14 +143,11 @@
 
 
 
+
 <!-- MON-LIVE-TEMPLATE:BEGIN 由 _qa/build-monitor-live.mjs 生成，勿手改 -->
 <template id="tplLiveMonitor">
 <div id="monLive" class="content" data-monitor>
 <!-- 自动生成：node _qa/build-monitor-live.mjs —— 不要手改 -->
-<svg class="svg-sprite" aria-hidden="true" focusable="false">
-  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M6.5 12.5l2.5-3 2.5 2 2.5-4 3.5 5"/></symbol>
-  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5V10h5.5"/><path d="M12 8v4.5l3 1.8"/></symbol>
-  <symbol id="i-liveness" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="11" r="2.6"/><path d="M8.5 16.5c.7-1.3 1.9-2 3.5-2s2.8.7 3.5 2"/></symbol>
   <symbol id="i-system" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.4c0 4.5-3.1 7.8-7.5 8.9-4.4-1.1-7.5-4.4-7.5-8.9V6L12 3z"/><path d="M9 11.5l2 2 4-4"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.56 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.65 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06A2 2 0 1 1 7.08 4.14l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-13.7-5.3L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 13.7 5.3L21 15"/><path d="M21 20v-5h-5"/></symbol>
@@ -176,18 +173,18 @@
   <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M3 3l18 18M8.5 8.9a11 11 0 0 1 11.2 1.6M5 14a11 11 0 0 1 2.4-1.6M9.5 17.5a4 4 0 0 1 5 0M12 21h.01"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v11M7 10l5 5 5-5M4 20h16"/></symbol>
 </svg>
-    <div class="banner-stack" id="bannerStack" aria-live="polite"></div>
-    <div class="frame-error" id="frameError" hidden>
-      <svg class="ico"><use href="#i-alert"/></svg>
-      <span id="frameErrorText">服务端返回错误，该帧不可信。</span>
+
+<div class="app" id="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
       <button class="link-btn" id="btnFrameErrorClose" type="button">关闭</button>
     </div>
+
+    <main class="content" id="content">
+      <!-- ============================ 实时监控 ============================ -->
       <section class="view" id="view-live">
-        <div class="view-head">
-          <div class="view-head-copy">
-            <div class="eyebrow"><span class="eyebrow-line"></span>LIVE MONITOR / 本机回环</div>
-            <h2 class="view-title">实时监控</h2>
-            <p class="view-sub">读取服务端结论 · 画面在实时检测（仅回环） · 页面不参与阈值判定；判定疑似 AI 合成后自动触发下方活体核验</p>
+            <h2 class="view-title">实时鉴真监控</h2>
+            <p class="view-sub">只读取服务端结论 · 画面可在本机一键上行做实时检测（仅回环） · 页面不参与阈值判定；判定疑似 AI 合成后自动触发下方活体核验</p>
           </div>
           <div class="view-tools">
             <span class="data-pill" id="liveDataPill"><span class="dot"></span><span id="liveDataText">等待数据</span></span>
@@ -350,7 +347,7 @@
               </div>
             </article>
 
-            <div class="lm-head h4"><i>SECTION 04</i><b>运行状态</b><span>&nbsp;&nbsp;&nbsp;链路指标与最近事件</span></div>
+            <div class="lm-head h4"><i>SECTION 04</i><b>运行状态</b><span>链路指标与最近事件</span></div>
 <div class="live-bottom">
               <article class="card metrics-card">
                 <div class="card-hd">
@@ -394,7 +391,7 @@
           </div>
 
           <aside class="rail">
-            <div class="lm-head h3"><i>SECTION 03</i><b>证据细项</b><span>&nbsp;&nbsp;&nbsp;画面质量、语音通道、会话与复核角标逐项展开</span></div>
+            <div class="lm-head h3"><i>SECTION 03</i><b>证据细项</b><span>画面质量、语音通道、会话与复核角标逐项展开</span></div>
 <article class="card quality-card" id="qualityCard">
               <div class="card-hd">
                 <div class="card-title">
@@ -666,16 +663,16 @@
       </section>
 
       <!-- ============================ 历史回看 ============================ -->
-<div class="demo-watermark" id="demoWatermark" hidden aria-hidden="true">
-  <div class="demo-watermark-inner">
-    <span>演示数据</span><span>DEMO</span><span>本地模拟 · 非服务端结论</span><span>演示数据</span><span>DEMO</span>
-  </div>
+      <section class="view" id="view-history">
+        <div class="view-head">
+          <div class="view-head-copy">
+            <div class="eyebrow"><span class="eyebrow-line"></span>ARCHIVE / SESSION SUMMARIES</div>
 </div>
+
+<!-- ============================ 遮罩与抽屉 ============================ -->
 <div class="scrim" id="scrim" hidden></div>
-<aside class="drawer" id="settingsDrawer" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
-  <div class="drawer-hd">
+
     <div><span class="card-eyebrow">CONNECTION</span><h2 id="settingsTitle">连接设置</h2></div>
-    <button class="icon-btn" data-close-drawer type="button" aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
   </div>
   <div class="drawer-body">
     <div class="form-note">
@@ -840,8 +837,12 @@
     </div>
   </div>
 </div>
+
 <div class="toasts" id="toasts" aria-live="polite"></div>
+<!-- 炫瞳闪光：全屏纯色，盖住整个窗口，最大化屏幕光反射；z-index 高于所有卡片 -->
 <div class="lx-flash" id="lxFlashOverlay" hidden></div>
+<script src="monitor-core.js"></script>
+/* 会话框：首屏区域内吸顶；滚到下方页面（趋势图到达吸顶线或页面触底）时淡出，
 </div>
 </template>
 <template id="tplMonStats">
@@ -850,7 +851,7 @@
         <div class="view-head">
           <div class="view-head-copy">
             <div class="eyebrow"><span class="eyebrow-line"></span>STATISTICS / RESERVED PORT</div>
-            <h2 class="view-title">检测统计</h2>
+            <h2 class="view-title">检测统计数据</h2>
             <p class="view-sub">预留对接端口 · 页面不内置任何统计数据，指标与图表由后端接口返回后填充</p>
           </div>
           <div class="view-tools">
@@ -909,7 +910,7 @@
           <article class="summary-card"><span class="summary-k">近期会话</span><strong id="hsCount">0</strong><small>recent / 最多 10 条</small></article>
           <article class="summary-card"><span class="summary-k">平均时长</span><strong id="hsDuration">——</strong><small>duration_s</small></article>
           <article class="summary-card"><span class="summary-k">平均帧率</span><strong id="hsFps">——</strong><small>face_fps</small></article>
-          <article class="summary-card"><span class="summary-k">平均退化帧占比</span><strong id="hsDegraded">——</strong><small>degraded_ratio</small></article>
+          <article class="summary-card"><span class="summary-k">重降级帧占比</span><strong id="hsDegraded">——</strong><small>heavy_ratio</small></article>
         </div>
 
         <article class="card table-card">
@@ -925,13 +926,12 @@
               <thead>
                 <tr>
                   <th>会话</th>
-                  <th>结论</th>
                   <th>时长</th>
                   <th>人脸帧率</th>
                   <th>有效 / 丢弃</th>
                   <th>延迟 P50 / P95</th>
                   <th>入带宽</th>
-                  <th>退化占比</th>
+                  <th>重降级占比</th>
                   <th>契约错误</th>
                   <th>复核</th>
                   <th aria-label="打开"></th>
@@ -963,7 +963,7 @@
         <div class="view-head">
           <div class="view-head-copy">
             <div class="eyebrow"><span class="eyebrow-line"></span>ANTI-FRAUD AGENT / 防骗卫士</div>
-            <h2 class="view-title">防骗知识问答</h2>
+            <h2 class="view-title">防骗卫士 · 防骗知识问答</h2>
             <p class="view-sub">先查本地知识库（215 张知识卡 + 12 张种子卡 + 4000 张扩展卡 + 52 条法规原文，共 4227 张），再由防骗卫士组织回答；每条回答都标注出处，并给出可一键填入的相关搜索。</p>
           </div>
           <div class="view-tools">

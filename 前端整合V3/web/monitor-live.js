@@ -449,6 +449,18 @@ async function refreshHealth() {
   try { syncLivenessUi(); } catch { /* ignore */ }
 }
 
+// 重降级（grade2）占比：接口给了就直接用，没给就用 grades 现算。
+// 三档全零或没有 grades → null（表格显示「—」，不画 0%）。
+function heavyFromGrades(grades, given) {
+  if (given !== undefined && given !== null && isFinite(Number(given))) return Number(given);
+  if (!grades || typeof grades !== 'object') return null;
+  const g0 = Number(grades[0] ?? grades['0']) || 0;
+  const g1 = Number(grades[1] ?? grades['1']) || 0;
+  const g2 = Number(grades[2] ?? grades['2']) || 0;
+  const total = g0 + g1 + g2;
+  return total > 0 ? g2 / total : null;
+}
+
 // 进程内的 /api/sessions.recent 重启即空，而落盘账本 stats_ledger.jsonl 里还有记录。
 // 账本只有一行摘要（没有逐帧分数、没有画质分级），所以这里只搬能对得上的字段，
 // 对不上的留给表格自己显示「—」，不拿 0 冒充。
@@ -470,6 +482,9 @@ function ledgerToRecent(it) {
     // 老行没有这两个键，保持 undefined/null，表格自己显示「—」，不画 0%。
     grades: it.grades && typeof it.grades === 'object' ? it.grades : null,
     degraded_ratio: it.degraded_ratio == null ? null : Number(it.degraded_ratio),
+    // 1号 17:16：看板只显示 heavy_ratio（grade2 占比），degraded_ratio 留给旧代码。
+    // 账本里目前没这个键，就用 grades 现算；算不出来保持 null。
+    heavy_ratio: heavyFromGrades(it.grades, it.heavy_ratio),
     from_ledger: true
   };
 }
@@ -1359,16 +1374,21 @@ function insufficientReason(frame, summary) {
   const rkOk = n(rk.ok);
 
   if (m.reason) {
-    // 后端已经给出结构化原因：只做翻译，不再自己猜
+    // 后端已经给出结构化原因：只做翻译，不再自己猜。
+    // 枚举以 1号 17:16 那封为准：no_frames / face_too_small / no_result /
+    // too_few_frames / recheck_failed / ok，另有 patch_no_face（框选/采集错位）。
     const map = {
       no_frames: '还没有收到画面帧 —— 采集端没连上只读通道。',
       face_too_small: `已接入画面，但人脸太小${patch !== null ? `（补丁中位数 ${patch} 像素）` : ''}，整段被判降级。把会议窗口放大，或让人靠近镜头 —— 目标是人脸短边 ≥139 像素（补丁 ≥200 像素）才判得动，≥208 像素才是满档。`,
-      no_face: '已接入画面，但这一段人脸复核大多没拿到结论（无结论率过半），当前不给判定。',
+      no_result: '这一段人脸复核大多没拿到结论（上游拒收 / 超时，无结论率过半），当前不给判定。',
+      too_few_frames: '刚开会话，有效帧还不够 3 帧，正在累计。',
+      recheck_failed: '复核服务连不上（有调用但一次都没成功），本帧只走本地判据。',
+      patch_no_face: '画面里没找到人脸（框选或采集可能错位），这一段不计入判定 —— 换一张能看清正脸的画面，或重开采集。',
+      // 旧口径/兜底，保留以免历史会话读着是空白
+      no_face: '这一段人脸复核大多没拿到结论（无结论率过半），当前不给判定。',
+      no_usable_score: '已接入画面，但这一帧两路都没给出可用分数，暂不下结论。',
       degraded: `已接入画面，本段 ${deg !== null ? Math.round(deg * 100) + '% ' : ''}的帧被降级（画质/尺寸不足），结论仅供参考。`,
       recheck_unavailable: '复核服务暂不可用，本帧只走本地判据。',
-      // 服务端 fusion.py 在"收到帧、但两路都没给出可用分数"时用的原因码
-      // fusion.py 在「收到帧、但两路都没给出可用分数」时给的原因码
-      no_usable_score: '已接入画面，但这一帧两路都没给出可用分数，暂不下结论。',
     };
     if (map[m.reason]) return map[m.reason];
   }
@@ -2551,7 +2571,10 @@ function renderHistory() {
 
   const durations = recent.map((s) => s.duration_s).filter(isNum).map(Number);
   const fps = recent.map((s) => s.face_fps).filter(isNum).map(Number);
-  const degraded = recent.map((s) => s.degraded_ratio).filter(isNum).map(Number);
+  // 1号 17:16：看板显示 heavy_ratio（grade2 重降级占比），degraded_ratio 只在没有
+  // heavy 数据时才拿来顶一下，免得旧账本那几行全是「—」。
+  const heavy = recent.map((s) => (s.heavy_ratio != null ? s.heavy_ratio : s.degraded_ratio))
+    .filter(isNum).map(Number);
   setText($('#hsDuration'), durations.length ? fmtDuration(durations.reduce((a, b) => a + b, 0) / durations.length) : DASH);
   // 平均帧率按「Σ帧数 / Σ时长」加权：账本那几条纯音频会话 face_frames=0，
   // 用各行 fps 的算术平均会让 3 秒的会话和 60 秒的同权，把平均值压到接近 0。
@@ -2566,7 +2589,7 @@ function renderHistory() {
     fpsWeighted = fps.reduce((a, b) => a + b, 0) / fps.length;
   }
   setText($('#hsFps'), fpsWeighted == null ? DASH : `${fpsWeighted.toFixed(1)} fps`);
-  setText($('#hsDegraded'), degraded.length ? fmtPct(degraded.reduce((a, b) => a + b, 0) / degraded.length, 1) : DASH);
+  setText($('#hsDegraded'), heavy.length ? fmtPct(heavy.reduce((a, b) => a + b, 0) / heavy.length, 1) : DASH);
 
   const body = $('#historyBody');
   const table = $('#historyTable');
@@ -2603,7 +2626,7 @@ function renderHistory() {
             <i class="g1" style="width:${total ? (g1 / total) * 100 : 0}%"></i>
             <i class="g2" style="width:${total ? (g2 / total) * 100 : 0}%"></i>
           </span>
-          <span class="cell-num">${esc(fmtPct(s.degraded_ratio, 0))}</span>
+          <span class="cell-num">${esc(fmtPct(heavyFromGrades(s.grades, s.heavy_ratio), 0))}</span>
         </span>
       </td>
       <td class="cell-num" style="${contract > 0 ? 'color:var(--amber)' : ''}">${contract}</td>
@@ -2647,7 +2670,8 @@ function openSessionDrawer(sid) {
     ['latency_p50_ms', '延迟 P50', fmtMs(s.latency_p50_ms)],
     ['latency_p95_ms', '延迟 P95', fmtMs(s.latency_p95_ms)],
     ['contract_errors', '契约错误', fmtInt(s.contract_errors)],
-    ['degraded_ratio', '退化帧占比', fmtPct(s.degraded_ratio, 1)],
+    ['heavy_ratio', '重降级占比（grade2）', fmtPct(heavyFromGrades(s.grades, s.heavy_ratio), 1)],
+    ['degraded_ratio', '退化帧占比（grade1+2，旧口径）', fmtPct(s.degraded_ratio, 1)],
   ];
 
   const recheckObj = s.recheck && typeof s.recheck === 'object' ? s.recheck : null;
