@@ -102,6 +102,19 @@ def main() -> int:
                 check("live reason == ok（够 20 秒再判）", True, f"{detail}；时长 {dur:.0f}s", skip=True)
             else:
                 check("live reason == ok（演示硬门禁）", r == "ok", detail)
+                # 静帧陷阱（2026-12-09 18:16 我自己踩的）：播放器窗口开着但视频放完了，
+                # WGC 只在画面变化时给帧 → 76 秒只到 1 帧、reason=no_result、face_fps 0.03。
+                # 帧率是这类故障唯一显眼的信号，所以单独判一条。
+                fps = float(live[0].get("face_fps") or 0.0)
+                check("live face_fps >= 3（静帧窗口不出帧）", fps >= 3.0,
+                      f"{fps:.2f} fps —— 画面没在动：把视频播起来，或换动态画面/用 --motion 抖动靶子")
+                # 画质这一格看 2 档，不看 degraded_ratio（1 档是本链路常态，恒 ≈1.0）。
+                hr = live[0].get("heavy_ratio")
+                if hr is None:
+                    check("live heavy_ratio（脸太小会是 null）", True,
+                          f"null；grades={live[0].get('grades')} —— 脸太小没评估档位，属正常", skip=True)
+                else:
+                    check("live heavy_ratio 非 null", True, f"{hr}（2 档占比；degraded_ratio 不当指标用）")
     except Exception as e:  # noqa: BLE001
         check("/api/sessions", False, f"{type(e).__name__}: {e}".replace(a.token, "***"))
 
