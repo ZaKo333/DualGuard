@@ -419,6 +419,74 @@ def manual(c: dict) -> None:
 """)
 
 
+# 名字里带这些字的播放设备，回环基本收不到对方声音：
+# 虚拟声卡/串流设备自己不出声，回环里永远是静音，桌宠会一直判「不在会议」。
+VIRTUAL_AUDIO_HINTS = (
+    "steam streaming", "vb-audio", "voicemeeter", "virtual audio", "virtual cable",
+    "cable output", "cable input", "虚拟", "loopback",
+)
+
+
+def default_playback_device() -> tuple[str, str]:
+    """系统默认播放设备的名字（console 角色）。不发声、不改设置，只读。
+
+    桌宠用系统回环抓对方声音，回环绑的就是这台设备（server/core/mic_vad.py::_pick_loopback）。
+    读不到时返回 ("", 原因)。
+    """
+    try:
+        from win_audio import default_playback_name
+    except Exception as exc:  # noqa: BLE001
+        return "", f"win_audio 不可用：{exc}"
+    try:
+        return default_playback_name("console"), ""
+    except Exception as exc:  # noqa: BLE001
+        return "", str(exc)
+
+
+def default_comm_device() -> tuple[str, str]:
+    """默认**通信**设备（腾讯会议 / QQ / 微信语音读的是这个角色）。"""
+    try:
+        from win_audio import default_playback_name
+    except Exception as exc:  # noqa: BLE001
+        return "", f"win_audio 不可用：{exc}"
+    try:
+        return default_playback_name("communications"), ""
+    except Exception as exc:  # noqa: BLE001
+        return "", str(exc)
+
+
+def check_audio_source() -> bool:
+    """体检默认播放设备。返回 False 表示这台设备上跑不出结果。"""
+    name, err = default_playback_device()
+    if not name:
+        print(f"默认播放设备        : 读不到（{err}）")
+        print("                     → 桌宠回环拿不到设备，会自动退回麦克风，只听得到本机说话")
+        return False
+    lowered = name.lower()
+    hit = next((h for h in VIRTUAL_AUDIO_HINTS if h in lowered), "")
+    if hit:
+        print(f"默认播放设备        : {name}")
+        print(f"                     → [WARN] 像虚拟/串流设备（命中 “{hit}”），回环里永远是静音，")
+        print("                       桌宠会一直判「不在会议」。改成真实扬声器/耳机：")
+        print('                       powershell 素材与源码\\tools\\set_default_audio.ps1 -Name "<设备名片段>"')
+        return False
+    print(f"默认播放设备        : {name}  （桌宠回环抓的就是它）")
+
+    comm, _ = default_comm_device()
+    if comm and comm != name:
+        # 这一条最容易踩：在「声音设置」里改默认设备，只改 console/multimedia，
+        # 通信角色单独有一项。腾讯会议照旧往旧设备播，回环录的却是新设备 —— 录到一片静音。
+        print(f"默认通信设备        : {comm}")
+        print("                     → [WARN] 和默认播放设备不是同一台。腾讯会议/QQ/微信语音走的是")
+        print("                       「通信」角色，声音会进前者、回环录的是后者，桌宠听到的是静音。")
+        print('                       一条命令把三个角色设成同一台：')
+        print('                       powershell 素材与源码\\tools\\set_default_audio.ps1 -Name "<设备名片段>"')
+        return False
+    if comm:
+        print(f"默认通信设备        : {comm}  （与播放设备一致）")
+    return True
+
+
 def check(c: dict) -> int:
     up = int(c.get("PORT_FACE") or 20091)
     ours = int(c.get("PORT_OURS") or 8000)
@@ -447,6 +515,7 @@ def check(c: dict) -> int:
         p = asr_dir / rel
         size = f"{p.stat().st_size / 1024 / 1024:.1f}MB" if p.exists() else "--"
         print(f"{label:19s} : {'有 ' + size if p.exists() else '缺（桌宠只能打关键词，转不出文字）'}")
+    ok = check_audio_source() and ok
     if port_listening(ours):
         good, msg = http_ok(f"http://127.0.0.1:{ours}/healthz")
         print(f"/healthz           : {'OK' if good else 'FAIL'} {msg}")
