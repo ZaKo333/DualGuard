@@ -933,8 +933,12 @@ class MainWindow(QMainWindow):
 
         # 桌面/任务栏/输入法这类窗口抓了没意义，先剔掉
         shell_cls = {"Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow", "IME"}
+        # 2026-12-09 14:55：全屏透明覆盖层也剔掉。NVIDIA GeForce Overlay 是 3439x1440
+        # 的透明层，**面积最大**，一旦 --title 没匹配到就会顶到第一位被自动选中——
+        # 抓它永远是 0 帧，现场表现像"客户端没发帧"，我今天就这么被骗了两场。
         wins = [w for w in enum_windows()
-                if getattr(w, "cls", "") not in shell_cls and w.title.strip()]
+                if getattr(w, "cls", "") not in shell_cls and w.title.strip()
+                and not self._is_overlay(w)]
         wins.sort(key=lambda w: -w.area)
         # 腾讯会议优先置顶，省得每次在几十个窗口里翻
         wins.sort(key=self._is_meeting, reverse=True)
@@ -946,13 +950,42 @@ class MainWindow(QMainWindow):
             self.combo.addItem(label, w.hwnd)
         self.info(f"已列出 {self.combo.count()} 个可抓取窗口")
 
-        if self._prefer_title:
-            for i in range(self.combo.count()):
-                if self._prefer_title.lower() in self.combo.itemText(i).lower():
-                    self.combo.setCurrentIndex(i)
-                    break
+        if self._prefer_title and self.combo.count():
+            want = self._prefer_title.lower()
+            hit = next((i for i in range(self.combo.count())
+                        if want in self.combo.itemText(i).lower()), None)
+            if hit is not None:
+                self.combo.setCurrentIndex(hit)
+            else:
+                # 以前这里静默停在 index 0（=面积最大的窗口），现场极难发现选错了。
+                # 退回时也别挑"细长条"那种（工具条/状态栏），优先挑像正经窗口的：
+                # 宽 >= 320 且 高 >= 240。一个都没有才退到第 0 项。
+                pick = next((i for i in range(self.combo.count())
+                             if self._looks_like_window(i)), 0)
+                self.combo.setCurrentIndex(pick)
+                self.info(f"⚠ 指定标题 '{self._prefer_title}' 没匹配到窗口，已退回："
+                          f"{self.combo.itemText(pick)[:40]}；请在上面改选目标窗口")
         if not self.combo.count():
             self.info("没有可抓取的窗口，先把目标窗口打开并且不要最小化")
+
+    def _looks_like_window(self, i: int) -> bool:
+        """下拉第 i 项是不是一张"像窗口"的窗口（排除 1415x91 那种细长条）。"""
+        hwnd = self.combo.itemData(i)
+        for w in self._wins:
+            if w.hwnd == hwnd:
+                return w.width >= 320 and w.height >= 240
+        return False
+
+    @staticmethod
+    def _is_overlay(w) -> bool:  # noqa: ANN001
+        """是不是"全屏透明覆盖层"这类抓了也没内容的窗口。
+
+        判据只认 exe 名里的 overlay/NVIDIA Share，不用窗口尺寸——DPI 与多屏下
+        "面积最大"并不可靠（这正是当初误选 NVIDIA Overlay 的原因）。
+        """
+        exe = (getattr(w, "exe", "") or "").lower()
+        title = (getattr(w, "title", "") or "").lower()
+        return "overlay" in exe or "nvidia share" in exe or "overlay" in title
 
     @staticmethod
     def _is_meeting(w) -> bool:  # noqa: ANN001
