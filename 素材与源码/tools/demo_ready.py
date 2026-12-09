@@ -1,0 +1,242 @@
+"""演示前 60 秒自检 —— 一条命令回答"现在能不能上台演"。
+
+和 `tools/demo_precheck.py` 的分工：
+  * `demo_precheck.py` 查的是**接口与口径**（阈值、reason、契约、账本字段）；
+  * 这个脚本查的是**这一台机器、这一刻**能不能真的演：
+    三端口在不在、壳和球有没有窗口、桌宠有没有在听、靶子素材在不在、采集口能不能列出窗口。
+
+用法
+----
+    python tools\\demo_ready.py            # 人看的清单
+    python tools\\demo_ready.py --quiet    # 只打印最后的结论行（给 bat / 脚本用）
+    python tools\\demo_ready.py --json     # 机器可读
+
+退出码：0 = 全 PASS（或只有 WARN）；1 = 有 FAIL，别上台。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SRC = ROOT / "素材与源码"
+TARGET_VIDEO = ROOT / "鉴真基线测试" / "视频" / "AI视频" / "AI视频" / "A_换女生" / "AF_p02_to_p01.mp4"
+
+PASS, WARN, FAIL, SKIP = "PASS", "WARN", "FAIL", "SKIP"
+RESULTS: list[tuple[str, str, str, str]] = []   # (级别, 检查项, 实测, 说明)
+
+
+def add(level: str, name: str, value: str, hint: str = "") -> None:
+    RESULTS.append((level, name, value, hint))
+
+
+def token() -> str:
+    for name in ("secrets.bat", "configs/secrets.bat"):
+        p = SRC / name
+        if not p.is_file():
+            continue
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "SHENYING_TOKEN=" in line:
+                return line.split("SHENYING_TOKEN=", 1)[1].strip().strip('"').strip()
+    return ""
+
+
+def http_json(url: str, timeout: float = 6.0, headers: dict | None = None):
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def port_open(port: int, host: str = "127.0.0.1", timeout: float = 1.5) -> bool:
+    with socket.socket() as s:
+        s.settimeout(timeout)
+        return s.connect_ex((host, port)) == 0
+
+
+# ---------------------------------------------------------------------------
+# 1. 端口
+# ---------------------------------------------------------------------------
+PORTS = {
+    8000: "服务端 API（判定的唯一来源）",
+    20091: "上游鉴真套件（复核靠它打分）",
+    8770: "采集控制口（网页的 CAPTURE 条走这个）",
+}
+
+
+def check_ports() -> None:
+    for port, desc in PORTS.items():
+        ok = port_open(port)
+        add(PASS if ok else FAIL, f":{port}", "LISTEN" if ok else "没在听", desc)
+
+
+# ---------------------------------------------------------------------------
+# 2. 服务端口径
+# ---------------------------------------------------------------------------
+def check_backend() -> None:
+    try:
+        hz = http_json("http://127.0.0.1:8000/healthz", timeout=10)
+    except Exception as exc:  # noqa: BLE001
+        add(FAIL, "/healthz", f"ERROR {exc}", "服务端没起来或超时")
+        return
+    add(PASS if hz.get("ok") else FAIL, "/healthz", f"ok={hz.get('ok')} up={hz.get('uptime_s')}s", "")
+    add(PASS if hz.get("generated_available") else WARN,
+        "generated 轴", f"{hz.get('generated_reason')}",
+        "整脸生成这条要不要用；缺模型只会少一轴，不影响幕4")
+    add(PASS if hz.get("face_backend") == "recheck" else WARN,
+        "画面鉴真后端", str(hz.get("face_backend")), "")
+    add(PASS if hz.get("recheck_backend") == "remote" else FAIL,
+        "复核后端", str(hz.get("recheck_backend")), "remote 才是走 20091 真鉴真；off 等于没在判")
+
+
+# ---------------------------------------------------------------------------
+# 3. 桌宠（幕2/幕5 靠它）
+# ---------------------------------------------------------------------------
+def check_pet() -> None:
+    tk = token()
+    if not tk:
+        add(FAIL, "token", "读不到 SHENYING_TOKEN", "素材与源码\\secrets.bat 缺了")
+        return
+    try:
+        st = http_json("http://127.0.0.1:8000/api/pet/state", headers={"X-API-Key": tk})
+    except Exception as exc:  # noqa: BLE001
+        add(FAIL, "桌宠状态", f"ERROR {exc}", "")
+        return
+    age = st.get("age_s")
+    add(PASS if not st.get("stale") else WARN, "桌宠是否在跑",
+        f"status={st.get('status')} stale={st.get('stale')} age={age}",
+        "stale=true 说明桌宠没在发心跳（进程可能没起）")
+    meeting = st.get("meeting") or {}
+    if meeting:
+        add(PASS if meeting.get("active") else WARN, "会议识别",
+            f"active={meeting.get('active')} app={meeting.get('app')} source={meeting.get('source')}",
+            "幕2 要 active=true 且 source=known 才讲得漂亮")
+    else:
+        add(WARN, "会议识别", "还没有上报 meeting", "先触发一次事件再来看这一行")
+
+
+# ---------------------------------------------------------------------------
+# 4. 采集口能不能列出窗口（幕4 第一步）
+# ---------------------------------------------------------------------------
+def check_capture_port() -> None:
+    try:
+        data = http_json("http://127.0.0.1:8770/capture/windows", timeout=8)
+    except Exception as exc:  # noqa: BLE001
+        add(FAIL, "采集口 /capture/windows", f"ERROR {exc}", "8770 没起或报错")
+        return
+    wins = data.get("windows") or []
+    add(PASS if wins else FAIL, "可抓窗口", f"{len(wins)} 个",
+        "0 个说明枚举失败；幕4 要在这里选播放器")
+    hit = [w for w in wins if "播放器" in (w.get("title") or "") or "Player" in (w.get("exe") or "")]
+    if hit:
+        add(PASS, "播放器窗口", f"{hit[0].get('title')} · {hit[0].get('exe')}", "幕4 的靶子")
+    else:
+        add(WARN, "播放器窗口", "没找到", "先把 AF_p02_to_p01.mp4 双击打开再自检")
+
+
+# ---------------------------------------------------------------------------
+# 5. 靶子素材
+# ---------------------------------------------------------------------------
+def check_target() -> None:
+    if TARGET_VIDEO.is_file():
+        mb = TARGET_VIDEO.stat().st_size / 1e6
+        add(PASS, "靶子视频", f"{TARGET_VIDEO.name} {mb:.0f}MB", "")
+    else:
+        add(FAIL, "靶子视频", "缺", str(TARGET_VIDEO))
+
+
+# ---------------------------------------------------------------------------
+# 6. 两个窗口：壳 + 球
+# ---------------------------------------------------------------------------
+def window_titles() -> list[str]:
+    """用 tasklist 拿有标题的窗口太麻烦，这里只问"进程在不在"。"""
+    try:
+        import subprocess
+
+        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                             encoding="mbcs", errors="replace", timeout=15).stdout
+    except Exception:  # noqa: BLE001
+        return []
+    return out.splitlines()
+
+
+def check_windows() -> None:
+    lines = window_titles()
+    joined = "\n".join(lines).lower()
+    has_shell = "electron.exe" in joined
+    has_ball = "dgb"
+    # 球是 python 进程，窗口标题 DGBall，tasklist 看不到标题；退回看进程与 pid 记账
+    pid_file = SRC / "out" / "ball.pid"
+    ball_pid = None
+    if pid_file.is_file():
+        try:
+            ball_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        except ValueError:
+            ball_pid = None
+    alive = False
+    if ball_pid:
+        import ctypes
+
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, ball_pid)
+        if h:
+            code = ctypes.c_ulong()
+            ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+            ctypes.windll.kernel32.CloseHandle(h)
+            alive = code.value == 259
+    add(PASS if has_shell else FAIL, "监控台窗口", "electron 在跑" if has_shell else "没有 electron",
+        "幕1/幕4 都要看这个窗口")
+    add(PASS if alive else WARN, "悬浮球进程", f"pid={ball_pid} alive={alive}" if ball_pid else "没有 pid 记账",
+        "球要在画面里；藏起来了就点一次「召唤桌宠」")
+
+
+# ---------------------------------------------------------------------------
+# 主流程
+# ---------------------------------------------------------------------------
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="演示前 60 秒自检")
+    ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+
+    check_ports()
+    check_backend()
+    check_pet()
+    check_capture_port()
+    check_target()
+    check_windows()
+
+    fails = [r for r in RESULTS if r[0] == FAIL]
+    warns = [r for r in RESULTS if r[0] == WARN]
+
+    if args.json:
+        print(json.dumps([{"level": l, "item": n, "value": v, "hint": h} for l, n, v, h in RESULTS],
+                         ensure_ascii=False, indent=2))
+        return 1 if fails else 0
+
+    if not args.quiet:
+        print(f"演示自检 · {ROOT.name}")
+        print("-" * 78)
+        for level, name, value, hint in RESULTS:
+            print(f"[{level}] {name:<22} {value}")
+            if level in (FAIL, WARN) and hint:
+                print(f"         └ {hint}")
+        print("-" * 78)
+
+    total = len(RESULTS)
+    if fails:
+        print(f"结论：**别上台** —— {len(fails)} 项 FAIL / {len(warns)} 项 WARN / 共 {total} 项")
+        for _, name, value, _ in fails:
+            print(f"  · {name}: {value}")
+        return 1
+    print(f"结论：可以上台 —— 0 FAIL / {len(warns)} 项 WARN / 共 {total} 项")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
