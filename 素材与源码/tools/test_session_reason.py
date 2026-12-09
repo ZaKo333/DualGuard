@@ -150,7 +150,9 @@ check('"no_face_upstream_tiny": int((snap.get("recheck") or {}).get("no_face_210
       in led_src, "账本写入 no_face_upstream_tiny（2号 18:02 归因分叉）")
 hist_src = inspect.getsource(_m.stats_sessions)
 check('"reason": r.get("reason")' in hist_src, "/api/stats/sessions 透传 reason")
-pub_src = inspect.getsource(_m._public_session)
+# 2026-12-09 18:45：收口从 `_public_session` 提到 `_public_fields`（live 与 recent 共用），
+# 这里跟着看新位置；行为断言在 `tools/test_sessions_level.py`。
+pub_src = inspect.getsource(_m._public_fields)
 check('snap["counters"] = counters_of(' in pub_src,
       "/api/sessions 顶层也给 counters（HTTP 验收不用抓 WS）")
 check('"no_face_upstream": r.get("no_face_upstream")' in hist_src,

@@ -611,15 +611,25 @@ def _session_reason(snap: dict) -> str:
     return reason_of(snap)
 
 
-def _public_session(ses) -> dict:
-    snap = ses.summary()
+def _public_fields(snap: dict) -> dict:
+    """对外字段收口：live 与 recent 都走这里，别各写一套。
+
+    - 去掉 `first_frame_high_ms`（内部观测；2号 12-08 口径：对外只认三票后的
+      `first_alarm_ms`）。2026-12-09 18:45：之前只有 live 走了这步，`recent`
+      是裸 summary，所以关掉的会话仍会把它漏给前端。
+    - `counters` 原先只挂在 WS 的 `fused` 里，4号 要用 HTTP 验收"上游 2102 涨没涨"
+      就得抓 WS 帧；放到顶层只增字段、不改旧键。
+    - `level`/`p` 由 `Session.summary()` 补（2号 18:28 要页面按它对账）。
+    """
     snap.pop("first_frame_high_ms", None)
-    snap["reason"] = _session_reason(snap)
-    # 2026-12-09 17:42：`counters` 原先只挂在 WS 的 `fused` 里，4号 要用 HTTP 验收
-    # "上游 2102 涨没涨"就得抓 WS 帧。这里同时放到会话顶层（只增字段，不改旧键），
-    # `/api/sessions` 一眼能读；两处都是同一个 `counters_of`，不会各说一套。
+    snap["reason"] = snap.get("reason") or _session_reason(snap)
+    snap["level"] = str(snap.get("level") or "")
     snap["counters"] = counters_of(snap)
     return snap
+
+
+def _public_session(ses) -> dict:
+    return _public_fields(ses.summary())
 
 
 # ---------------------------------------------------------------- 统计与知识库
@@ -1494,6 +1504,9 @@ async def ws_session(ws: WebSocket, token: str = Query(default="")) -> None:
             pass
         snap = ses.summary()
         _record_session_close(ses, sid)   # 先记账：LAST_REPLY 下面就要 pop 掉了
+        # 2026-12-09 18:45：recent 也要过对外收口（去 first_frame_high_ms、补 counters/level），
+        # 否则"关掉的会话"和"活着的会话"字段形状不一致，页面得写两套读法。
+        snap = _public_fields(snap)
         RECENT.append(snap)
         print(f"[session] close {sid} {json.dumps(snap, ensure_ascii=False)}")
         LAST_REPLY.pop(sid, None)

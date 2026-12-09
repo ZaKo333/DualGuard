@@ -1226,6 +1226,11 @@ class Session:
         # 2026-12-09 18:10：单值原因在这里算一次，账本/`/api/sessions`/`fused` 三处共用。
         # 之前只有 live 行和 fused 有，会话一关就查不到"为什么没结论"了。
         snap["reason"] = reason_of(snap)
+        # 2026-12-09 18:45（2号）：live 与 recent 行都要能读到"这一路现在是什么结论"。
+        # 原来只有账本有 level，页面要拿它跟自己的色带对账就得另走一条路。
+        # 只加字段、不改 `grades`；空串表示"这一路还没出结论"，不是 low。
+        snap["level"] = str((self._last_fused or {}).get("level") or "")
+        snap["p"] = (self._last_fused or {}).get("ema")
         return snap
 
     def close(self) -> None:
