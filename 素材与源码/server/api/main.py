@@ -747,6 +747,10 @@ def _record_session_close(ses, sid: str) -> None:
             # 4号 17:34 按 2号 18:05 契约要的第五个计数：上游 2102 次数。
             # 与 `gen_gate_noface` 分开落盘，复盘时才分得清"上游找不到脸"和"我们自检找不到脸"。
             "no_face_upstream": int((snap.get("recheck") or {}).get("no_face_2102") or 0),
+            # 2号 18:02：2102 分两种成因，别混在一起记账。
+            # 补丁短边 <200px 时报"未检测到人脸"属正常（这块里塞不下脸），
+            # 只有 >=200px 还报 2102 才值得怀疑框错位/朝向/侧脸。
+            "no_face_upstream_tiny": int((snap.get("recheck") or {}).get("no_face_2102_tiny") or 0),
             # 2号 18:02 决定：账本**不**套 `counters` 对象，保持平铺（一行一条，能按列过滤）。
             # 他以为四个计数早都平铺了，实际只有 `face_frames`/`gen_gate_noface` 在，
             # 另外两个从来没落过盘 —— 补齐它们，平铺才真的成立：
@@ -957,13 +961,16 @@ async def stats_sessions(limit: int = Query(default=10, ge=1, le=100)) -> dict:
             "gen_gate_noface": r.get("gen_gate_noface"),
             "patch_px_median": r.get("patch_px_median"),
             "no_face_upstream": r.get("no_face_upstream"),
+            # 2号 18:02：2102 的两种成因分开看 —— tiny 是 no_face_upstream 的子集，
+            # 「total - tiny」才是"补丁够大、上游仍认不出脸"的那部分。
+            "no_face_upstream_tiny": r.get("no_face_upstream_tiny"),
             # 2号 18:02：账本保持平铺，不套 counters。这两个是补上"从没落过盘"的那两个计数，
             # 有了它们，历史行也能算出"没结论率"和"脸太小率"，不用回读 live 快照。
             "faces_no_result": r.get("faces_no_result"),
             "small_face_frames": r.get("small_face_frames"),
         })
     return {"items": items, "total": len(recs),
-            "note": "由 stats_ledger.jsonl 尾部聚合；grades/degraded_ratio 只有 2026-12-09 14:25 之后关闭的会话才有，reason/gen_calls/gen_gate_noface/patch_px_median 只有 17:15 之后的有，no_face_upstream 只有 17:40 之后的有，heavy_ratio/mild_ratio 只有 17:55 之后的有，faces_no_result/small_face_frames 只有 18:00 之后的有"}
+            "note": "由 stats_ledger.jsonl 尾部聚合；grades/degraded_ratio 只有 2026-12-09 14:25 之后关闭的会话才有，reason/gen_calls/gen_gate_noface/patch_px_median 只有 17:15 之后的有，no_face_upstream 只有 17:40 之后的有，heavy_ratio/mild_ratio 只有 17:55 之后的有，faces_no_result/small_face_frames/no_face_upstream_tiny 只有 18:00 之后的有"}
 
 
 @app.get("/api/kb")

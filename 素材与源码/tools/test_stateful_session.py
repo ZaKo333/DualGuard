@@ -17,11 +17,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+# 契约测试不关心生成轴（它不是本用例的被测对象），关掉能省每个会话建 ONNX 的 1~2 秒；
+# 必须在 import server.core.session 之前设，Session.__init__ 里读它。
+os.environ["SHENYING_GENERATED_AXIS"] = "off"
 
 import numpy as np  # noqa: E402
 
@@ -127,21 +132,17 @@ async def main_async() -> int:
 
     an3 = SlowStateful(sleep_s=0.0)
     ses3 = Session("sess-second", chain=_Chain(an3), fc=FusionConfig())
-    await ses3.handle(Frame(MsgType.FACE_ROI_JPEG, 1, 0, {}, jpg))
-    check("新会话 idx 从 0 开始（会话私有）",
-          [m.get("frame_idx") for m in an3.metas] == [0],
-          str([m.get("frame_idx") for m in an3.metas]))
+    # 先喂一帧纯音频：它没交给人脸模型，不该占号；接着那一帧人脸必须是 0。
+    # 这一条同时覆盖「新会话从 0 开始」与「音频不消耗 idx」两个性质，
+    # 合成一个 Session 是为了省一次 ONNX 装载（每次约 1.5s）。
+    await ses3.handle(Frame(MsgType.AUDIO_PCM16, 1, 0, {"sr": 16000},
+                            b"\x00\x00" * 1600))
+    await ses3.handle(Frame(MsgType.FACE_ROI_JPEG, 2, 0, {}, jpg))
+    idxs3 = [m.get("frame_idx") for m in an3.metas]
+    check("新会话 idx 从 0 开始（会话私有）", idxs3 == [0], str(idxs3))
+    check("纯音频帧不消耗 frame_idx（先音频后人脸仍是 0）", idxs3 == [0], str(idxs3))
     ses3.close()
     ses2.close()
-
-    an4 = SlowStateful(sleep_s=0.0)
-    ses4 = Session("sess-audio", chain=_Chain(an4), fc=FusionConfig())
-    await ses4.handle(Frame(MsgType.AUDIO_PCM16, 1, 0, {"sr": 16000},
-                            b"\x00\x00" * 1600))
-    await ses4.handle(Frame(MsgType.FACE_ROI_JPEG, 2, 0, {}, jpg))
-    check("纯音频帧不消耗 frame_idx", [m.get("frame_idx") for m in an4.metas] == [0],
-          str([m.get("frame_idx") for m in an4.metas]))
-    ses4.close()
 
     fails = [r for r in ROWS if not r[1]]
     print(f"\n== 结论：{len(ROWS) - len(fails)}/{len(ROWS)} 通过 ==")

@@ -146,6 +146,8 @@ check('"faces_no_result": int(snap.get("faces_no_result") or 0)' in led_src,
       "账本写入 faces_no_result（平铺补缺）")
 check('"small_face_frames": int(snap.get("small_face_frames") or 0)' in led_src,
       "账本写入 small_face_frames（平铺补缺）")
+check('"no_face_upstream_tiny": int((snap.get("recheck") or {}).get("no_face_2102_tiny") or 0)'
+      in led_src, "账本写入 no_face_upstream_tiny（2号 18:02 归因分叉）")
 hist_src = inspect.getsource(_m.stats_sessions)
 check('"reason": r.get("reason")' in hist_src, "/api/stats/sessions 透传 reason")
 pub_src = inspect.getsource(_m._public_session)
@@ -159,6 +161,8 @@ check('"faces_no_result": r.get("faces_no_result")' in hist_src,
       "/api/stats/sessions 透传 faces_no_result")
 check('"small_face_frames": r.get("small_face_frames")' in hist_src,
       "/api/stats/sessions 透传 small_face_frames")
+check('"no_face_upstream_tiny": r.get("no_face_upstream_tiny")' in hist_src,
+      "/api/stats/sessions 透传 no_face_upstream_tiny")
 
 print(f"\n{'FAILED: ' + ', '.join(FAILED) if FAILED else 'ALL PASS'}  {TOTAL - len(FAILED)}/{TOTAL}")
 sys.exit(1 if FAILED else 0)

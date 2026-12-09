@@ -414,6 +414,11 @@ class RecheckStats:
     # 单独计数而不是并进 invalid：invalid 还含 401/5xx/拒绝判定，混在一起就分不清
     # "补丁被上游退回来了"和"服务端没配好"。判据与 recheck_dump.is_face_miss 一致（只认 2102 与那句原话）。
     no_face_2102: int = 0
+    # 2号 18:02：「补丁里根本没人脸」和「有人脸但上游认不出」是不同成因，要分开记。
+    # 他的判据很硬：补丁短边 <200px 时，人脸在这块里塞不下（我们的判定闸门本来也卡 200），
+    # 这种 2102 直接就是"没人脸"，不必等上游；>=200 又报 2102 才值得怀疑框错位/朝向。
+    # 它是 `no_face_2102` 的**子集**，不改变总量语义（老看板照旧读 no_face_2102）。
+    no_face_2102_tiny: int = 0
     latencies: deque = field(default_factory=lambda: deque(maxlen=50))
 
     def snapshot(self) -> dict:
@@ -430,6 +435,7 @@ class RecheckStats:
             "dropped_stale": self.dropped_stale,
             "slow": self.slow,
             "no_face_2102": self.no_face_2102,
+            "no_face_2102_tiny": self.no_face_2102_tiny,
             "latency_p50_ms": None if p50 is None else round(p50, 1),
         }
 
@@ -463,6 +469,9 @@ class Rechecker:
         self._last_at = 0.0
         self._last_start = 0.0
         self._grade = 0
+        # 这一批补丁的短边（来自 session 的 degradation 量测），只用于 2102 归因：
+        # <200px 时报"未检测到人脸"属正常，>=200px 才值得怀疑框错位/朝向。
+        self._patch_px = 0
         self._round_id = 0
         self._session_id = ""
         # B-4：常驻线程 + 容量 1 的队列。主链路只 put_nowait，不等上游。
@@ -486,6 +495,12 @@ class Rechecker:
                 self._grade = int(quality.get("grade", 0))
             except (TypeError, ValueError):
                 self._grade = 0
+            # 2号 18:02：留一个"这一批补丁多大"的证据，供 2102 归因分叉用
+            # （<200px 的补丁塞不下人脸，报 2102 属正常；>=200px 才可疑）。
+            try:
+                self._patch_px = int(quality.get("face_px") or 0)
+            except (TypeError, ValueError):
+                self._patch_px = 0
         self._maybe_start()
 
     def _maybe_start(self) -> None:
@@ -509,7 +524,8 @@ class Rechecker:
         job = {
             "rid": rid,
             "frames": frames,
-            "meta": {"frames": len(frames), "at": now, "grade": self._grade},
+            "meta": {"frames": len(frames), "at": now, "grade": self._grade,
+                     "patch_px": self._patch_px},
             "session_id": self._session_id,
             "spsl": spsl_now,
             "gen_like": gen_now,
@@ -634,6 +650,11 @@ class Rechecker:
 
                 if is_face_miss(outcome):
                     self.stats.no_face_2102 += 1
+                    # 2号 18:02：补丁短边 <200px 时报 2102 属"这块里本来就塞不下人脸"，
+                    # 与"有脸但上游认不出"分开计，复盘时不用再翻 dump 才知道是哪一种。
+                    # 它是 no_face_2102 的子集，不改变总量语义。
+                    if int((job.get("meta") or {}).get("patch_px") or 0) < 200:
+                        self.stats.no_face_2102_tiny += 1
             except Exception:  # noqa: BLE001 - 计数失败不影响主链路
                 pass
             print(f"[recheck] 轮次 {rid} 无效 {elapsed:.2f}s"

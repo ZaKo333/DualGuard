@@ -67,6 +67,25 @@ class SlowBackend(RecheckBackend):
                               latency_ms=self.delay * 1000)
 
 
+class MissBackend(RecheckBackend):
+    """假上游：永远回「2102 未检测到人脸」（p_fake=None 即无效轮次）。"""
+
+    name = "fake-miss"
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def reason(self) -> str:
+        return ""
+
+    def analyze(self, frames, meta):  # type: ignore[override]
+        return RecheckOutcome(verdict=None, p_fake=None, backend=self.name,
+                              frames=len(frames), latency_ms=20.0,
+                              note="code=2102 msg=未检测到人脸")
+
+
 # ---------------------------------------------------------------- 用例
 
 async def case_basic() -> None:
@@ -184,6 +203,30 @@ async def case_rechecker_stale_session() -> None:
     rk.stop()
 
 
+async def case_2102_tiny_split() -> None:
+    """2号 18:02：2102 要分「补丁里塞不下人脸」和「有脸但上游认不出」。"""
+    bk = MissBackend()
+    rk = Rechecker(bk, interval_s=0.01, window_frames=2, min_new_frames=1, timeout_s=5.0)
+    # 第一批：补丁短边 150px（塞不下脸），报 2102 属正常
+    for _ in range(2):
+        rk.feed(b"\xff\xd8b\xff\xd9", {"grade": 0, "face_px": 150})
+    await asyncio.sleep(0.3)
+    st = rk.stats.snapshot()
+    check("150px 补丁的 2102：total=1 tiny=1",
+          st["no_face_2102"] == 1 and st["no_face_2102_tiny"] == 1, f"stats={st}")
+
+    # 第二批：384px 补丁仍报 2102 —— 这才是该怀疑框错位/朝向的那一类
+    for _ in range(2):
+        rk.feed(b"\xff\xd8b\xff\xd9", {"grade": 0, "face_px": 384})
+    await asyncio.sleep(0.3)
+    st = rk.stats.snapshot()
+    check("384px 补丁的 2102：total=2 但 tiny 仍 1",
+          st["no_face_2102"] == 2 and st["no_face_2102_tiny"] == 1, f"stats={st}")
+    check("tiny 是 total 的子集（不改变老字段语义）",
+          st["no_face_2102_tiny"] <= st["no_face_2102"], f"stats={st}")
+    rk.stop()
+
+
 async def main() -> int:
     for fn in (
         case_basic,
@@ -194,6 +237,7 @@ async def main() -> int:
         case_rechecker_slow_is_not_failure,
         case_rechecker_dropped,
         case_rechecker_stale_session,
+        case_2102_tiny_split,
     ):
         try:
             await fn()
