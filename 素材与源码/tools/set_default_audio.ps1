@@ -34,8 +34,13 @@ param(
     [Parameter(ParameterSetName = 'List')][switch]$List,
     [Parameter(ParameterSetName = 'Set', Mandatory = $true)][string]$Name,
     [Parameter(ParameterSetName = 'Set')][switch]$PlayTest,
-    [Parameter(ParameterSetName = 'List')][switch]$ListWithTest
+    [Parameter(ParameterSetName = 'List')][switch]$ListWithTest,
+    # 换到录音方向（麦克风）：桌宠在回环静音时会退回麦克风，那条退路用的是"默认录音设备"。
+    [switch]$Capture
 )
+
+$flow = if ($Capture) { 1 } else { 0 }
+$dirName = if ($Capture) { '录音' } else { '播放' }
 
 $ErrorActionPreference = 'Stop'
 # 不要动 [Console]::OutputEncoding：本文件是 UTF-8 BOM，PowerShell 会按控制台代码页自己转码。
@@ -118,11 +123,11 @@ public class AudioProbe {
         d.Activate(ref iid, 23, IntPtr.Zero, out o);
         return o;
     }
-    static string DefaultsOf(IMMDeviceEnumerator en, string id) {
+    static string DefaultsOf(IMMDeviceEnumerator en, string id, int flow) {
         string def = "";
         for (int r = 0; r <= 2; r++) {
             IMMDevice dd;
-            if (en.GetDefaultAudioEndpoint(eRender, r, out dd) != 0) continue;
+            if (en.GetDefaultAudioEndpoint(flow, r, out dd) != 0) continue;
             string did;
             dd.GetId(out did);
             if (did == id) def += (r == 0 ? "默认 " : r == 1 ? "多媒体 " : "通信 ");
@@ -131,10 +136,11 @@ public class AudioProbe {
     }
 
     /// 每个设备一行：编号 \t 名称 \t 峰值 \t 角色 \t id
-    public static string ListPeaks() {
+    /// flow: 0=播放(eRender) 1=录音(eCapture)
+    public static string ListPeaks(int flow = 0) {
         IMMDeviceEnumerator en = Enumerator();
         IMMDeviceCollection col;
-        en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, out col);
+        en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, out col);
         int n;
         col.GetCount(out n);
         System.Text.StringBuilder sb = new System.Text.StringBuilder();
@@ -150,17 +156,17 @@ public class AudioProbe {
                 if (((IAudioMeterInformation)o).GetPeakValue(out pv) == 0) peak = pv;
             } catch { }
             sb.Append(i).Append("\t").Append(FriendlyName(d)).Append("\t")
-              .Append(peak.ToString("F4")).Append("\t").Append(DefaultsOf(en, id))
+              .Append(peak.ToString("F4")).Append("\t").Append(DefaultsOf(en, id, flow))
               .Append("\t").Append(id).Append("\n");
         }
         return sb.ToString();
     }
 
     /// 按名字模糊匹配并设成默认（三个角色一起）。返回命中的设备名，找不到返回空串。
-    public static string SetDefaultByName(string namePart) {
+    public static string SetDefaultByName(string namePart, int flow = 0) {
         IMMDeviceEnumerator en = Enumerator();
         IMMDeviceCollection col;
-        en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, out col);
+        en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, out col);
         int n;
         col.GetCount(out n);
         string hit = null;
@@ -190,7 +196,7 @@ if (-not ('AudioProbe' -as [type])) {
 function Show-Devices([string]$title) {
     Write-Host ""
     Write-Host "== $title ==" -ForegroundColor Cyan
-    $rows = [AudioProbe]::ListPeaks() -split "`n" | Where-Object { $_ -match "`t" }
+    $rows = [AudioProbe]::ListPeaks($flow) -split "`n" | Where-Object { $_ -match "`t" }
     foreach ($r in $rows) {
         $f = $r -split "`t"
         $peak = [double]$f[2]
@@ -250,6 +256,8 @@ if ($PSCmdlet.ParameterSetName -eq 'List' -or $List -or $ListWithTest) {
     Write-Host "  只查看          .\set_default_audio.ps1 -List" -ForegroundColor DarkGray
     Write-Host "  设默认（按名字） .\set_default_audio.ps1 -Name `"Realtek`"" -ForegroundColor DarkGray
     Write-Host "  设默认并试音     .\set_default_audio.ps1 -Name `"耳机`" -PlayTest" -ForegroundColor DarkGray
+    Write-Host "  看录音设备       .\set_default_audio.ps1 -List -Capture" -ForegroundColor DarkGray
+    Write-Host "  改录音设备       .\set_default_audio.ps1 -Name `"麦克风阵列`" -Capture" -ForegroundColor DarkGray
     exit 0
 }
 
