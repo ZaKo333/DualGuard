@@ -1,0 +1,126 @@
+# -*- coding: utf-8 -*-
+"""演示前只读自检：四条一起看，比 git log 可靠。
+
+2026-12-09 17:50 依据 2号 17:52 的教训（同一句"我验过了"，可能验的是源码模式、也可能是 exe，
+`/healthz` 的 `uptime_s` 对不上就是证据）写的最小工具。**只读，不重启、不改任何东西。**
+
+用法：
+    python tools\\demo_precheck.py                         # 打 127.0.0.1:8000
+    python tools\\demo_precheck.py --base http://127.0.0.1:8019
+    python tools\\demo_precheck.py --token <token>           # 默认读 $SHENYING_TOKEN，再退 dev-token
+
+退出码：0 全过 / 1 有 FAIL（SKIP 不算失败）。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+OK, SKIP, FAIL = "PASS", "SKIP", "FAIL"
+rows: list[tuple[str, str, str]] = []
+
+
+def check(name: str, ok, detail: str = "", skip: bool = False) -> None:
+    rows.append((name, SKIP if skip else (OK if ok else FAIL), detail))
+
+
+def get(base: str, path: str, token: str, timeout: float = 10.0):
+    req = urllib.request.Request(base + path, headers={"X-API-Key": token})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base", default="http://127.0.0.1:8000")
+    ap.add_argument("--token", default=os.environ.get("SHENYING_TOKEN") or "dev-token")
+    a = ap.parse_args()
+    base = a.base.rstrip("/")
+
+    # --- 1. /healthz：活着、模型在、uptime 能反推启动时刻
+    try:
+        h = get(base, "/healthz", a.token)
+        check("/healthz 200 & ok", h.get("ok") is True, f"ok={h.get('ok')}")
+        check("generated 轴可用", h.get("generated_available") is True,
+              str(h.get("generated_reason") or "")[:60])
+        up = h.get("uptime_s")
+        check("uptime_s 可读（用来对身份）", isinstance(up, (int, float)), f"{up}s" if up is not None else "缺")
+    except Exception as e:  # noqa: BLE001
+        check("/healthz", False, f"{type(e).__name__}: {e}".replace(a.token, "***"))
+        print_report()
+        return 1
+
+    # --- 2. /api/model-info：融合四参数 + 复核间隔
+    try:
+        mi = get(base, "/api/model-info", a.token)
+        fu = mi.get("fusion") or {}
+        check("fusion.enter_p == 0.65", fu.get("enter_p") == 0.65, str(fu.get("enter_p")))
+        check("fusion.exit_p == 0.50", fu.get("exit_p") == 0.50, str(fu.get("exit_p")))
+        check("fusion.enter_hits == 3", fu.get("enter_hits") == 3, str(fu.get("enter_hits")))
+        check("audio_ai_threshold ≥1.0（音频轴关闭，单模态 ×0.9）",
+              float(fu.get("audio_ai_threshold") or 0) >= 1.0, str(fu.get("audio_ai_threshold")))
+        rc = (mi.get("recheck") or {}).get("config") or {}
+        check("recheck.interval_s == 6.0", rc.get("interval_s") == 6.0, str(rc.get("interval_s")))
+    except Exception as e:  # noqa: BLE001
+        check("/api/model-info", False, f"{type(e).__name__}: {e}".replace(a.token, "***"))
+
+    # --- 3. /api/sessions：live 行的 counters 五键（没会话就 SKIP）
+    try:
+        s = get(base, "/api/sessions", a.token)
+        live = (s.get("live") or [])
+        check("/api/sessions 有 sessions 别名", "sessions" in s, ",".join(sorted(s.keys()))[:60])
+        if not live:
+            check("live counters 五键", True, "当前没有 live 会话", skip=True)
+        else:
+            c = live[0].get("counters") or {}
+            want = {"face_frames", "no_result", "too_small", "patch_noface", "no_face_upstream"}
+            miss = want - set(c)
+            check("live counters 五键", not miss, f"缺 {sorted(miss)}" if miss else json.dumps(c, ensure_ascii=False))
+            rc2 = live[0].get("recheck") or {}
+            if "no_face_2102" in rc2:
+                check("no_face_upstream == recheck.no_face_2102",
+                      c.get("no_face_upstream") == rc2.get("no_face_2102"),
+                      f"{c.get('no_face_upstream')} vs {rc2.get('no_face_2102')}")
+            check("live 行有 reason", bool(live[0].get("reason")), str(live[0].get("reason")))
+    except Exception as e:  # noqa: BLE001
+        check("/api/sessions", False, f"{type(e).__name__}: {e}".replace(a.token, "***"))
+
+    # --- 4. /api/stats + /api/stats/sessions：四格 KPI 的数据源
+    try:
+        st = get(base, "/api/stats?range=week", a.token)
+        tot = st.get("totals") or {}
+        for k in ("sessions", "ai_hits", "hit_rate", "degraded_ratio"):
+            check(f"stats.totals 有 {k}", k in tot, str(tot.get(k)))
+        ss = get(base, "/api/stats/sessions?limit=1", a.token)
+        items = ss.get("items") or []
+        if items:
+            it = items[0]
+            check("历史行有 reason", "reason" in it, str(it.get("reason")))
+            check("历史行有 heavy_ratio 键", "heavy_ratio" in it, str(it.get("heavy_ratio")))
+            check("历史行不含 first_frame_high_ms", "first_frame_high_ms" not in it,
+                  "对外只认三票后的 first_alarm_ms")
+        else:
+            check("历史行字段", True, "账本还没有行", skip=True)
+    except Exception as e:  # noqa: BLE001
+        check("/api/stats 组合", False, f"{type(e).__name__}: {e}".replace(a.token, "***"))
+
+    print_report()
+    return 0 if all(r[1] != FAIL for r in rows) else 1
+
+
+def print_report() -> None:
+    w = max(len(r[0]) for r in rows) if rows else 10
+    for name, status, detail in rows:
+        print(f"  [{status}] {name.ljust(w)}  {detail}")
+    n_ok = sum(1 for r in rows if r[1] == OK)
+    n_skip = sum(1 for r in rows if r[1] == SKIP)
+    n_fail = sum(1 for r in rows if r[1] == FAIL)
+    print(f"\n合计 {len(rows)} 项：PASS {n_ok} / SKIP {n_skip} / FAIL {n_fail}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
