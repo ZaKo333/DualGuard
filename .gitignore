@@ -101,3 +101,6 @@ release_zip_backup/
 
 # ---- 壳打包时由 tools/copy-web.js 生成，不入库 ----
 前端整合V3/ui-shell/web/
+
+# 第三方悬浮球：只入库源码与文档，30MB 的成品 exe 不入库
+悬浮球_定版/03_成品/
