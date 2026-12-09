@@ -152,6 +152,28 @@ def check_target() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 5b. 演示音频（幕3/幕5 全靠它，放录音跑回环；见 54 号剧本）
+# ---------------------------------------------------------------------------
+DEMO_AUDIO = [
+    ("演示音频·合成声", ROOT / "_qa" / "demo" / "合成声-领导转账.wav", "python tools\\make_demo_audio.py 可重生成"),
+    ("演示音频·话术", ROOT / "_qa" / "demo" / "真人话术.wav", "4号 录 30 秒内、正常音量、离麦克风一拳"),
+]
+
+
+def check_demo_audio() -> None:
+    """缺音频不拦上台（还能现场凑），但一定要在开演前看见它。"""
+    for name, path, hint in DEMO_AUDIO:
+        if path.is_file() and path.stat().st_size > 20_000:
+            add(PASS, name, f"{path.name} {path.stat().st_size / 1024:.0f}KB", "")
+        else:
+            add(WARN, name, "缺", hint)
+    real_norm = TARGET_VIDEO  # 幕3 用真人视频的音轨，只要靶子视频在就够了
+    if not real_norm.is_file():
+        add(WARN, "演示音频·真人正常", "缺真人视频", "幕3 可砍，也可以随便播一段真人视频")
+
+
+
+# ---------------------------------------------------------------------------
 # 6. 两个窗口：壳 + 球
 # ---------------------------------------------------------------------------
 def window_titles() -> list[str]:
@@ -189,8 +211,12 @@ def check_windows() -> None:
             ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
             ctypes.windll.kernel32.CloseHandle(h)
             alive = code.value == 259
-    add(PASS if has_shell else FAIL, "监控台窗口", "electron 在跑" if has_shell else "没有 electron",
-        "幕1/幕4 都要看这个窗口")
+    hint = "幕1/幕4 都要看这个窗口"
+    if not has_shell and os.environ.get("ELECTRON_RUN_AS_NODE"):
+        # 从这个环境里手动起壳会当场 TypeError: Cannot read properties of undefined (reading 'commandLine')
+        hint = ("这台终端带着 ELECTRON_RUN_AS_NODE=1：先 set ELECTRON_RUN_AS_NODE= 再起壳，"
+                "或者直接双击 DualGuard.exe（启动器里已 pop）")
+    add(PASS if has_shell else FAIL, "监控台窗口", "electron 在跑" if has_shell else "没有 electron", hint)
     add(PASS if alive else WARN, "悬浮球进程", f"pid={ball_pid} alive={alive}" if ball_pid else "没有 pid 记账",
         "球要在画面里；藏起来了就点一次「召唤桌宠」")
 
@@ -209,6 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     check_pet()
     check_capture_port()
     check_target()
+    check_demo_audio()
     check_windows()
 
     fails = [r for r in RESULTS if r[0] == FAIL]
