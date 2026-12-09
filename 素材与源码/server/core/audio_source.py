@@ -20,6 +20,9 @@ SILENCE_SWITCH_S = 6.0
 PROBE_AFTER_S = 15.0
 PROBE_WINDOW_S = 2.0
 COOLDOWN_S = 30.0
+# 试听失败后的重试间隔：试听的代价是"这两秒在听回环"，失败重试太勤会把时间
+# 浪费在没声音的回环上（实测 15 秒一轮 → 2 分钟跳 7 次，日志刷得看不懂）。
+FAILED_PROBE_RETRY_S = 45.0
 
 LOOPBACK = "loopback"
 MIC = "mic"
@@ -54,6 +57,7 @@ class SourceSwitcher:
         self.probe_until = 0.0   # 正在试听的截止时刻
         self.cooldown_until = 0.0
         self.last_note = ""      # 最近一次"为什么没换"的说明，给日志用
+        self._next_probe_s: float | None = None   # 这一次 apply() 用哪个重试间隔
 
     # ------------------------------------------------------------------ 查询
     def state(self, now: float) -> dict:
@@ -73,7 +77,13 @@ class SourceSwitcher:
         if self.probe_until and now > self.probe_until:
             self.probe_until = 0.0
             self.cooldown_until = now + self.cooldown_s
+            if in_meeting:
+                # P0-d：会议里回麦克风等于听不到对方。留在回环等对方开口，
+                # 真正的"该回麦克风"由下一次会议外的静音判定来做。
+                self.last_note = "会议里试听没声音，留在回环"
+                return None, ""
             self.last_note = "试听没声音，回麦克风"
+            self._next_probe_s = FAILED_PROBE_RETRY_S
             return MIC, "probe_failed"
 
         # P0-b 正向：到点就试听。**排在"有没有人在说话"之前**——定时的意义就是
@@ -116,7 +126,10 @@ class SourceSwitcher:
         self.current = target
         self.voiced_at = now
         if target == MIC:
-            self.probe_at = now + self.probe_after_s
+            # 试听失败的重试间隔比首次试听长（P0-d），避免每 17 秒来回跳
+            gap = self._next_probe_s if self._next_probe_s is not None else self.probe_after_s
+            self._next_probe_s = None
+            self.probe_at = now + gap
             self.probe_until = 0.0
         else:
             self.probe_at = 0.0

@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 
 from server.core.audio_source import (  # noqa: E402
     COOLDOWN_S,
+    FAILED_PROBE_RETRY_S,
     LOOPBACK,
     MIC,
     PROBE_AFTER_S,
@@ -129,6 +130,29 @@ def main() -> int:
           "state() 给出 probe_in_s", str(sw2.state(2.0)))
     sw3 = SourceSwitcher("bogus-source", now=0.0)
     check(sw3.current == MIC and sw3.auto is False, "非法 source 当 mic 处理、不自动切")
+
+    print("七、P0-d：会议里试听没声音，不许回麦克风")
+    sw = SourceSwitcher("auto", now=0.0)
+    sw.apply(MIC, 0.0)                       # 假装已经在麦克风上，15 秒后试听
+    ev = run(sw, 18.0, in_meeting=True, t0=0.0)     # 只跑到试听窗口刚过（note 还没被后续分支覆盖）
+    check(any(e[1] == LOOPBACK for e in ev), "到点去试听回环", str(ev))
+    check(not any(e[1] == MIC and e[2] == "probe_failed" for e in ev),
+          "试听没声音也不回麦克风（会议里听对方优先）", str(ev))
+    check(sw.current == LOOPBACK, "current 停在 loopback", sw.current)
+    check("会议里" in sw.last_note, "last_note 说明是会议里", sw.last_note)
+    ev2 = run(sw, 120.0, in_meeting=True, t0=18.0)
+    check(ev2 == [], "再静音 120 秒也不来回跳", str(ev2))
+
+    print("八、P0-d：会议外试听失败后重试间隔拉长到 45 秒")
+    sw = SourceSwitcher("auto", now=0.0)
+    sw.apply(MIC, 0.0)
+    ev = run(sw, 200.0, in_meeting=False, t0=0.0)
+    probes = [e for e in ev if e[2] == "probe_loopback"]
+    check(len(probes) >= 2, "200 秒内至少试听两次", str(probes))
+    if len(probes) >= 2:
+        gap = probes[1][0] - probes[0][0]
+        check(FAILED_PROBE_RETRY_S - 0.5 <= gap <= FAILED_PROBE_RETRY_S + PROBE_WINDOW_S + 0.5,
+              f"第二次试听在第一次后 {FAILED_PROBE_RETRY_S:.0f} 秒左右（实测 {gap:.1f}s）", str(probes))
 
     print(f"\n结果：{_pass} 通过 / {_fail} 失败")
     return 0 if _fail == 0 else 1
