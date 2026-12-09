@@ -56,6 +56,10 @@ _对话与产物/
 鉴真基线测试/结果/验收/*.onnx
 鉴真基线测试/结果/验收/*.npz
 
+# 方案 B 的模型目录：由 素材与源码/tools/prepare_models_dir.py 从开发位置拷入（1.15 GB）
+# 只进 Release 包与本机，不进 git —— launcher 用 SHENYING_MODELS 指过来
+素材与源码/models/face/
+
 # ---- Python ----
 __pycache__/
 *.py[cod]
