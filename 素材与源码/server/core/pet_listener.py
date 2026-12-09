@@ -467,6 +467,9 @@ class PetListener:
             "asr_text": raw,
             "scam_level": lvl,
             "scam_rule": rule_id,
+            # 2026-12-09 19:05：5号 要的判据字段 —— 这条结论是不是"把前一句合进来"得出的。
+            # 页面用它加一枚「跨句」chip，解释"这句看着无辜为什么也报了"。
+            "windowed": bool(self._scam.get("windowed")),
             "scam_hits": self._scam.get("scam_hits", []),
             "scam_reasons": self._scam.get("reasons", []),
             "semantic_level": self._semantic.get("semantic_level", "none"),
