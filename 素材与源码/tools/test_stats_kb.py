@@ -152,6 +152,9 @@ def test_stats_shape() -> None:
               f"平均退化占比=(0.5+0.0)/2=0.25（实际 {s3['totals']['degraded_ratio']}）")
         check(abs(s3["totals"]["heavy_ratio"] - 0.1) < 1e-9,
               f"平均重糊占比=(0.2+0.0+0.0)/3=0.1（实际 {s3['totals']['heavy_ratio']}）")
+        # 轻退化（1 档）平均：只对有值的场次平均，老行（没有 mild_ratio）跳过 → (0.3+0.0)/2 = 0.15
+        check(abs(s3["totals"]["mild_ratio"] - 0.15) < 1e-9,
+              f"平均轻糊占比=(0.3+0.0)/2=0.15（实际 {s3['totals']['mild_ratio']}）")
         check(s3["totals"]["face_frames"] == 55, f"总帧数只算判定过的（20+30+5=55，实际 {s3['totals']['face_frames']}）")
         check(s3["totals"]["sessions"] == 3, "未判定那场不进分母（含画质也不算）")
 

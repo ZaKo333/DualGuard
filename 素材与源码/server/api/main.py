@@ -922,6 +922,11 @@ async def stats(range: str = Query(default="week")) -> dict:
             "heavy_ratio": (round(sum(hr) / len(hr), 3) if (hr := [
                 r["heavy_ratio"] for r in judged
                 if isinstance(r.get("heavy_ratio"), (int, float))]) else None),
+            # 1 档占比（轻退化，本链路常态基线）。给 5号 做"轻/重"两段的对照，
+            # 三个数一起看才分得清"画面糊"和"画面糊到影响判定"。
+            "mild_ratio": (round(sum(mr) / len(mr), 3) if (mr := [
+                r["mild_ratio"] for r in judged
+                if isinstance(r.get("mild_ratio"), (int, float))]) else None),
             "face_frames": sum(int(r.get("face_frames") or 0) for r in judged),
         },
         "first_alarm_ms": {
