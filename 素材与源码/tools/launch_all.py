@@ -345,11 +345,29 @@ def start_shell(c: dict, base: str, hold: bool) -> subprocess.Popen | None:
     return p
 
 
-def start_client(c: dict, base: str) -> subprocess.Popen | None:
-    """采集客户端：选窗口 → WGC 抓帧 → 人脸 ROI → 上行 /ws/session。
+def start_capture_host(c: dict, base: str) -> subprocess.Popen | None:
+    """采集端的本地控制口（不弹窗）：网页当遥控器用。
 
-    和 Electron 壳是两个东西：壳是给人看的控制台，客户端是真正把画面送进鉴真的那一段。
-    演示时两个都要起，否则监控台没有实时帧可读。
+    为什么要它：采集要靠 WGC + WASAPI，必须跑成本机进程；但演示只允许有一个交互窗口，
+    所以采集进程不带界面，网页通过 http://127.0.0.1:8770 列窗口 / 开始 / 停止。
+    """
+    py = c.get("PY_SY") or sys.executable
+    env = {"PYTHONPATH": str(SRC), "PY_SY": py,
+           "SHENYING_CAPTURE_PORT": os.environ.get("SHENYING_CAPTURE_PORT", "8770")}
+    p = spawn("capture_host", [py, "-m", "tools.capture_host"], SRC, env)
+    time.sleep(1.2)
+    if p.poll() is not None:
+        print(f"[WARN] 采集控制口一起来就退了，看 {LOGDIR}\\launcher_capture_host.log")
+        return p
+    port = env["SHENYING_CAPTURE_PORT"]
+    print(f"[ok] 采集控制口 ::{port}（网页里选窗口开始采集；不带界面窗口）")
+    return p
+
+
+def start_client(c: dict, base: str) -> subprocess.Popen | None:
+    """采集客户端（带界面）：选窗口 → WGC 抓帧 → 人脸 ROI → 上行 /ws/session。
+
+    默认**不**起它——演示只要一个交互窗口，采集走 capture_host。`--with-client` 才起这个窗口。
     """
     exe = SRC / "dist" / "ShenYingGuard" / "ShenYingGuard.exe"
     if not exe.exists():
@@ -443,9 +461,10 @@ def manual(c: dict) -> None:
     node_modules\\electron\\dist\\electron.exe .
     （local file:// 加载 web/index.html；地址只当接口用，别设 SHENYING_URL）
 
-[4] 采集客户端        代码 {SERVICES['client']['code']}
-    "{SRC}\\dist\\ShenYingGuard\\ShenYingGuard.exe"
-    （选目标窗口 → 开始监测；它才是把画面送进鉴真的那一段，壳只是控制台）
+[4] 采集（无窗口，网页当遥控器）  代码 {SERVICES['client']['code']}
+    "{c.get('PY_SY')}" -m tools.capture_host
+    （监听 127.0.0.1:8770；网页里选窗口 → 开始采集。演示只留一个交互窗口，所以默认不起界面）
+    （要带界面的选窗口窗口："{SRC}\\dist\\ShenYingGuard\\ShenYingGuard.exe"）
 
 [5] 桌宠监听        代码 {SERVICES['pet']['code']}
     "{c.get('PY_SY')}" "{SRC}\\tools\\mic_cue.py" --recheck --source auto --publish http://127.0.0.1:{ours} --i-consent --quiet
@@ -572,7 +591,9 @@ def main() -> int:
     ap.add_argument("--check", action="store_true", help="只体检")
     ap.add_argument("--keep", action="store_true", help="壳退出后不杀后台服务")
     ap.add_argument("--no-shell", action="store_true", help="不起桌面壳（Electron 控制台）")
-    ap.add_argument("--no-client", action="store_true", help="不起采集客户端（只看前端时用）")
+    ap.add_argument("--no-client", action="store_true", help="不起采集（只看前端时用）")
+    ap.add_argument("--with-client", action="store_true",
+                    help="额外起带界面的采集客户端窗口（默认只起无界面的采集控制口，保证只有一个交互窗口）")
     ap.add_argument("--no-pet", action="store_true", help="不起桌宠监听（联调前端时不听音频）")
     ap.add_argument("--no-ball", action="store_true", help="不起悬浮球")
     ap.add_argument("--timeout", type=float, default=180.0, help="每个进程的等待上限（秒）")
@@ -618,11 +639,15 @@ def main() -> int:
         # 壳只是给人看的控制台；壳一起来就 hold 住主线程等退出。
         if args.only in (None, "client") and not args.no_client:
             if port_listening(ours):
-                p = start_client(c, api_base)
+                p = start_capture_host(c, api_base)
                 if p:
                     started.append(p)
+                if args.with_client:                 # 带界面的选窗口窗口（默认不开，只留一个交互窗口）
+                    p2 = start_client(c, api_base)
+                    if p2:
+                        started.append(p2)
             else:
-                print("[skip] 服务端没起，采集客户端送不出帧")
+                print("[skip] 服务端没起，采集送不出帧")
         if args.only in (None, "pet") and not args.no_pet:
             if port_listening(ours):
                 p = start_pet(c, api_base)

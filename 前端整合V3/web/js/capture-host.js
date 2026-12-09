@@ -1,0 +1,146 @@
+/* 采集控制条 —— 网页当采集端的遥控器
+ *
+ * 采集必须跑成本机进程（WGC 抓屏 + WASAPI 回环，浏览器没有这些权限），但演示只允许一个交互窗口，
+ * 所以采集进程不带界面，由这里列窗口 / 开始 / 停止。
+ * 对应服务端：素材与源码\tools\capture_host.py（默认 127.0.0.1:8770）。
+ *
+ * 只做控制；实时画面仍走 /ws/view 的会话结论（服务端下行不含图像）。
+ */
+(function () {
+  'use strict';
+
+  var BASE = (function () {
+    try {
+      var q = new URLSearchParams(location.search).get('capture');
+      if (q) return q.replace(/\/+$/, '');
+    } catch (e) { /* 老内核没有 URLSearchParams */ }
+    return 'http://127.0.0.1:8770';
+  })();
+
+  var mounted = false;
+  var sel = null, dot = null, txt = null, timer = null;
+
+  function el(id) { return document.getElementById(id); }
+
+  function build(card) {
+    var bar = document.createElement('div');
+    bar.id = 'capBar';
+    bar.style.cssText = [
+      'display:flex', 'align-items:center', 'gap:8px', 'flex-wrap:wrap',
+      'padding:10px 14px', 'border-bottom:1px solid rgba(0,0,0,.06)',
+      'font-size:12px', 'color:#5b6472'
+    ].join(';');
+    bar.innerHTML = [
+      '<span style="letter-spacing:.08em;font-size:10.5px;color:#8a94a6">CAPTURE</span>',
+      '<select id="capSel" style="max-width:320px;padding:4px 6px;border:1px solid rgba(0,0,0,.12);',
+      'border-radius:8px;background:#fff;font-size:12px;color:#2b3341"></select>',
+      '<button id="capRefresh" type="button" style="padding:4px 10px;border:1px solid rgba(0,0,0,.12);',
+      'border-radius:8px;background:#fff;cursor:pointer;font-size:12px">刷新窗口</button>',
+      '<button id="capStart" type="button" style="padding:4px 12px;border:0;border-radius:8px;',
+      'background:#0f5f58;color:#fff;cursor:pointer;font-size:12px">开始采集</button>',
+      '<button id="capStop" type="button" style="padding:4px 10px;border:1px solid rgba(0,0,0,.12);',
+      'border-radius:8px;background:#fff;cursor:pointer;font-size:12px">停止</button>',
+      '<span style="margin-left:auto;display:flex;align-items:center;gap:6px">',
+      '<i id="capDot" style="width:7px;height:7px;border-radius:50%;background:#c3c9d4;display:inline-block"></i>',
+      '<span id="capTxt">未连接采集控制口</span></span>'
+    ].join('');
+
+    var hd = card.querySelector('.card-hd');
+    if (hd && hd.nextSibling) card.insertBefore(bar, hd.nextSibling);
+    else card.insertBefore(bar, card.firstChild);
+
+    sel = el('capSel'); dot = el('capDot'); txt = el('capTxt');
+
+    el('capRefresh').addEventListener('click', function () { loadWindows().catch(function () {}); });
+
+    el('capStart').addEventListener('click', function () {
+      var hwnd = parseInt(sel && sel.value, 10);
+      if (!hwnd) { setState(false, '先选一个窗口', '#d14343'); return; }
+      txt.textContent = '正在启动采集…';
+      call('/capture/start', { hwnd: hwnd }).then(function (d) {
+        if (d.ok) poll();
+        else setState(false, '启动失败：' + (d.error || d.hint || '未知'), '#d14343');
+      }).catch(function (e) { setState(false, '连不上 8770：' + e.message, '#d14343'); });
+    });
+
+    el('capStop').addEventListener('click', function () {
+      txt.textContent = '正在停止…';
+      call('/capture/stop', {}).then(poll).catch(function () { poll(); });
+    });
+  }
+
+  function setState(running, label, color) {
+    if (!dot || !txt) return;
+    dot.style.background = color;
+    txt.textContent = label;
+  }
+
+  function call(path, body) {
+    var opt = body
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : { method: 'GET' };
+    return fetch(BASE + path, opt).then(function (r) { return r.json(); });
+  }
+
+  function loadWindows() {
+    return call('/capture/windows').then(function (d) {
+      var keep = sel.value;
+      sel.innerHTML = '';
+      (d.windows || []).forEach(function (w) {
+        var o = document.createElement('option');
+        o.value = w.hwnd;
+        o.textContent = (w.meeting ? '★ ' : '') + (w.title || '(无标题)') + '  ·  ' + w.exe +
+                        '  ·  ' + w.width + 'x' + w.height;
+        sel.appendChild(o);
+      });
+      if (keep) sel.value = keep;
+      if (!sel.options.length) {
+        var o2 = document.createElement('option');
+        o2.value = '';
+        o2.textContent = '没有可抓的窗口（目标窗口别最小化）';
+        sel.appendChild(o2);
+      }
+      return d;
+    });
+  }
+
+  function poll() {
+    call('/capture/state').then(function (d) {
+      if (d.running) setState(true, '采集中 · ' + (d.title || d.hwnd) + ' · ' + d.since_s + 's', '#30b34a');
+      else setState(false, '采集未启动', '#c3c9d4');
+    }).catch(function () {
+      setState(false, '采集控制口没开（8770）', '#d14343');
+    });
+  }
+
+  /* 实时监控页在 <template id="tplLiveMonitor"> 里，切过去才被克隆进 DOM，
+     所以不能只在加载时找一次 —— 等 #streamCard 出现再挂。 */
+  function mount() {
+    if (mounted) return true;
+    var card = document.getElementById('streamCard');
+    if (!card) return false;
+    build(card);
+    mounted = true;
+    loadWindows().catch(function () { setState(false, '采集控制口没开（8770）', '#d14343'); });
+    poll();
+    timer = setInterval(function () {
+      if (!document.hidden) poll();          // 只在本页可见时轮询，别在后台空转
+    }, 2000);
+    return true;
+  }
+
+  function boot() {
+    if (mount()) return;
+    var mo = new MutationObserver(function () {
+      if (mount()) mo.disconnect();
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener('beforeunload', function () {
+      mo.disconnect();
+      if (timer) clearInterval(timer);
+    });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();

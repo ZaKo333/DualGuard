@@ -176,7 +176,9 @@ class App:
             )
             errs = [x for x in (vs.last_error, au.last_error, st.last_error) if x]
             if errs:
-                print(f"        ⚠ {errs[0]}")
+                # 别用 ⚠ 这类符号：GBK 控制台编不出会抛 UnicodeEncodeError，
+                # 整个采集进程会因此退出（2026-12-09 无窗口采集踩到）。
+                print(f"        [!] {errs[0]}")
             if seconds and time.perf_counter() - t0 >= seconds:
                 self.stop.set()
                 return
