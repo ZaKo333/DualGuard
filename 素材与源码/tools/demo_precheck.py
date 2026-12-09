@@ -86,6 +86,22 @@ def main() -> int:
                       c.get("no_face_upstream") == rc2.get("no_face_2102"),
                       f"{c.get('no_face_upstream')} vs {rc2.get('no_face_2102')}")
             check("live 行有 reason", bool(live[0].get("reason")), str(live[0].get("reason")))
+            # 演示硬门禁：reason 不是 ok 就录不出东西。给它 20 秒热身（刚开会话必然 no_frames）。
+            r = str(live[0].get("reason") or "")
+            dur = float(live[0].get("duration_s") or 0.0)
+            hint = {
+                "no_frames": "客户端没发帧：确认采集壳在跑、目标窗口没被关",
+                "face_too_small": "人脸太小：换近一点的窗口，或用「框选人脸」把脸圈进来",
+                "no_result": "有脸但上游全判无效：看 no_face_upstream 与 patch_px_median",
+                "patch_no_face": "补丁里检不到人脸：换窗口或框选人脸（别采空白页/只显示头像的窗口）",
+                "too_few_frames": "帧太少：看 face_fps 与网络",
+                "recheck_failed": "复核全失败：确认上游 20091 在跑、没被 429 顶掉",
+            }.get(r, "")
+            detail = r + (f" —— {hint}" if hint else "")
+            if dur < 20:
+                check("live reason == ok（够 20 秒再判）", True, f"{detail}；时长 {dur:.0f}s", skip=True)
+            else:
+                check("live reason == ok（演示硬门禁）", r == "ok", detail)
     except Exception as e:  # noqa: BLE001
         check("/api/sessions", False, f"{type(e).__name__}: {e}".replace(a.token, "***"))
 
