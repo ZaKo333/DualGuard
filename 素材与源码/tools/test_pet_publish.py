@@ -3,7 +3,8 @@
 
 为什么值得一测：演练期 2号 会掐 8000 重启，如果恰好掐在「红球」那一条上，
 前端什么都收不到，而日志里只有一行 `failed += 1`——静默、难查。2026-12-09
-起告警类事件重试 3 次（0.2s / 0.6s 退避），普通状态事件仍然只发一次。
+起告警类事件重试 4 次（0.2 / 0.6 / 1.5 / 3.0 秒退避，累计 5.3 秒，盖住 8000 冷启动
+实测的 2.6~4.9 秒），普通状态事件仍然只发一次。
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from server.core import pet_publish as pp  # noqa: E402
 from server.core.pet_publish import PetPublisher, _is_important  # noqa: E402
 
 PASS = FAIL = 0
@@ -90,6 +92,20 @@ def wait_until(pred, timeout: float = 5.0) -> bool:
 
 
 def main() -> int:
+    # 12-09 19:35（2号）：3 次 / 0.8 秒窗口盖不住 8000 冷启动 2.6~4.9 秒，改成 4 次 / 5.3 秒。
+    # 先钉住这个策略（真要改就得连这两个数一起改），再把退避缩短，免得测试等 5 秒。
+    check("告警重试 4 次", pp._TRIES_IMPORTANT == 4, f"实际 {pp._TRIES_IMPORTANT}")
+    check("退避累计 5.3 秒（盖住冷启动 2.6~4.9s）",
+          abs(sum(pp._BACKOFF) - 5.3) < 1e-6, f"实际 {sum(pp._BACKOFF)}")
+    _real_backoff = pp._BACKOFF
+    pp._BACKOFF = (0.05, 0.05, 0.05, 0.05)   # 只缩测试等待，不改被测意图
+    try:
+        return _run()
+    finally:
+        pp._BACKOFF = _real_backoff
+
+
+def _run() -> int:
     print("== 判据函数 ==")
     check("status=alert 算重要", _is_important({"status": "alert"}))
     check("message_level=danger 算重要", _is_important({"message_level": "danger"}))
@@ -122,16 +138,16 @@ def main() -> int:
         check("送达的是那一条告警", bool(stub.got) and stub.got[-1].get("message") == "对方要卡号", f"实际 {stub.got}")
         check("失败 2 次 + 成功 1 次 = 3 个请求", len(stub.codes) == 3, f"实际 {stub.codes}")
 
-    print("== 告警事件：连续失败 3 次后放弃，不无限重试 ==")
+    print("== 告警事件：连续失败 4 次后放弃，不无限重试 ==")
     with Stub() as stub:
         stub.fail_first = 99
         pub = PetPublisher(f"http://127.0.0.1:{stub.port}", timeout=2.0).start()
         pub.publish({"status": "alert", "message_level": "danger"})
-        ok = wait_until(lambda: pub.failed >= 3, 8.0)
+        ok = wait_until(lambda: pub.failed >= 4, 8.0)
         pub.close()
         time.sleep(0.2)
-        check("失败计数到 3", ok, f"failed={pub.failed}")
-        check("请求总数就是 3", len(stub.codes) == 3, f"实际 {len(stub.codes)}")
+        check("失败计数到 4", ok, f"failed={pub.failed}")
+        check("请求总数就是 4", len(stub.codes) == 4, f"实际 {len(stub.codes)}")
 
     print("== 一条成功之后计数正确 ==")
     with Stub() as stub:

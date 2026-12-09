@@ -30,8 +30,10 @@ _DEFAULT_BASE = "http://127.0.0.1:8000"
 
 # 告警类事件的重试策略：服务端正在重启（演练期 2号 会掐 8000）时，
 # 「红球」这一条如果丢了，观众就什么都看不到。普通状态事件不重试，宁可只留最新一条。
-_TRIES_IMPORTANT = 3
-_BACKOFF = (0.2, 0.6)
+# 12-09 19:35（2号 提）：原先 3 次 × (0.2+0.6) 只有 0.8 秒窗口，而 8000 冷启动实测
+# 2.6~4.9 秒——防的正是"重启那两秒"，窗口却比它还短。改成 4 次、累计 5.3 秒。
+_TRIES_IMPORTANT = 4
+_BACKOFF = (0.2, 0.6, 1.5, 3.0)
 
 
 def _is_important(ev: dict) -> bool:
@@ -147,7 +149,7 @@ class PetPublisher:
                     if e.code >= 500 and k + 1 < tries:
                         # 用 stop.wait 而不是 sleep：close() 时要能立刻醒过来退出，
                         # 否则后台线程会一直拖到退避结束（test_pet_hub 就抓到过这个）
-                        if self._stop.wait(_BACKOFF[k]):
+                        if self._stop.wait(_BACKOFF[min(k, len(_BACKOFF) - 1)]):
                             break
                         continue
                     break
@@ -155,7 +157,7 @@ class PetPublisher:
                     self.failed += 1
                     self.last_error = f"{type(e).__name__}"
                     if k + 1 < tries:
-                        if self._stop.wait(_BACKOFF[k]):
+                        if self._stop.wait(_BACKOFF[min(k, len(_BACKOFF) - 1)]):
                             break
                         continue
                     break
