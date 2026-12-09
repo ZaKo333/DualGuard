@@ -52,7 +52,9 @@ rem  注意：本文件必须存 GBK（chcp 936）。存 UTF-8 时 cmd 按字节
 rem  中文会把命令行切断，报 '到上游套件：' 不是内部命令。
 rem ============================================================================
 
-set "ROOT=D:\设置\项目\AI Synthetic Audio-Visual Dual-Mode Authenticity Verification System"
+rem 2026-12-09: 用 bat 自身位置推根（本文件就在根目录），改名/挪盘都不用改
+set "ROOT=%~dp0."
+if "%ROOT:~-2%"=="\." set "ROOT=%ROOT:~0,-2%"
 set "SRC=%ROOT%\素材与源码"
 set "SHIM=%SRC%\_windows_shim"
 set "LOGDIR=%SRC%\out"

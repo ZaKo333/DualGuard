@@ -9,10 +9,8 @@ c:\u8fd9\u4e2a\u4ed3\u5e93\u91cc\u5df2\u7ecf\u51fa\u73b0\u8fc7\u4e09\u6b21\u201c
 import pathlib
 import sys
 
-DEFAULT = pathlib.Path(
-    r"D:\设置\项目\AI Synthetic Audio-Visual Dual-Mode Authenticity Verification System"
-    r"\_对话与产物\信箱\00-信箱-与隔壁-全文-20261129.md"
-)
+_PROJECT = pathlib.Path(__file__).resolve().parents[2]
+DEFAULT = _PROJECT / "_对话与产物" / "信箱" / "00-信箱-与隔壁-全文-20261129.md"
 
 ALLOWED = {"\r", "\n", "\t"}
 
