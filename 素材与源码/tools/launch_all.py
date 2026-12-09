@@ -640,12 +640,19 @@ def check(c: dict) -> int:
         p = SRC / rel
         print(f"{name:19s} : {'有' if p.exists() else '缺'}")
     asr_dir = ROOT / "_对话与产物" / "模型" / "asr"
+    if not asr_dir.exists():  # 产品包里没有 _对话与产物，模型跟着宿主目录走
+        asr_dir = ROOT / "模型" / "asr"
     for label, rel in (("ASR sensevoice", r"sensevoice\model.int8.onnx"),
                        ("ASR tokens", r"sensevoice\tokens.txt"),
                        ("VAD silero", r"vad\silero_vad.onnx")):
         p = asr_dir / rel
         size = f"{p.stat().st_size / 1024 / 1024:.1f}MB" if p.exists() else "--"
-        print(f"{label:19s} : {'有 ' + size if p.exists() else '缺（桌宠只能打关键词，转不出文字）'}")
+        if p.exists():
+            print(f"{label:19s} : 有 {size}")
+        else:
+            # 演示里"对方说了什么"全靠这三个文件；缺了只剩关键词匹配，讲不了"他说了什么"
+            print(f"{label:19s} : 缺（桌宠转不出文字，只能打关键词）  {p}")
+            ok = False
     # 模型：缺了不会报错，只会"某一轴静默失效"，所以必须逐个体检。
     # 2026-12-09 实测：藏掉 yunet.onnx 之后 --check 仍然 exit 0，等于没体检。
     suite = Path(c.get("SUITE") or "")

@@ -1,0 +1,122 @@
+<#
+.SYNOPSIS
+    把开发目录同步成"产品包"镜像（只留能演示、能装机的东西）。
+
+.DESCRIPTION
+    开发目录里有一半东西不该发给队友：测试视频、git 历史、内部对话记录、发版包、
+    截图取证、缓存。手工 robocopy 很容易漏一项 —— 2026-12-09 实测就漏过一次，
+    镜像从 5.4GB 涨到 22GB。
+
+    默认 **只预演不落盘**（robocopy /L），确认无误再加 -Apply。
+
+.PARAMETER Destination
+    产品包目录，默认 D:\设置\项目\DualGuard-产品
+
+.PARAMETER Apply
+    真正执行。不加就是 dry-run，只打印"会拷哪些、会删哪些"。
+
+.EXAMPLE
+    .\tools\sync_product.ps1                 # 预演
+    .\tools\sync_product.ps1 -Apply          # 执行
+#>
+[CmdletBinding()]
+param(
+    [string]$Source,
+    [string]$Destination = 'D:\设置\项目\DualGuard-产品',
+    [switch]$Apply
+)
+
+$ErrorActionPreference = 'Stop'
+# PS 5.1 用 -File 调用时，param 默认值里 $PSScriptRoot 取不到，挪到脚本体格算
+if (-not $Source) { $Source = Split-Path -Parent $PSCommandPath }
+
+# 这些目录不进产品包
+$excludeDirs = @(
+    '.git'
+    '鉴真基线测试'          # 测试数据 5GB+，含视频与逐帧 CSV
+    '_对话与产物'            # 内部协作记录、信箱、模型缓存
+    '_内部归档'
+    '_qa'                   # 截图 / 录屏取证
+    '.dsh-pilot'
+    'release'               # 发版产物，走 GitHub Release
+    '交付物'
+    '__pycache__'
+    'out'                   # 运行日志与临时导出
+    '素材与源码\build'
+    '素材与源码\dist\ShenYingGuard'   # 旧采集端界面，产品只留采集控制口
+    '前端整合V3\node_modules'
+    '前端整合V3\ui-shell\node_modules'
+    '前端整合V3\desktop-pet\dist'
+)
+
+# 这些文件不进产品包
+$excludeFiles = @(
+    '*.log', '*.pid', '_merge.py', 'DualGuard.exe'
+)
+
+if (-not (Test-Path $Source)) { throw "源目录不存在：$Source" }
+if (-not $Apply) {
+    Write-Host "=== 预演（不加 -Apply 不落盘）===" -ForegroundColor Cyan
+    Write-Host "源：$Source"
+    Write-Host "目标：$Destination"
+}
+
+$xd = $excludeDirs | ForEach-Object { Join-Path $Source $_ }
+$xf = $excludeFiles
+
+$roboArgs = @(
+    $Source, $Destination,
+    '/MIR',
+    '/MT:8',
+    '/NFL', '/NDL', '/NJH',
+    '/XD'
+) + $xd + @('/XF') + $xf
+
+if (-not $Apply) { $roboArgs += '/L' }
+
+Write-Host ""
+& robocopy @roboArgs | Select-String -Pattern '^\s*(New Dir|New File|EXTRA|Older|\*EXTRA|\s+Files :|\s+Bytes :|\s+Dirs :)' | ForEach-Object { $_.Line }
+$code = $LASTEXITCODE
+Write-Host ""
+Write-Host ("robocopy exit={0}（0/1/2/3 正常，≥8 才是失败）" -f $code)
+
+if (-not $Apply) {
+    Write-Host ""
+    Write-Host "另外会单独带上桌宠的 ASR 三个文件（约 290MB）：" -ForegroundColor Cyan
+    Write-Host "  _对话与产物\模型\asr  ->  <产品包>\_对话与产物\模型\asr"
+    Write-Host "  （代码里 asr_sensevoice.py / mic_vad.py 硬写这个路径，不能改落点）"
+    Write-Host ""
+    Write-Host "确认无误后执行： .\tools\sync_product.ps1 -Apply" -ForegroundColor Yellow
+    exit 0
+}
+
+# ASR 三个文件藏在 _对话与产物 里（整体被排除），但桌宠转写必须要，单独带过去。
+# 落点不能改：server\core\asr_sensevoice.py:23 与 mic_vad.py:38 硬写 <项目根>\_对话与产物\模型\asr
+$asrSrc = Join-Path $Source '_对话与产物\模型\asr'
+if (Test-Path $asrSrc) {
+    $asrDst = Join-Path $Destination '_对话与产物\模型\asr'
+    robocopy $asrSrc $asrDst /E /NFL /NDL /NJH /NJS | Out-Null
+    Write-Host ("ASR 模型已带过去：{0}" -f $asrDst)
+} else {
+    Write-Host "[WARN] 找不到 ASR 模型，桌宠将无法转写（只能打关键词）" -ForegroundColor Yellow
+}
+
+# 落盘后核对体积与关键件
+$sizeGB = (Get-ChildItem $Destination -Recurse -File -Force -ErrorAction SilentlyContinue |
+           Measure-Object Length -Sum).Sum / 1GB
+Write-Host ("产品包体积：{0:N2} GB" -f $sizeGB)
+foreach ($probe in @(
+    'DualGuard.exe',
+    '装Python环境.bat',
+    '使用说明.txt',
+    '素材与源码\dist\ShenYingServer\ShenYingServer.exe',
+    '素材与源码\models\yunet.onnx',
+    '前端整合V3\ui-shell\web\index.html',
+    '鉴真模型2\RealHuman-Detection-Suite-v2.1\RealHuman-Detection-Suite\rh-ai-detector\models\vision\gend.onnx'
+)) {
+    $p = Join-Path $Destination $probe
+    Write-Host ("  {0,-78} {1}" -f $probe, $(if (Test-Path $p) { 'OK' } else { '缺' }))
+}
+Write-Host ""
+Write-Host "下一步：cd `"$Destination`" 然后跑 .\DualGuard.exe --check" -ForegroundColor Green
+exit 0
