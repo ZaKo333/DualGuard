@@ -34,6 +34,7 @@ import argparse
 import atexit
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -49,9 +50,187 @@ from single_instance import claim, release  # noqa: E402  (tools/ 同目录)
 DEFAULT_BALL_DIR = ROOT.parent / "悬浮球_定版" / "01_源码"
 POS_FILE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DualGuard" / "ball_pos.json"
 
-# 前端页面自 2026-12-08 起统一由 5号 的静态服务托管（8011）；
-# 8000 只做 API（/api/*、/ws/*），开 8000 根路径会看到 404 指路页。
-FRONTEND_URL = os.environ.get("SHENYING_FRONTEND", "http://127.0.0.1:8011/index.html")
+# 前端页面有两种存在形态：
+#   ① 桌面壳（Electron）已经开着 —— 这时"打开监控台"应该把那个窗口调到前台，
+#      而不是另开一个浏览器去连 8011（打包后没有 8011，会开出一个错误页）；
+#   ② 什么壳都没开 —— 才去起壳 exe，最后才退回浏览器（仅当 SHENYING_FRONTEND 显式给了地址）。
+FRONTEND_URL = os.environ.get("SHENYING_FRONTEND", "").strip()
+SHELL_EXE_CANDIDATES = (
+    ROOT / "dist" / "ShenYingGuard" / "ShenYingGuard.exe",
+    ROOT.parent / "前端整合V3" / "ui-shell" / "node_modules" / "electron" / "dist" / "electron.exe",
+)
+SHELL_TITLE_HINTS = ("DualGuard", "声影鉴真", "底层", "ShenYingGuard")
+# 监控台 = 5号 的 Electron 壳，**不是** `素材与源码\dist\ShenYingGuard` 那个 PySide 采集端
+# （两者 exe 同名、标题都带"声影鉴真"，只能靠窗口类区分：Electron 是 Chrome_WidgetWin_1）。
+SHELL_PROCESS_NAMES = ("electron.exe", "shenyingguard.exe", "shenyingpet.exe")
+SHELL_WINDOW_CLASSES = ("Chrome_WidgetWin_1", "Electron")
+# (exe, 额外参数, 工作目录)
+SHELL_LAUNCH = (
+    (ROOT.parent / "前端整合V3" / "ui-shell" / "dist" / "ShenYingGuard-win32-x64" / "ShenYingGuard.exe", (), None),
+    (ROOT.parent / "前端整合V3" / "ui-shell" / "node_modules" / "electron" / "dist" / "electron.exe", (".",),
+     ROOT.parent / "前端整合V3" / "ui-shell"),
+)
+CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+API_BASE = os.environ.get("SHENYING_API", "http://127.0.0.1:8000").rstrip("/")
+
+
+def _window_process_name(hwnd: int) -> str:
+    """窗口归属进程的 exe 文件名（小写）。取不到返回空串。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return ""
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+        if not h:
+            return ""
+        try:
+            size = wintypes.DWORD(1024)
+            buf = ctypes.create_unicode_buffer(1024)
+            if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return os.path.basename(buf.value).lower()
+        finally:
+            kernel32.CloseHandle(h)
+    except Exception:
+        pass
+    return ""
+
+
+def _window_class(hwnd: int) -> str:
+    try:
+        import ctypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        buf = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, buf, 256)
+        return buf.value or ""
+    except Exception:
+        return ""
+
+
+def _find_shell_window() -> int:
+    """枚举顶层窗口，找已开着的监控台壳。找不到返回 0。
+
+    三重条件才认：窗口可见 + 标题像监控台 + 归属进程是 electron/ShenYingGuard。
+    只看标题会误命中 `启动服务.bat` 的 cmd 控制台（标题同样带"声影鉴真"）。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except Exception:
+        return 0
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    found = {"hwnd": 0}
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _cb(hwnd, _lparam):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        n = user32.GetWindowTextLengthW(hwnd)
+        if n <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buf, n + 1)
+        title = buf.value or ""
+        if not any(h in title for h in SHELL_TITLE_HINTS):
+            return True
+        proc = _window_process_name(hwnd)
+        cls = _window_class(hwnd)
+        # 类名是硬判据：PySide 采集端的窗口类不是 Chrome_WidgetWin_1
+        if cls not in SHELL_WINDOW_CLASSES:
+            return True
+        if proc and proc not in SHELL_PROCESS_NAMES:
+            return True
+        found["hwnd"] = int(hwnd)
+        return False
+
+    user32.EnumWindows(_cb, 0)
+    return found["hwnd"]
+
+
+def _window_title(hwnd: int) -> str:
+    try:
+        import ctypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        n = user32.GetWindowTextLengthW(hwnd)
+        buf = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buf, n + 1)
+        return buf.value or ""
+    except Exception:
+        return ""
+
+
+def _focus_window(hwnd: int) -> bool:
+    """把窗口恢复并调到前台。
+
+    SetForegroundWindow 在"调用方不是前台进程"时会静默失败（返回 False），
+    所以这里按可靠性从高到低试三种：SwitchToThisWindow（未公开但稳定）→
+    最小化再恢复（拿回前台权）→ 普通 SetForegroundWindow。
+    """
+    try:
+        import ctypes
+    except Exception:
+        return False
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    try:
+        user32.ShowWindow(hwnd, 9)                    # SW_RESTORE
+    except Exception:
+        pass
+    try:
+        user32.SwitchToThisWindow(hwnd, True)
+        if user32.GetForegroundWindow() == hwnd:
+            return True
+    except Exception:
+        pass
+    try:
+        user32.ShowWindow(hwnd, 6)                    # SW_MINIMIZE
+        user32.ShowWindow(hwnd, 9)                    # SW_RESTORE
+        user32.BringWindowToTop(hwnd)
+        if user32.SetForegroundWindow(hwnd):
+            return True
+    except Exception:
+        pass
+    try:
+        return bool(user32.GetForegroundWindow() == hwnd)
+    except Exception:
+        return False
+
+
+def open_console(ball) -> str:
+    """打开监控台：先聚焦已开的壳 → 没有就起壳 → 最后才退回浏览器。返回一句话说明。"""
+    hwnd = _find_shell_window()
+    if hwnd:
+        _focus_window(hwnd)
+        return "监控台已切到前台"
+
+    # 没有在跑的壳：按候选路径起一个（打包的 Electron 壳优先）
+    last = None
+    for exe, extra, cwd in SHELL_LAUNCH:
+        if not Path(exe).exists():
+            continue
+        env = dict(os.environ)
+        env.pop("ELECTRON_RUN_AS_NODE", None)   # 历史坑：会让 Electron 变纯 Node
+        env["SHENYING_API"] = API_BASE
+        env.setdefault("SHENYING_URL", "")
+        try:
+            subprocess.Popen([str(exe), *extra], cwd=str(cwd or Path(exe).parent), env=env,
+                             creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
+            return "正在启动监控台…"
+        except Exception as exc:
+            last = exc
+            continue
+
+    if FRONTEND_URL:
+        try:
+            webbrowser.open(FRONTEND_URL)
+            return "已用浏览器打开监控台"
+        except Exception as exc:
+            return f"打不开监控台：{exc}"
+    return f"没找到监控台程序（{last}）" if last else "没找到监控台程序"
 
 POLL_S = 0.7          # 轮询间隔，与 Electron 版桌宠保持一致
 STALE_GUARD_S = 60.0  # 后端虽然给 30/60 秒 stale，这里再兜一层
@@ -456,12 +635,11 @@ def main(argv: list[str] | None = None) -> int:
             ball.set_source(new)
             ball.toast("来源：" + ("摄像头" if new == "camera" else "屏幕共享"))
         elif aid == "open":
-            # 开前端（监控台）走 8011；8000 只是 API，不是页面
+            # 先聚焦已开的监控台壳；没有才起壳。打包后没有 8011，别再往浏览器里塞死地址。
             try:
-                webbrowser.open(FRONTEND_URL)
-                ball.toast("已打开监控台")
+                ball.toast(open_console(ball))
             except Exception as exc:
-                ball.toast(f"打不开前端：{exc}")
+                ball.toast(f"打不开监控台：{exc}")
 
     ball = ball_ui.BallUI(
         ball_scale,
