@@ -35,7 +35,7 @@ _SYSTEM_PROMPT = (
     "level：danger=正在被骗/已经转钱；warn=可疑但还没到转账；none=正常咨询。"
 )
 
-NOTICE_LLM = "模型作答（演示态，未接知识卡时兜底）；关键信息以本地知识卡为准。"
+NOTICE_LLM = ""  # 同 qa_faq.DEMO_NOTICE：主人要求不显示黄条
 
 
 class QaLlm:
