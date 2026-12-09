@@ -1,4 +1,4 @@
-# Build ShenYingServer (FastAPI backend + web frontend) into an onedir exe.
+﻿# Build ShenYingServer (FastAPI backend + web frontend) into an onedir exe.
 # Usage (from 素材与源码, shenying env):
 #   pwsh -File packaging\build_server.ps1
 # Add -WithGeneratedModel to also copy the 1.16GB generated-face model + head npz
@@ -30,6 +30,11 @@ try {
     Copy-Item (Join-Path $Root "configs\server.yaml")  (Join-Path $Dist "configs\server.yaml")  -Force
     Copy-Item (Join-Path $Root "configs\backend.bat")  (Join-Path $Dist "configs\backend.bat")  -Force
     Copy-Item (Join-Path $Root "configs\backend.json") (Join-Path $Dist "configs\backend.json") -Force
+# 2026-12-09 20:45 (2hao): scam rule libraries are DATA files read by scam_rules.py /
+# scam_semantic.py. They used to be missing from the package, which made the rule layer
+# silently degrade to 0 rules (no log at all). Ship them next to the exe and guard them below.
+Copy-Item (Join-Path $Root "configs\scam_rules.yaml")    (Join-Path $Dist "configs\scam_rules.yaml")    -Force
+Copy-Item (Join-Path $Root "configs\scam_semantic.yaml") (Join-Path $Dist "configs\scam_semantic.yaml") -Force
     Copy-Item (Join-Path $Root "secrets.sample.bat")   (Join-Path $Dist "secrets.sample.bat")   -Force
     if (Test-Path (Join-Path $Root "secrets.bat")) {
         Copy-Item (Join-Path $Root "secrets.bat") (Join-Path $Dist "secrets.bat") -Force
@@ -58,6 +63,8 @@ try {
         "configs\server.yaml",
         "configs\backend.bat",
         "configs\backend.json",
+        "configs\scam_rules.yaml",
+        "configs\scam_semantic.yaml",
         "secrets.sample.bat"
     )
     foreach ($rel in $checks) {

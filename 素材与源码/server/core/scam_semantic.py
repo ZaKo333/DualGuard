@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,7 +30,35 @@ try:  # 与 scam_rules 一致：没有 pyyaml 时退化成空表，不阻塞启�
 except Exception:  # noqa: BLE001
     yaml = None  # type: ignore[assignment]
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+_warned_missing: set[str] = set()
+
+
+def _warn_missing(path: Path) -> None:
+    """规则库文件不存在时喊一声（每个路径只喊一次）。
+
+    2026-12-09 20:50 加：以前这里静默返回空表，冻结版把 configs 落到 `_internal` 下找不到，
+    表现就是「诈骗话术一条都不报」，而且日志里一个字都没有。
+    """
+    key = str(path)
+    if key in _warned_missing:
+        return
+    _warned_missing.add(key)
+    print(f"[scam] 规则库缺失，判级将永远为空：{path}", flush=True)
+
+def _project_root() -> Path:
+    """frozen（PyInstaller onedir）时按 exe 所在目录找 configs，与 `server/api/main.py` 同一套写法。
+
+    2026-12-09 20:45 修（3号 报）：冻结后 `__file__` 是 `<_MEIPASS>/server/core/scam_rules.pyc`，
+    `parents[2]` 落到 `_internal`，于是去 `_internal/configs/scam_rules.yaml` 找 —— 那个文件不存在，
+    规则库静默变成 0 条（连日志都不打）。源码模式下行为完全不变。
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[2]
+
+
+PROJECT_ROOT = _project_root()
 SEMANTIC_PATH = PROJECT_ROOT / "configs" / "scam_semantic.yaml"
 
 LEVELS = ("none", "warn", "danger")
@@ -69,6 +98,7 @@ def load_library(path: Path | str | None = None, *, force: bool = False) -> tupl
         mtime = p.stat().st_mtime
     except OSError:
         _cache.update({"mtime": None, "groups": [], "combos": []})
+        _warn_missing(SEMANTIC_PATH)
         return [], []
     if not force and _cache["mtime"] == mtime:
         return _cache["groups"], _cache["combos"]  # type: ignore[return-value]
