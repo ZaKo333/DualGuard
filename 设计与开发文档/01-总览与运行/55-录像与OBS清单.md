@@ -1,8 +1,9 @@
 # 55 · 录像与 OBS 装机清单
 
 > 演示要交视频，这份是"录之前照着做一遍"的清单。
-> 2026-12-09 19:10 在演示机上实测：**OBS 没装、ffmpeg 不在 PATH、Xbox Game Bar 已装**。
-> 所以第一件事不是"打开 OBS"，是"先去装"。
+> 2026-12-09 19:10 在演示机上实测：ffmpeg 不在 PATH、Xbox Game Bar 已装，OBS 当时不在默认路径。
+> **2026-12-09 20:05 更正：OBS 已装**（Steam 版）——`D:\steam\steamapps\common\OBS Studio\bin\64bit\obs64.exe`，版本 **33.0.3**（2026-12-06）。
+> 所以「装 OBS」这一步跳过，直接从下面的调参开始；只有换机器时才需要看第二节。
 
 ---
 
@@ -19,14 +20,18 @@
 
 ---
 
-## 二、装 OBS（三步，约 5 分钟）
+## 二、OBS 在哪、怎么起（已装，不用再装）
 
-1. 下载 `https://obsproject.com/download` 的 **Windows 版**（`OBS-Studio-*-Windows-x64-Installer.exe`，约 130 MB）；
-2. 安装时**不要**勾"Open Broadcaster Software 的浏览器源"以外的组件，其余默认即可；
-3. 装完确认这个路径存在：`C:\Program Files\obs-studio\bin\64bit\obs64.exe`。
+**本机已装**：`D:\steam\steamapps\common\OBS Studio\bin\64bit\obs64.exe`（Steam 版 **33.0.3**，2026-12-06）。
 
-> 只装 OBS 本体就够，**不需要** Streamlabs、不需要虚拟摄像头驱动。
-> 没网的时候：`winget install OBSProject.OBSStudio` 也可以。
+启动方式二选一：
+
+- Steam 库 → 搜 OBS Studio → 播放（会顺带起 Steam）；
+- 直接双击上面那个 exe（不依赖 Steam 客户端，只是安装目录在 Steam 里）。
+
+> 首次启动会弹「自动配置向导」，**选「仅优化录制，不进行直播」**，之后所有参数照第三节手改。
+> 换机器或这台重装时，才需要下载 `https://obsproject.com/download` 的 Windows x64 安装包（约 130 MB），
+> 或 `winget install OBSProject.OBSStudio`。只装本体就够，**不需要** Streamlabs、不需要虚拟摄像头驱动。
 
 ---
 
@@ -84,7 +89,7 @@
 
 ---
 
-## 六、没有 OBS 时的两条退路（都不理想，但能交）
+## 六、OBS 崩了时的两条退路（都不理想，但能交）
 
 | 退路 | 能录屏幕 | 能录系统声 | 评价 |
 |---|---|---|---|
@@ -110,3 +115,4 @@
 ## 更新记录
 
 - 2026-12-09 19:10：初版。实测本机无 OBS、无 ffmpeg、有 Xbox Game Bar；确认双屏 3440×1440 + 900×1440。
+- 2026-12-09 20:12：更正——OBS 已装（`D:\steam\steamapps\common\OBS Studio\bin\64bit\obs64.exe`，33.0.3），第二节改成「在哪、怎么起」；第六节标题改成「OBS 崩了时」。

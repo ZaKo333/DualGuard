@@ -48,6 +48,48 @@ try {
         Write-Host "[OK] generated-face model (1.16GB) bundled next to exe" -ForegroundColor Green
     }
 
+    # ---------------------------------------------------------------- build guard
+    # 2026-12-09 20:06 (2hao): PyInstaller --noconfirm DELETES the whole dist\ShenYingServer\
+    # tree, so every build must re-copy the editable configs. If a copy is skipped the exe
+    # silently runs with built-in defaults (enter_p 0.8, audio_ai_threshold 0.98) and the
+    # UI shows nothing wrong -- that is exactly the "green but wrong" failure we hit twice
+    # tonight. So: verify the copies byte-for-byte and stamp the build with its git HEAD.
+    $checks = @(
+        "configs\server.yaml",
+        "configs\backend.bat",
+        "configs\backend.json",
+        "secrets.sample.bat"
+    )
+    foreach ($rel in $checks) {
+        $srcPath = Join-Path $Root $rel
+        $dstPath = Join-Path $Dist $rel
+        if (-not (Test-Path $dstPath)) { throw "config missing after build: $rel" }
+        $a = (Get-FileHash $srcPath -Algorithm SHA256).Hash
+        $b = (Get-FileHash $dstPath -Algorithm SHA256).Hash
+        if ($a -ne $b) { throw "config mismatch after build: $rel ($($a.Substring(0,8)) vs $($b.Substring(0,8)))" }
+        Write-Host ("[OK] {0} sha={1}" -f $rel, $a.Substring(0, 12)) -ForegroundColor DarkGray
+    }
+
+    $head = "unknown"
+    try { $head = (& git -C $Proj rev-parse --short HEAD 2>$null) } catch { }
+    $dirty = ""
+    try {
+        $st = & git -C $Proj status --porcelain -- server configs packaging 2>$null
+        if ($st) { $dirty = "DIRTY(server/configs/packaging)" }
+    } catch { }
+    $info = @(
+        "build_time = $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
+        "git_head   = $head $dirty",
+        "exe        = ShenYingServer.exe",
+        "server.yaml sha256_12 = $((Get-FileHash (Join-Path $Dist 'configs\server.yaml') -Algorithm SHA256).Hash.Substring(0,12))",
+        "",
+        "compare build_time against the mtimes of:",
+        "  server\api\main.py  server\core\session.py  server\core\pet_listener.py",
+        "if any source file is NEWER than build_time, this exe is stale -- rebuild."
+    ) -join "`r`n"
+    Set-Content -Path (Join-Path $Dist "BUILD_INFO.txt") -Value $info -Encoding UTF8
+    Write-Host "[OK] BUILD_INFO.txt written (git $head $dirty)" -ForegroundColor Green
+
     Write-Host ""
     Write-Host "[done] output: $Dist\ShenYingServer.exe" -ForegroundColor Green
     Write-Host "       double-click exe, then open http://127.0.0.1:8000/ (web panel same-origin)" -ForegroundColor Green

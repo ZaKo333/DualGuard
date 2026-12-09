@@ -56,6 +56,25 @@ def stamp() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
+def inject_stamp(add: bytes) -> bytes:
+    """在标题下面插一行**脚本生成**的写入时间（2026-12-09 20:05 主人定的规矩）。
+
+    背景：信里的时间是人手写的，已经乱到无法排序（1号 的信出现过「20:04」「21:05」
+    这种标签却排在 19:2x 的信前面）。所以：**旧信一律以文件里的物理顺序为准**，
+    从这条规矩之后，每封信由脚本盖一个不可手改的时间戳。
+    """
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lines = add.decode("utf-8").splitlines(keepends=True)
+    stamp_line = f"> 写入时间（脚本自动，勿手写）：{ts}\n\n"
+    for i, ln in enumerate(lines):
+        if ln.startswith("## "):
+            if not ln.endswith("\n"):
+                lines[i] = ln + "\n"
+            lines.insert(i + 1, stamp_line)
+            return "".join(lines).encode("utf-8")
+    return (stamp_line + "".join(lines)).encode("utf-8")
+
+
 def backup() -> Path | None:
     if not MAILBOX.is_file():
         return None
@@ -102,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--allow-ctrl", action="store_true", help="控制字节只警告不拒绝（不建议）")
     ap.add_argument("--cursor", default=None,
                     help="写完把文件长度写进这个游标文件（每个读信人各一份；不传就不动共享游标）")
+    ap.add_argument("--no-stamp", action="store_true",
+                    help="不盖脚本生成的写入时间（默认会盖，标题下面一行）")
     args = ap.parse_args(argv)
     cursor_path = Path(args.cursor) if args.cursor else None
 
@@ -125,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     add = src.read_bytes()
     if not add.endswith(b"\n"):
         add += b"\n"
+    if not args.no_stamp:
+        add = inject_stamp(add)
 
     bad = bad_positions(add)
     if bad:
