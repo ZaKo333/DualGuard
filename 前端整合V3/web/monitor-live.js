@@ -2755,7 +2755,7 @@ function openSessionDrawer(sid, _hydrated) {
     ['gen_gate_noface', '补丁无脸次数', fmtInt(s.gen_gate_noface)],
     ['patch_px_median', '补丁中位边长', s.patch_px_median == null ? DASH : `${fmtInt(s.patch_px_median)} px`],
     ['no_face_upstream', '上游没脸（2102）', fmtInt(s.no_face_upstream)],
-    ['no_face_upstream_tiny', '上游没脸·人脸太小', fmtInt(s.no_face_upstream_tiny)],
+    ['no_face_upstream_tiny', '其中脸太小（⊂2102）', fmtInt(s.no_face_upstream_tiny)],
     ['faces_no_result', '无结论帧', fmtInt(s.faces_no_result)],
     ['small_face_frames', '人脸过小帧', fmtInt(s.small_face_frames)],
   ];
@@ -2775,22 +2775,30 @@ function openSessionDrawer(sid, _hydrated) {
   const nfuRow = s.no_face_upstream;
   const nfuTiny = s.no_face_upstream_tiny;
   const nfNr = s.faces_no_result;
-  // no_result 是个抽屉。1号 18:00 起账本把「上游没脸」拆成两种：
-  //   no_face_upstream      上游 2102 说没脸
-  //   no_face_upstream_tiny 上游检到了脸，但太小 / 不达标 → 等于「把脸放大」的建议
-  // 两种混在一句里会误导出错误的方向，所以分开写。
+  // no_result 是个抽屉。1号 18:00 起账本把「上游没脸」拆成两层，注意是**包含关系**：
+  //   no_face_upstream      上游 2102 说没脸（总数）
+  //   no_face_upstream_tiny 2102 里「检到了脸但太小」那部分（⊂ 上面，不能相加）
+  // 4号 18:37 专门纠正过：相加会把「补丁太小」数两遍。
   let reasonHint = '';
   if (reason === 'no_result') {
     const bits = [];
-    if (isNum(nfuRow) && Number(nfuRow) > 0) bits.push(`上游 2102「未检测到人脸」${fmtInt(nfuRow)} 次`);
-    if (isNum(nfuTiny) && Number(nfuTiny) > 0) bits.push(`上游认为人脸太小${fmtInt(nfuTiny)} 次`);
+    const nfuN = isNum(nfuRow) ? Number(nfuRow) : 0;
+    const tinyN = isNum(nfuTiny) ? Number(nfuTiny) : 0;
+    if (nfuN > 0) {
+      bits.push(tinyN > 0
+        ? `上游 2102「未检测到人脸」${fmtInt(nfuN)} 次（其中 ${fmtInt(tinyN)} 次是脸太小）`
+        : `上游 2102「未检测到人脸」${fmtInt(nfuN)} 次`);
+    } else if (tinyN > 0) {
+      bits.push(`上游认为人脸太小 ${fmtInt(tinyN)} 次`);
+    }
     if (isNum(nfNr) && Number(nfNr) > 0) bits.push(`无结论帧共 ${fmtInt(nfNr)} 帧`);
     if (bits.length) {
-      const hasSplit = (isNum(nfuRow) && Number(nfuRow) > 0) || (isNum(nfuTiny) && Number(nfuTiny) > 0);
-      const tinyMost = isNum(nfuTiny) && isNum(nfuRow) && Number(nfuTiny) > Number(nfuRow);
+      // 「多数是脸太小」= 脸太小占到 2102 的一半以上（不是两份数字比大小）
+      const tinyMost = nfuN > 0 && tinyN / nfuN > 0.5;
+      const hasSplit = nfuN > 0 || tinyN > 0;
       // 只有帧数、没有拆分成因时不下「多数是…」的结论，免得替后端猜
       const tail = hasSplit
-        ? (tinyMost ? ' —— 多数是人脸太小，把窗口放大或让人靠近镜头。' : ' —— 多数是没人脸，不是超时。')
+        ? (tinyMost ? ' —— 多数是脸太小，把窗口放大或让人靠近镜头。' : ' —— 多数是没人脸，不是超时。')
         : '。';
       reasonHint = `<div class="cell-mute">其中${bits.join('、')}${tail}</div>`;
     }
