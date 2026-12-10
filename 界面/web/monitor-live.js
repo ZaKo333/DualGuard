@@ -2260,19 +2260,30 @@ function renderAudio(frame) {
   const backend = $('#audioBackend');
   const score = $('#audioScore');
   const ready = $('#audioReady');
+  // 三态：①没有 audio 字段＝桌宠没送来声音轮次 ②有音频但 backend 空＝接了声音没接复核
+  // ③backend=off＝音频模型没接 ④其余＝正常。原来 ① 和 ② 都写成「语音通道未接入」，
+  // 与同一张卡上的正文「语音通道运行中」自相矛盾（2026-12-10 主人截图报的）。
+  const hasAudio = !!a;
+  const audioLive = hasAudio && !!a.backend;
   if (backend) {
-    const off = !a || a.backend === 'off';
+    const off = !audioLive || a.backend === 'off';
     backend.className = `badge ${off ? 'badge-neutral' : 'badge-info'}`;
-    const label = off
-      ? '语音通道未接入'
-      : a.backend === 'recheck' ? '语音复核' : a.backend;
-    setText(backend, a?.backend ? label : '语音通道未接入');
-    backend.title = a?.backend ? `audio.backend = ${a.backend}` : '本帧没有 audio 字段';
+    let label;
+    if (!hasAudio) label = '本场无音频证据';
+    else if (!a.backend) label = '收到声音 · 未接复核';
+    else if (a.backend === 'off') label = '音频模型未接入';
+    else label = a.backend === 'recheck' ? '语音复核' : a.backend;
+    setText(backend, label);
+    backend.title = !hasAudio
+      ? '本帧没有 audio 字段：桌宠没送来声音轮次（不在会议 / 麦克风未授权 / 桌宠没起）'
+      : !a.backend
+        ? 'audio.backend 为空：声音在采，但复核模型没接上，只报电平与波形'
+        : `audio.backend = ${a.backend}`;
   }
   if (!a) {
     setText(score, DASH);
     setDash(score, true);
-    setText($('#audioNote'), '本帧没有 audio 字段：这一帧没有语音证据，不代表「声音是真的」。');
+    setText($('#audioNote'), '这一帧没有音频证据：桌宠没送来声音轮次（不在会议 / 麦克风未授权 / 桌宠没起）。不代表「声音是真的」。');
     if (ready) { ready.className = 'badge badge-neutral'; setText(ready, '无数据'); }
     ['#aLevel', '#aPeak', '#aClip', '#aFlat', '#aVoice', '#aBuffer'].forEach((id) => setText($(id), DASH));
     const fill = $('#levelFill');
@@ -2283,7 +2294,12 @@ function renderAudio(frame) {
   }
   setText(score, isNum(a.p_fake) ? fmt(a.p_fake, 3) : DASH);
   setDash(score, !isNum(a.p_fake));
-  setText($('#audioNote'), a.note || (a.backend === 'off' ? '音频模型未接入，仅上报链路指标。' : '语音通道运行中。'));
+  setText(
+    $('#audioNote'),
+    a.backend
+      ? (a.note || (a.backend === 'off' ? '音频模型未接入，仅上报链路指标。' : '语音通道运行中。'))
+      : '收到了声音，但没接上复核模型（backend 为空）：只报电平与波形，不出 p_fake。',
+  );
   if (ready) {
     ready.className = `badge ${a.ready ? 'badge-safe' : 'badge-neutral'}`;
     setText(ready, a.ready ? '分析窗就绪' : '缓冲中');
