@@ -29,6 +29,7 @@ import json
 import os
 import re
 import socket
+import shutil
 import subprocess
 import sys
 import time
@@ -589,6 +590,28 @@ def ball_scale_from_settings(base: str, token: str, default: str = "0.875") -> s
 
 
 
+def pythonw_of(py: str) -> str:
+    """同一个解释器目录下的 pythonw.exe；找不到就原样返回。
+
+    2026-12-10 实测：用 python.exe 起球、并把 stdout 重定向到日志文件时，
+    球会打 `[ball][warn] 球窗口仍然没有画面`（分层窗口不能被隐藏控制台拉起），
+    一键启动出来的球是白的；换成 pythonw.exe 就正常（像素 std≈40）。
+    """
+    raw = py or "python"
+    p = Path(raw)
+    cand = p.with_name("pythonw" + (p.suffix or ".exe")) if p.suffix else p.with_name("pythonw.exe")
+    if cand.exists():
+        return str(cand)
+    # PY_SY 常常是裸命令名（只在 PATH 上），这时先解析出真路径再换
+    hit = shutil.which(raw)
+    if hit:
+        hp = Path(hit)
+        cand = hp.with_name("pythonw" + (hp.suffix or ".exe"))
+        if cand.exists():
+            return str(cand)
+    return raw
+
+
 def start_ball(c: dict, base: str) -> subprocess.Popen | None:
     """悬浮球宿主：轮询 `/api/pet/state`，按 status/level 换色。
 
@@ -599,7 +622,7 @@ def start_ball(c: dict, base: str) -> subprocess.Popen | None:
         print(f"[WARN] 球宿主不存在，跳过：{script}")
         return None
     cmd = [
-        c.get("PY_SY") or "python", str(script),
+        pythonw_of(str(c.get("PY_SY") or "python")), str(script),
         "--api", base.rstrip("/"),
         "--token", c.get("SHENYING_TOKEN") or "",
         "--scale", ball_scale_from_settings(base, c.get("SHENYING_TOKEN") or ""),

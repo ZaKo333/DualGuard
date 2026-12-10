@@ -46,6 +46,31 @@ def _log(msg: str) -> None:
     print(f"[capture-host] {msg}", flush=True)
 
 
+# 播放器白名单：只认 ApplicationFrameHost 会把"照片""计算器"也当播放器
+MEDIA_EXES = {
+    "vlc.exe", "potplayermini64.exe", "potplayermini.exe",
+    "mpc-hc64.exe", "mpc-be64.exe",
+    "applicationframehost.exe", "microsoft.media.player.exe",
+    "music.ui.exe", "video.ui.exe", "photos.exe",
+}
+MEDIA_MIN_AREA = 480 * 270     # 排掉小浮窗：播放器至少得有这么一块画面
+# 光认出进程不够：ApplicationFrameHost 是通用 UWP 宿主，计算器/设置/照片都挂在它下面，
+# 所以还要看标题有没有"媒体证据"（视频扩展名或播放器字样）。
+MEDIA_NEG_WORDS = ("计算器", "calculator", "设置", "settings", "相机", "camera",
+                  "画图", "paint", "照片", "photos", "邮件", "mail", "日历", "calendar",
+                  "商店", "store", "天气", "weather", "时钟", "clock", "录音机",
+                  "sound recorder", "地图", "maps", "记事本", "notepad",
+                  "任务管理器", "task manager", "控制面板", "control panel")
+
+
+def _looks_media(title: str) -> bool:
+    """标题非空、且不是那些"不是播放器但挂在 ApplicationFrameHost 下"的 UWP。"""
+    t = (title or "").strip().lower()
+    if not t:
+        return False
+    return not any(n in t for n in MEDIA_NEG_WORDS)
+
+
 def _is_meeting(title: str, exe: str) -> bool:
     t = (title or "").lower()
     e = (exe or "").lower()
@@ -53,16 +78,37 @@ def _is_meeting(title: str, exe: str) -> bool:
             or "钉钉" in t or "zoom" in t)
 
 
+def _kind(title: str, exe: str, width: int, height: int) -> str:
+    """这一行是什么：meeting（会议）/ media（播放器）/ other。
+
+    只回答"是什么"，不回答"拿它干什么"——下游怎么用是球和页面的事。
+    1号 定的不变量：meeting 布尔恒等于 (kind == "meeting")，由下面 list_windows 保证。
+    """
+    if _is_meeting(title, exe):
+        return "meeting"
+    e = (exe or "").lower()
+    if (e in MEDIA_EXES and (title or "").strip() and _looks_media(title)
+            and int(width) * int(height) >= MEDIA_MIN_AREA):
+        return "media"
+    return "other"
+
+
+_KIND_RANK = {"meeting": 0, "media": 1, "other": 2}
+
+
 def list_windows() -> list[dict]:
     from tools.probe_windows import enum_windows
 
     wins = [w for w in enum_windows()
             if getattr(w, "cls", "") not in SKIP_CLS and (w.title or "").strip()]
-    wins.sort(key=lambda w: -w.area)
-    wins.sort(key=lambda w: _is_meeting(w.title, w.exe), reverse=True)
-    return [{"hwnd": int(w.hwnd), "title": (w.title or "")[:80], "exe": w.exe,
+    rows = [{"hwnd": int(w.hwnd), "title": (w.title or "")[:80], "exe": w.exe,
              "width": int(w.width), "height": int(w.height),
-             "meeting": _is_meeting(w.title, w.exe)} for w in wins[:MAX_WINDOWS]]
+             "kind": _kind(w.title, w.exe, w.width, w.height)} for w in wins]
+    for r in rows:
+        r["meeting"] = (r["kind"] == "meeting")     # 不变量，别单独算一遍
+    rows.sort(key=lambda r: -int(r["width"]) * int(r["height"]))
+    rows.sort(key=lambda r: _KIND_RANK.get(str(r["kind"]), 9))
+    return rows[:MAX_WINDOWS]
 
 
 def _python() -> str:

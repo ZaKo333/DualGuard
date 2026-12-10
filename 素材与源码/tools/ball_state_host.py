@@ -296,6 +296,26 @@ def open_console(ball) -> str:
 CAPTURE_API = os.environ.get("SHENYING_CAPTURE_API", "http://127.0.0.1:8770").rstrip("/")
 AUTO_CONSOLE = os.environ.get("SHENYING_BALL_AUTO_CONSOLE", "1").strip() != "0"
 AUTO_COOLDOWN_S = 60.0          # 同一次告警只联动一次，避免连珠炮抢焦点
+# 会议窗口一个都没有时，允不允许退到播放器窗口（1号 12:50 拍板：默认允许，可关）
+BALL_ALLOW_MEDIA = os.environ.get("SHENYING_BALL_ALLOW_MEDIA", "1").strip() != "0"
+# 老服务端没有 kind 字段时的兜底白名单（与 capture_host.MEDIA_EXES 一致）
+MEDIA_EXES = {"vlc.exe", "potplayermini64.exe", "potplayermini.exe", "mpc-hc64.exe",
+              "mpc-be64.exe", "applicationframehost.exe", "microsoft.media.player.exe",
+              "music.ui.exe", "video.ui.exe", "photos.exe"}
+MEDIA_MIN_AREA = 480 * 270
+MEDIA_NEG_WORDS = ("计算器", "calculator", "设置", "settings", "相机", "camera",
+                  "画图", "paint", "照片", "photos", "邮件", "mail", "日历", "calendar",
+                  "商店", "store", "天气", "weather", "时钟", "clock", "录音机",
+                  "sound recorder", "地图", "maps", "记事本", "notepad",
+                  "任务管理器", "task manager", "控制面板", "control panel")
+
+
+def _looks_media(title: str) -> bool:
+    """标题非空、且不是那些"不是播放器但挂在 ApplicationFrameHost 下"的 UWP。"""
+    t = (title or "").strip().lower()
+    if not t:
+        return False
+    return not any(n in t for n in MEDIA_NEG_WORDS)
 MEETING_TITLE_HINTS = ("腾讯会议", "wemeet", "WeMeet", "Meeting")
 MEETING_PROC_HINTS = ("wemeetapp", "wemeet")
 _auto_last = {"t": 0.0, "rx": None}
@@ -323,35 +343,60 @@ def _capture_state() -> dict:
         return {}
 
 
-def _meeting_window() -> dict | None:
-    """在可抓窗口里找会议窗口：优先标题，再退进程名；排除自己的壳和球。"""
+def _window_kind(w: dict) -> str:
+    """优先用服务端给的 kind；老版本没有 kind 时按标题/进程名兜底判一次。"""
+    k = str(w.get("kind") or "").strip().lower()
+    if k in ("meeting", "media", "other"):
+        return k
+    title = str(w.get("title") or "")
+    exe = str(w.get("exe") or "").lower()
+    if w.get("meeting"):
+        return "meeting"
+    if any(h.lower() in title.lower() for h in MEETING_TITLE_HINTS) or \
+            any(p in exe for p in MEETING_PROC_HINTS):
+        return "meeting"
+    if (exe in MEDIA_EXES and title.strip() and _looks_media(title)
+            and int(w.get("width") or 0) * int(w.get("height") or 0) >= MEDIA_MIN_AREA):
+        return "media"
+    return "other"
+
+
+def _pick(wins: list[dict], kind: str) -> dict | None:
+    cand = [w for w in wins if _window_kind(w) == kind]
+    if not cand:
+        return None
+    cand.sort(key=lambda w: int(w.get("width") or 0) * int(w.get("height") or 0), reverse=True)
+    return cand[0]
+
+
+def _target_window() -> tuple[dict | None, bool]:
+    """挑靶子：会议窗口优先；一个都没有、且允许 media 时才退到播放器。
+
+    返回 (窗口, 是否播放器)。1号 12:50 的口径：不做"两个都有就挑大的"。
+    """
     try:
         data = _http_json(CAPTURE_API + "/capture/windows")
     except Exception:  # noqa: BLE001
-        return None
-    wins = (data or {}).get("windows") or []
+        return None, False
+    wins = []
     own = ("DualGuard", "声影鉴真", "底层", "ShenYingGuard", "DGBall", "python")
-    cand = []
-    for w in wins:
+    for w in (data or {}).get("windows") or []:
         title = str(w.get("title") or "")
-        exe = str(w.get("exe") or "").lower()
         if not w.get("hwnd") or not title:
             continue
         if any(t in title for t in own):
             continue
-        # capture_host 自己会标 meeting（当前按 wemeetapp.exe 认），它比标题更准
-        hit = bool(w.get("meeting"))
-        if not hit:
-            hit = any(h.lower() in title.lower() for h in MEETING_TITLE_HINTS)
-        if not hit:
-            hit = any(p in exe for p in MEETING_PROC_HINTS)
-        if hit:
-            cand.append(w)
-    if not cand:
-        return None
-    # 会议窗口越大越像主画面（字段是 width/height，不是 w/h）
-    cand.sort(key=lambda w: int(w.get("width") or 0) * int(w.get("height") or 0), reverse=True)
-    return cand[0]
+        wins.append(w)
+
+    win = _pick(wins, "meeting")
+    if win:
+        return win, False
+    if not BALL_ALLOW_MEDIA:
+        return None, False
+    win = _pick(wins, "media")
+    if win:
+        return win, True
+    return None, False
 
 
 def _auto_react_work(ball, ev: dict) -> None:
@@ -367,13 +412,13 @@ def _auto_react_work(ball, ev: dict) -> None:
         print("[auto] 已经在采集，不再重复启动", flush=True)
         return
 
-    win = _meeting_window()
+    win, is_media = _target_window()
     if not win:
-        ball.toast(f"话术告警（{rule}）：{msg}；没找到会议窗口，请手动选")
-        print("[auto] 没找到会议窗口（可用 /capture/windows 核对）", flush=True)
+        ball.toast(f"话术告警（{rule}）：{msg}；没找到会议/播放器窗口，请手动选")
+        print("[auto] 没找到会议窗口，也没有可用的播放器窗口", flush=True)
         return
 
-    label = str(win.get("title") or win.get("process") or f"hwnd={win.get('hwnd')}")
+    label = str(win.get("title") or win.get("exe") or f"hwnd={win.get('hwnd')}")
     try:
         r = _http_json(CAPTURE_API + "/capture/start",
                        {"hwnd": int(win["hwnd"]), "title": label})
@@ -382,9 +427,13 @@ def _auto_react_work(ball, ev: dict) -> None:
         print(f"[auto] /capture/start 失败：{exc}", flush=True)
         return
     ok = bool((r or {}).get("ok"))
-    ball.toast(f"话术告警（{rule}）：已开始检测「{label}」" if ok
-               else f"话术告警（{rule}）：开始检测被拒（{r}）")
-    print(f"[auto] /capture/start -> {r}", flush=True)
+    if ok:
+        # 1号 要求：抓播放器时必须说清抓的是谁，现场有人问"它怎么知道抓哪儿"这就是答案
+        ball.toast(f"话术告警（{rule}）：抓的是播放器窗口：{label}" if is_media
+                   else f"话术告警（{rule}）：已开始检测「{label}」")
+    else:
+        ball.toast(f"话术告警（{rule}）：开始检测被拒（{r}）")
+    print(f"[auto] /capture/start -> {r} kind={'media' if is_media else 'meeting'}", flush=True)
 
 
 def _auto_react(ball, state: dict) -> None:
