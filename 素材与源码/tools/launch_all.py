@@ -798,17 +798,19 @@ def main() -> int:
     print("=" * 78)
 
     try:
-        # 顺序不能反：**先 8000，再 20091**（2026-12-09 检查单"坑 7"）。
-        # 反过来起时，服务端的复核/音频两条轴会按"上游不可达"判成未启用，
-        # 日志只写"未启用"、界面一切正常——最贵的那种假绿。
-        # 实测（2026-12-10 11:38）：先起 8000 再起上游，`/healthz` 仍是
-        # `recheck=remote audio=remote`，因为服务端是按需探测、不是启动时一锤定音。
-        if args.only in (None, "server"):
-            p = start_server(c, args.timeout)
-            if p:
-                started.append(p)
+        # 顺序：**先 20091 再 8000**（检查单"坑 7"，12-09 实测：服务端先起而上游还没在听，
+        # 复核/音频两条轴会按"上游不可达"判成未启用，日志只写"未启用"、界面一切正常）。
+        # 12-10 复测：先起 8000 再起上游时 /healthz 也能恢复 remote（服务端是按需探测），
+        # 但两条轴在"先起后起"上的表现不能靠运气 ⇒ 这里按老顺序起，并且**等上游真的
+        # listening 再拉服务端**，双保险；起完再断言两轴（下面那段 [WARN]）。
         if args.only in (None, "upstream"):
             p = start_upstream(c, args.timeout)
+            if p:
+                started.append(p)
+            if args.only is None:
+                wait_port(int(c.get("PORT_FACE")), 25.0, "上游 : 20091")
+        if args.only in (None, "server"):
+            p = start_server(c, args.timeout)
             if p:
                 started.append(p)
 

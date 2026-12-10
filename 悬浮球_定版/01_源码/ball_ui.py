@@ -165,7 +165,8 @@ class BallUI:
         self._y = t + (b - t) // 2 - self.win_size // 2
 
     def _clamp(self, x: int, y: int) -> tuple[int, int]:
-        l, t, r, b = layered.work_area()
+        # 按目标点所在显示器取工作区，球才能被拖到副屏（原来只认主屏，拖过去就被夹回来）
+        l, t, r, b = layered.work_area((x, y))
         x = max(l - self.pad, min(r - self.win_size + self.pad, x))
         y = max(t - self.pad, min(b - self.win_size + self.pad, y))
         return int(x), int(y)
@@ -305,7 +306,7 @@ class BallUI:
         img = glass.render_toast(text, self.scale)
         w, h = img.size
         cx, _ = self.center()
-        l, t, r, b = layered.work_area()
+        l, t, r, b = layered.work_area((self._x, self._y))
         x = max(l + 8, min(r - w - 8, cx - w // 2))
         y = self._y - h + round(6 * self.scale)
         if y < t + 8:
@@ -348,7 +349,7 @@ class BallUI:
         n = len(items)
         card_w, card_h, margin, row_h, header_h = glass.menu_geometry(
             self.scale, n, bool(dev))
-        l, t, r, b = layered.work_area()
+        l, t, r, b = layered.work_area((self._x, self._y))
         bx, by = self._x, self._y
         card_x = bx - round(10 * self.scale) - card_w
         if card_x < l + 8:
@@ -518,8 +519,8 @@ class BallUI:
 
     # ------------------------------------------------------------ 拖动
     def _snap(self):
-        l, t, r, b = layered.work_area()
         cx, cy = self.center()
+        l, t, r, b = layered.work_area((cx, cy))
         if cx - l < round(70 * self.scale):
             x = l + round(12 * self.scale) - self.pad
         elif r - cx < round(70 * self.scale):

@@ -217,6 +217,49 @@ def _canon_action(aid: str) -> str:
     return MENU_ALIASES.get(aid, aid)
 
 
+# 全局热键：球是 HWND_TOPMOST，但**独占全屏的游戏不参与合成**，球和菜单在屏幕上
+# 看不见、点击也会落到游戏里（2026-12-10 实测）。留一个不依赖窗口可见的入口。
+HOTKEY_ID = 0xB001
+HOTKEY_MODS = 0x0001 | 0x0002 | 0x4000   # MOD_ALT | MOD_CONTROL | MOD_NOREPEAT
+HOTKEY_VK = ord("D")                     # Ctrl+Alt+D
+WM_HOTKEY = 0x0312
+
+
+def _hotkey_loop(ball_holder: dict) -> None:
+    """注册 Ctrl+Alt+D → 打开监控台，然后在这个线程里等 WM_HOTKEY。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+    except Exception:  # noqa: BLE001
+        return
+    if not user32.RegisterHotKey(None, HOTKEY_ID, HOTKEY_MODS, HOTKEY_VK):
+        err = ctypes.get_last_error()
+        print(f"[hotkey] Ctrl+Alt+D 注册失败（err={err}，多半被别的程序占了），"
+              f"全屏时请用监控台的「召唤桌宠」或先切出全屏", flush=True)
+        return
+    print("[hotkey] Ctrl+Alt+D = 打开监控台（全屏游戏里也有效）", flush=True)
+    msg = wintypes.MSG()
+    while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+            ball = ball_holder.get("ball")
+            if ball is None:
+                continue
+            try:
+                ball.toast(open_console(ball))
+            except Exception as exc:  # noqa: BLE001
+                try:
+                    ball.toast(f"打不开监控台：{exc}")
+                except Exception:  # noqa: BLE001
+                    pass
+
+
+def _start_hotkey(ball_holder: dict) -> None:
+    threading.Thread(target=_hotkey_loop, args=(ball_holder,),
+                     name="ball-hotkey", daemon=True).start()
+
+
 def open_console(ball) -> str:
     """打开监控台：先聚焦已开的壳 → 没有就起壳 → 最后才退回浏览器。返回一句话说明。"""
     hwnd = _find_shell_window()
@@ -675,6 +718,9 @@ def main(argv: list[str] | None = None) -> int:
         ball.show(saved[0], saved[1])
     else:
         ball.show()
+
+    # 全屏游戏盖住球时，还有一个不依赖窗口可见的入口（连球被"隐藏悬浮球"藏了也能用）
+    _start_hotkey(ball_holder)
 
     # 交付包的四个分层窗口都调了 SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)，
     # 人类看得见、录屏/截图看不见（这也是我一开始以为"球没渲染出来"的原因）。

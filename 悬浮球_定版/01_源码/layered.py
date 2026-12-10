@@ -191,9 +191,48 @@ def dpi_scale() -> float:
     return 1.0
 
 
-def work_area() -> tuple[int, int, int, int]:
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT),
+                ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+
+
+def _monitor_work_area(x: int, y: int) -> tuple[int, int, int, int] | None:
+    """点 (x, y) 所在显示器的物理工作区。
+
+    2026-12-10：`work_area()` 原来只问 SPI_GETWORKAREA（= 主屏），球拖到副屏
+    会被 `_clamp` 夹回主屏。这里按点找显示器，坐标换算与主屏那条保持同一尺度。
+    """
+    try:
+        pt = wt.POINT(int(x), int(y))
+        # MONITOR_DEFAULTTONEAREST：点在任何屏幕之外也返回最近的那块
+        hmon = user32.MonitorFromPoint(pt, 2)
+        if not hmon:
+            return None
+        mi = _MONITORINFO()
+        mi.cbSize = ctypes.sizeof(_MONITORINFO)
+        if not user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            return None
+        r = mi.rcWork
+        if r.right <= r.left or r.bottom <= r.top:
+            return None
+        k = dpi_scale()
+        return (int(r.left * k), int(r.top * k), int(r.right * k), int(r.bottom * k))
+    except Exception:
+        return None
+
+
+def work_area(at: tuple[int, int] | None = None) -> tuple[int, int, int, int]:
+    """工作区 (左, 上, 右, 下)。
+
+    `at` 给了就取"这个点所在显示器"的工作区（副屏也能放球）；不给仍按主屏，
+    与原来的 SPI_GETWORKAREA 行为一致。
+    """
     if WORK_OVERRIDE is not None:
         return WORK_OVERRIDE
+    if at is not None:
+        got = _monitor_work_area(int(at[0]), int(at[1]))
+        if got is not None:
+            return got
     r = wt.RECT()
     user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0)  # SPI_GETWORKAREA
     if r.right <= r.left or r.bottom <= r.top:
