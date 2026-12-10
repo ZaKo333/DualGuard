@@ -17,6 +17,13 @@
 
 from __future__ import annotations
 
+GATE_MESSAGE = {
+    "not_in_meeting": "当前不在会议里，未开始监听",
+    "unknown_allowed": "未识别到会议，按放行处理（一直在听）",
+    "off": "门控已关闭：一直在听",
+    "in_meeting": "在会议里，正在监听",
+}
+
 import argparse
 import atexit
 import os
@@ -334,6 +341,33 @@ class MicCue(QWidget):
 
         def on_block(_n: int, _t: float, lvl: float) -> None:
             self._q.put(("level", lvl))
+
+            # 门控态心跳（12-10 坑 A）：门控拦住时不产生任何事件，外面只能看到
+            # "还没听到声音"，分不清是没在听还是没声音。状态变化立刻推一条，
+            # 之后每 10 秒补一次，让 /api/pet/state 一直是新鲜的。
+            gate_now = self._gate_value()
+            if gate_now != getattr(self, "_gate_last", None) or (
+                gate_now != "in_meeting"
+                and time.monotonic() - getattr(self, "_gate_pub_at", 0.0) >= 10.0
+            ):
+                self._gate_last = gate_now
+                self._gate_pub_at = time.monotonic()
+                if gate_now != "in_meeting":
+                    d = {"status": "idle", "message": GATE_MESSAGE.get(gate_now, ""),
+                         "message_level": "info", "gate": gate_now,
+                         "evidence": {"gate": {"value": gate_now}}, "ts": time.time()}
+                    try:
+                        self._enrich(d)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    pub = getattr(self, "_pub", None)
+                    # 门控心跳**不看 --quiet**：quiet 只是"别让换源事件顶掉告警"，
+                    # 而门控态是唯一能把"没在听"告诉页面的通道，静默了就没人知道了。
+                    if pub is not None:
+                        try:
+                            pub.publish(d)
+                        except Exception:  # noqa: BLE001 推不出去不影响采集
+                            pass
             # device_name 只有 stream() 打开设备后才有；留着给事件里的 audio_device 用
             got = getattr(vad, "device_name", "")
             if got:
@@ -514,6 +548,31 @@ class MicCue(QWidget):
             "source": str(getattr(cur, "source", "") or ""),
         }
 
+
+    def _gate_value(self) -> str:
+        """门控四态（给页面看"到底有没有在听"）。
+
+        - off：`--no-meeting-gate`，一直在听；
+        - in_meeting：在会议里，正常听；
+        - not_in_meeting：门控拦住，**没在听**（这是页面必须显眼提示的那种）；
+        - unknown_allowed：只认不出会议（进程没认出、回环里有人声），按放行处理。
+        """
+        if not self._meeting_only:
+            return "off"
+        w = getattr(self, "_watcher", None)
+        if w is None:
+            return "off"
+        try:
+            from server.core.meeting_watch import counts_as_meeting
+
+            cur = w.current()
+            allow_unknown = os.getenv("SHENYING_GATE_UNKNOWN_MEETING", "") == "1"
+            if counts_as_meeting(cur, allow_unknown=allow_unknown):
+                return "in_meeting" if getattr(cur, "active", False) else "unknown_allowed"
+            return "not_in_meeting"
+        except Exception:  # noqa: BLE001 读不到就当放行，和 in_meeting() 一致
+            return "unknown_allowed"
+
     def _enrich(self, d: dict) -> dict:
         """给事件补上"每次都该有"的四个字段：meeting / silent / audio_source / audio_device。
 
@@ -535,6 +594,7 @@ class MicCue(QWidget):
             d["silent"] = is_silent(str(d.get("message_level") or ""), self._level_filter)
         except Exception:  # noqa: BLE001
             d["silent"] = False
+        d["gate"] = self._gate_value()
         return d
 
     def _on_event(self, ev) -> None:
