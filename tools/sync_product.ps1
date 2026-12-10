@@ -10,7 +10,7 @@
     默认 **只预演不落盘**（robocopy /L），确认无误再加 -Apply。
 
 .PARAMETER Destination
-    产品包目录，默认 D:\设置\项目\DualGuard-产品
+    产品包目录，默认 D:\设置\项目\DualGuard（2026-12-10 由 DualGuard-产品 改名而来）
 
 .PARAMETER Apply
     真正执行。不加就是 dry-run，只打印"会拷哪些、会删哪些"。
@@ -22,7 +22,7 @@
 [CmdletBinding()]
 param(
     [string]$Source,
-    [string]$Destination = 'D:\设置\项目\DualGuard-产品',
+    [string]$Destination = 'D:\设置\项目\DualGuard',
     [switch]$Apply
 )
 
@@ -54,6 +54,8 @@ $excludeDirs = @(
     '前端整合V3\node_modules'
     '前端整合V3\desktop-pet'            # 548.9MB，11-23 起停用（36 号文档），全仓无代码引用
     '前端整合V3\ui-shell\dist'          # 267.9MB，12-07 打的包 resources\app 没有 web\，跑起来白屏
+    '前端整合V3\web\_archive'           # 9 文件/0.8MB 前端旧稿；壳里 copy-web.js 也跳过它，进包只会让读者以为还有效
+    '素材与源码\out'                     # 520 文件/26MB 运行日志与临时导出（上面那条 'out' 只匹配仓库根下的 out）
 )
 
 # 这些文件不进产品包
@@ -124,10 +126,13 @@ if (Test-Path $stale) {
     Write-Host "[收尾] 产品包里没有 dist\ShenYingGuard（正常）"
 }
 
-# 同样道理：这两块在新排除表里，但产品包里已有的不会自己消失。
+# 同样道理：这四块在新排除表里，但产品包里已有的不会自己消失（robocopy /XD 只跳过不删）。
 #   desktop-pet      548.9 MB —— 36 号文档写明 11-23 已停用（改用 悬浮球_定版），全仓无代码引用
 #   ui-shell\dist    267.9 MB —— 12-07 打的 Electron 包，resources\app 里没有 web\，跑起来是白屏
-foreach ($rel in @('前端整合V3\desktop-pet', '前端整合V3\ui-shell\dist')) {
+#   web\_archive     0.8 MB   —— 前端旧稿，进包会让读者以为还有效
+#   素材与源码\out    26 MB    —— 运行日志与临时导出
+foreach ($rel in @('前端整合V3\desktop-pet', '前端整合V3\ui-shell\dist',
+                   '前端整合V3\web\_archive', '素材与源码\out')) {
     $path = Join-Path $Destination $rel
     if (Test-Path $path) {
         $mb = [math]::Round((Get-ChildItem $path -Recurse -File -Force -ErrorAction SilentlyContinue |

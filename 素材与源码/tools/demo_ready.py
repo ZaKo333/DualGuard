@@ -259,6 +259,25 @@ def window_titles() -> list[str]:
     return out.splitlines()
 
 
+def _scan_ball_pid() -> int | None:
+    """按命令行找真正在跑的球进程（out\\ball.pid 在"换进程重启"后会指向老 pid）。"""
+    try:
+        import subprocess
+
+        ps = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+              "Where-Object { $_.CommandLine -like '*ball_state_host*' } | "
+              "Select-Object -First 1 -ExpandProperty ProcessId")
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                           capture_output=True, text=True, timeout=25,
+                           encoding="utf-8", errors="replace")
+        txt = (r.stdout or "").strip().splitlines()
+        if txt and txt[0].strip().isdigit():
+            return int(txt[0].strip())
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def check_windows() -> None:
     lines = window_titles()
     joined = "\n".join(lines).lower()
@@ -282,13 +301,22 @@ def check_windows() -> None:
             ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
             ctypes.windll.kernel32.CloseHandle(h)
             alive = code.value == 259
+    ball_note = f"pid={ball_pid} alive={alive}" if ball_pid else "没有 pid 记账"
+    if not alive:
+        # 2026-12-10 实测：改球径会"换进程重启"（ball_state_host._restart_with_scale），
+        # 宿主的 out\ball.pid 记的还是老 pid，于是这里误报"球没在"。
+        # 记账不可信，就退回按命令行扫进程——真在跑的那颗球会把 DGBall 画出来。
+        real = _scan_ball_pid()
+        if real:
+            ball_note = f"pid={real}（pid 记账里是 {ball_pid}，已按进程纠正）"
+            alive = True
     hint = "幕1/幕4 都要看这个窗口"
     if not has_shell and os.environ.get("ELECTRON_RUN_AS_NODE"):
         # 从这个环境里手动起壳会当场 TypeError: Cannot read properties of undefined (reading 'commandLine')
         hint = ("这台终端带着 ELECTRON_RUN_AS_NODE=1：先 set ELECTRON_RUN_AS_NODE= 再起壳，"
                 "或者直接双击 DualGuard.exe（启动器里已 pop）")
     add(PASS if has_shell else FAIL, "监控台窗口", "electron 在跑" if has_shell else "没有 electron", hint)
-    add(PASS if alive else WARN, "悬浮球进程", f"pid={ball_pid} alive={alive}" if ball_pid else "没有 pid 记账",
+    add(PASS if alive else WARN, "悬浮球进程", ball_note,
         "球要在画面里；藏起来了就点一次「召唤桌宠」")
 
 
