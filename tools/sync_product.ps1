@@ -132,7 +132,7 @@ if (Test-Path $stale) {
 #   web\_archive     0.8 MB   —— 前端旧稿，进包会让读者以为还有效
 #   素材与源码\out    26 MB    —— 运行日志与临时导出
 foreach ($rel in @('前端整合V3\desktop-pet', '前端整合V3\ui-shell\dist',
-                   '前端整合V3\web\_archive', '素材与源码\out')) {
+                   '前端整合V3\web\_archive', '素材与源码\out', '素材与源码\build')) {
     $path = Join-Path $Destination $rel
     if (Test-Path $path) {
         $mb = [math]::Round((Get-ChildItem $path -Recurse -File -Force -ErrorAction SilentlyContinue |
