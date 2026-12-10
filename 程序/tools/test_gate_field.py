@@ -58,13 +58,15 @@ check("《_enrich》收尾注入 gate", 'd["gate"] = self._gate_value()' in MIC)
 _enrich = MIC.split("def _enrich(self", 1)[-1].split("\n    def ", 1)[0]
 check("注入位置在 _enrich 里", 'd["gate"]' in _enrich)
 
-print("四、门控态心跳：变化即推 + 每 10 秒补一次，且不覆盖在会议里的正常事件")
+print("四、门控态心跳：变化即推 + 周期补发（12-10 改成无条件周期，不再只挂在 on_block）")
 check("有心跳计时", "_gate_pub_at" in MIC)
-check("有 10 秒补发", ">= 10.0" in MIC)
-check("不往在会议里的状态上盖心跳", 'gate_now != "in_meeting"' in MIC)
+check("有 10 秒补发", "10.0" in MIC)
+check("有心跳循环线程", "def _beat_loop" in MIC and "_beat_loop" in MIC.split("threading.Thread", 1)[-1])
+check("on_block 里也走同一条心跳", "self._beat_once(force=True)" in MIC)
+check("告警期内不抢镜", "_last_alert_at" in MIC and "< 8.0" in MIC)
 check("心跳事件里带 gate", '"gate": gate_now' in MIC)
 check("心跳事件走 _enrich（否则丢 meeting/audio_source）",
-      "self._enrich(d)" in MIC.split("gate_now = self._gate_value()", 1)[1][:1200])
+      "self._enrich(d)" in MIC.split("def _beat_once", 1)[-1][:1200])
 
 print("五、hub 侧不改也能透传")
 check("hub 是整字典透传（gate 不会被吃掉）", "out = dict(self._latest)" in HUB)

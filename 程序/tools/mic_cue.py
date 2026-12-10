@@ -171,6 +171,8 @@ class MicCue(QWidget):
         self._settings_seen: dict | None = None
         self._restart_stream = threading.Event()  # VAD 概率改了 → 让 stream() 退出重开
         threading.Thread(target=self._watch_settings, daemon=True).start()
+        # 周期心跳：安静开会时也要有 meeting/gate 可读（见 _beat_once）
+        threading.Thread(target=self._beat_loop, daemon=True).start()
         self._q: queue.Queue = queue.Queue()
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
@@ -342,35 +344,11 @@ class MicCue(QWidget):
         def on_block(_n: int, _t: float, lvl: float) -> None:
             self._q.put(("level", lvl))
 
-            # 门控态心跳（12-10 坑 A）：门控拦住时不产生任何事件，外面只能看到
-            # "还没听到声音"，分不清是没在听还是没声音。状态变化立刻推一条，
-            # 之后每 10 秒补一次，让 /api/pet/state 一直是新鲜的。
-            gate_now = self._gate_value()
-            if gate_now != getattr(self, "_gate_last", None) or (
-                gate_now != "in_meeting"
-                and time.monotonic() - getattr(self, "_gate_pub_at", 0.0) >= 10.0
-            ):
-                self._gate_last = gate_now
-                self._gate_pub_at = time.monotonic()
-                # 任何门控态都推（12-10 修）：原来 in_meeting 跳过，进会后
-                # /api/pet/state 就永远停在初始快照，页面显示"会议状态未上报"，
-                # 看着像桌宠没连上。心跳带上 meeting 字段，静音也有话说。
-                d = {"status": "idle" if gate_now != "in_meeting" else "listening",
-                     "message": GATE_MESSAGE.get(gate_now, ""),
-                     "message_level": "info", "gate": gate_now,
-                     "evidence": {"gate": {"value": gate_now}}, "ts": time.time()}
-                try:
-                    self._enrich(d)
-                except Exception:  # noqa: BLE001
-                    pass
-                pub = getattr(self, "_pub", None)
-                # 门控心跳**不看 --quiet**：quiet 只是"别让换源事件顶掉告警"，
-                # 而门控态是唯一能把"在不在听"告诉页面的通道，静默了就没人知道了。
-                if pub is not None:
-                    try:
-                        pub.publish(d)
-                    except Exception:  # noqa: BLE001 推不出去不影响采集
-                        pass
+            # 门控态心跳：状态一变立刻推一条（"在不在听"必须有话说）。
+            # 12-10 二次修：原来只有门控**拦住**时才走到这里，在会议里安静听的时候
+            # 一个事件都不发，页面就一直显示"会议状态未上报"。现在周期心跳在
+            # `_beat_loop` 里无条件跑，这里只负责"变化立刻推"。
+            self._beat_once(force=True)
             # device_name 只有 stream() 打开设备后才有；留着给事件里的 audio_device 用
             got = getattr(vad, "device_name", "")
             if got:
@@ -552,6 +530,46 @@ class MicCue(QWidget):
         }
 
 
+    # ---- 门控心跳（12-10 21:3x）------------------------------------
+    # 为什么要周期发：/api/pet/state 是"最后一帧事件"的快照，没事件就是旧数据。
+    # 页面靠 meeting / gate 判断"桌宠到底连上没有、在不在听"，只靠告警和换源事件
+    # 撑不起来——安静开会时一整天都不会有一条。
+    def _beat_once(self, force: bool = False) -> None:
+        gate_now = self._gate_value()
+        now = time.monotonic()
+        changed = gate_now != getattr(self, "_gate_last", None)
+        if not force and not changed and now - getattr(self, "_gate_pub_at", 0.0) < 10.0:
+            return
+        # 告警刚发过就别抢镜：球的红/黄有 keep 窗口，被一条 info 心跳顶掉会像"没报"
+        if now - getattr(self, "_last_alert_at", 0.0) < 8.0:
+            return
+        self._gate_last = gate_now
+        self._gate_pub_at = now
+        d = {"status": "idle" if gate_now != "in_meeting" else "listening",
+             "message": GATE_MESSAGE.get(gate_now, ""),
+             "message_level": "info", "gate": gate_now,
+             "evidence": {"gate": {"value": gate_now}}, "ts": time.time()}
+        try:
+            self._enrich(d)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[dbg] _enrich 失败 {exc!r}", flush=True)
+        pub = getattr(self, "_pub", None)
+        # 心跳**不看 --quiet**：quiet 只是"别让换源事件顶掉告警"，
+        # 而门控态是唯一能把"在不在听"告诉页面的通道。
+        if pub is not None:
+            try:
+                pub.publish(d)
+            except Exception as exc:  # noqa: BLE001 推不出去不影响采集
+                print(f"[dbg] 心跳 publish 异常 {exc!r}", flush=True)
+
+    def _beat_loop(self) -> None:
+        while True:
+            time.sleep(5.0)
+            try:
+                self._beat_once()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[dbg] 心跳循环异常 {exc!r}", flush=True)
+
     def _gate_value(self) -> str:
         """门控四态（给页面看"到底有没有在听"）。
 
@@ -611,6 +629,10 @@ class MicCue(QWidget):
         color = {"danger": "#e0575b", "warn": "#e6c34a"}.get(d.get("message_level", ""), "#8b96a5")
         self.verdict.setText(f"语音鉴真：{head}{d.get('message', '')}{tail}")
         self.verdict.setStyleSheet(f"color:{color}")
+        # 告警/警告留个时间戳，周期心跳据此避让（见 _beat_once）
+        if str(d.get("status") or "") in ("alert", "danger") or \
+                str(d.get("message_level") or "") in ("warn", "danger"):
+            self._last_alert_at = time.monotonic()
         if self._pub is not None:
             # 非阻塞：HTTP 走后台线程，慢也只丢旧事件，不卡电平条
             self._pub.publish(d)
