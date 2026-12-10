@@ -1,0 +1,35 @@
+# 随包运行环境（运行环境\python311）装了什么 —— 重建时照这份装
+# 生成时间 2026-12-10，Python 3.11.18（conda create -p 运行环境\python311 python=3.11）
+# 装法（清华源，国内直连 pypi.org 会超时）：
+#   运行环境\python311\python.exe -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r 程序\requirements-bundle.txt
+#
+# 用途分工：
+#   桌宠 mic_cue.py       → PySide6 / soundcard / numpy / onnxruntime / sherpa-onnx / fastapi(链路依赖)
+#   悬浮球 ball_state_host.py → Pillow / numpy
+#   采集口 capture_host.py     → opencv-python-headless / numpy
+#   上游 rh-ai-detector        → flask / onnxruntime / av / waitress / numpy / opencv
+#
+# 注意：
+#   1) cv2 必须 <5（5.x 会破坏 YuNet 的人脸检测），这里钉 4.14.0.94。
+#   2) fastapi / uvicorn / websockets / pydantic / python-multipart 不是服务端要用的
+#      （服务端是 PyInstaller 冻结的 exe），而是 程序\server\core\pet_listener.py 这条
+#      链路 import 到了。缺 fastapi 时桌宠日志只会打一句「语音鉴真：接入失败」，
+#      然后**再也不推事件**，页面表现为「会议状态未上报 / 当前状态 —」。
+#   3) torch 故意不装（4.2GB，仅在训练侧用）。
+
+av==18.1.1
+fastapi==0.166.0
+Flask==3.1.3
+numpy==2.4.6
+onnxruntime==1.32.0
+opencv-python-headless==4.14.0.94
+pillow==13.0.0
+pydantic==2.14.4
+python-multipart==0.0.34
+PySide6-Essentials==6.12.1
+PyYAML==6.0.4
+sherpa-onnx==2.0.4
+SoundCard==0.4.6
+uvicorn==0.56.0
+waitress==3.0.2
+websockets==17.4

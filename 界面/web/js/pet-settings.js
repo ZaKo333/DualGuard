@@ -25,7 +25,10 @@
     try { return JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch (e) { return {}; }
   }
   function base() {
-    var s = (cfg().svc || 'http://127.0.0.1:8000').trim().replace(/\/+$/, '');
+    // svc 里可能混进 query/hash（旧版本把 location.href 写进去了），
+    // 直接拼路径会变成 ...:8000/?bg=desktop/api/pet/xxx → 405。这里只留 origin。
+    var s = String(cfg().svc || '').trim().split('#')[0].split('?')[0];
+    s = s.replace(/\/+$/, '');
     return s || 'http://127.0.0.1:8000';
   }
   function token() { return (cfg().token || 'dev-token'); }
@@ -252,7 +255,13 @@
   function renderMain() {
     var d = S.draft || DEFAULTS;
     var st = S.state;
-    var statusTxt = st ? (STATUS_CN[st.status] || st.status) : '—';
+    // 没读到状态时把原因写在脸上：原来只显示「—」，看起来像桌宠没连上，
+    // 实际可能是 401（token 不对）或服务端没起，两种处理完全不同。
+    var statusTxt = st
+      ? (STATUS_CN[st.status] || st.status)
+      : (S.stateState === 'error'
+        ? '读取失败' + (S.stateMsg ? '（' + S.stateMsg + '）' : '')
+        : (S.stateState === 'loading' ? '读取中' : '—'));
     var live = S.health && S.health.ok;
     var listenTxt = d.listen_enabled ? '开' : '暂停';
     var ageTxt = st && st.age_s != null ? st.age_s + ' 秒前' : (st && st.stale ? '无新事件' : '—');
@@ -471,9 +480,12 @@
   }
   function loadState() {
     return req('GET', '/api/pet/state', undefined, true).then(function (r) {
-      if (r.ok && r.data) { S.state = r.data; S.stateState = 'live'; }
-      else { S.stateState = 'error'; }
-    }).catch(function () { S.stateState = 'error'; });
+      if (r.ok && r.data) { S.state = r.data; S.stateState = 'live'; S.stateMsg = ''; }
+      else { S.stateState = 'error'; S.stateMsg = r.status ? 'HTTP ' + r.status : '返回空'; }
+    }).catch(function (e) {
+      S.stateState = 'error';
+      S.stateMsg = (e && e.message) ? ('网络错误 ' + e.message) : '网络错误';
+    });
   }
   function loadHist() {
     return req('GET', '/api/pet/history?n=8', undefined, true).then(function (r) {

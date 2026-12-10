@@ -26,7 +26,7 @@
     try {
       var q = new URLSearchParams(location.search).get('api');
       if (!q) return;
-      var url = String(q).trim().replace(/\/+$/, '');
+      var url = String(q).trim().split('#')[0].split('?')[0].replace(/\/+$/, '');
       if (!/^https?:\/\//i.test(url)) return;
       var c = cfg();
       if (String(c.svc || '').trim() !== url) { c.svc = url; saveCfg(c); }
