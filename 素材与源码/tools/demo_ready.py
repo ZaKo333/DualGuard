@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import socket
 import sys
 import urllib.error
@@ -294,6 +295,51 @@ def check_windows() -> None:
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
+def check_upstream_link() -> None:
+    """上游套件在仓库外那条 junction 上，断了/换 key 都是静默失效。
+
+    2026-12-09 两次实测：① 项目目录改名后 `C:\\rh-suite2` 变死链，上游起不来，
+    只报一句「上游代码不存在」；② 手工起 `app.py` 没带 `RHAI_API_KEY` 时上游会
+    自己 `secrets.token_hex(32)` 生成一把新 key 写进 `.env`，我们的请求全部 403，
+    界面上表现成「复核一直没结论」，跟算法不认几乎分不开。
+    """
+    link = Path(r"C:\rh-suite2")
+    app = link / "rh-ai-detector" / "app.py"
+    if app.is_file():
+        add(PASS, "上游套件链接", "C:\\rh-suite2 OK", "")
+    else:
+        add(FAIL, "上游套件链接", "C:\\rh-suite2 走不通", "跑 tools\\launch_all.py 会自动重建链接")
+        return
+    key_secret = _bat_value(SRC / "secrets.bat", "SHENYING_RECHECK_KEY")
+    key_env = _dotenv_value(link / "rh-ai-detector" / ".env", "RHAI_API_KEY")
+    if not key_env:
+        add(FAIL, "上游 key", ".env 里没有 RHAI_API_KEY", "上游不接受任何请求")
+        return
+    if key_secret and key_env != key_secret:
+        add(FAIL, "上游 key", f".env {len(key_env)} 位 ≠ secrets.bat {len(key_secret)} 位",
+            "被自动生成覆盖了：把 secrets.bat 的 SHENYING_RECHECK_KEY 写回 .env，再重启上游")
+        return
+    add(PASS, "上游 key", f"一致（{len(key_env)} 位）", "")
+
+
+def _bat_value(path: Path, name: str) -> str:
+    try:
+        txt = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    m = re.search(rf"^\s*(?:set\s+)?{name}\s*=\s*\"?([^\"\r\n]+)\"?", txt, re.M | re.I)
+    return (m.group(1) or "").strip() if m else ""
+
+
+def _dotenv_value(path: Path, name: str) -> str:
+    try:
+        txt = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    m = re.search(rf"^\s*{name}\s*=\s*\"?([^\"\r\n]+)\"?", txt, re.M)
+    return (m.group(1) or "").strip() if m else ""
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="演示前 60 秒自检")
     ap.add_argument("--quiet", action="store_true")
@@ -302,6 +348,7 @@ def main(argv: list[str] | None = None) -> int:
 
     check_ports()
     check_backend()
+    check_upstream_link()
     check_pet()
     check_capture_port()
     check_target()

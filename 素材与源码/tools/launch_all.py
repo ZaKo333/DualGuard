@@ -192,6 +192,20 @@ def http_ok(url: str, headers: dict | None = None, timeout: float = 4.0) -> tupl
         return False, f"{type(e).__name__}: {e}"
 
 
+def healthz_axes(url: str, timeout: float = 4.0) -> dict:
+    """读 /healthz 的三条轴状态。拿不到就返回空字典（调用方按"不知道"处理）。"""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return {}
+    return {
+        "recheck": str(d.get("recheck_backend") or ""),
+        "audio": str(d.get("audio_recheck_backend") or ""),
+        "gen": d.get("generated_available"),
+    }
+
+
 def spawn(name: str, cmd: list, cwd: Path, env_extra: dict) -> subprocess.Popen:
     LOGDIR.mkdir(parents=True, exist_ok=True)
     log = open(LOGDIR / f"launcher_{name}.log", "ab", buffering=0)
@@ -295,6 +309,57 @@ def stale_hint(url: str, name: str) -> None:
           f"若最后一次提交晚于这个时间，先停掉再起 —— 跳过不等于版本对")
 
 
+SUITE_REL = ("鉴真模型2", "RealHuman-Detection-Suite-v2.1", "RealHuman-Detection-Suite")
+
+
+def _suite_target() -> Path:
+    """仓库里上游套件的真实位置（目录挪过也能找到）。"""
+    cand = ROOT.joinpath(*SUITE_REL)
+    if (cand / "rh-ai-detector" / "app.py").is_file():
+        return cand
+    base = ROOT / "鉴真模型2"
+    if base.is_dir():
+        for p in base.glob("*/*/rh-ai-detector/app.py"):
+            return p.parent.parent
+    return cand
+
+
+def ensure_suite_link(link: str) -> str:
+    """保证 backend.bat 里的 SUITE（默认 C:\\rh-suite2）能走到真实套件。
+
+    2026-12-09 项目根目录改名后，这条 junction 变成死链：链接本身还在
+    （`lexists` 为真），但一列目录就报「未能找到路径的一部分」，上游起不来，
+    只留下一句「上游代码不存在」。链接是仓库外的绝对路径，git 管不到它，
+    所以每次启动都对一遍、断了就重建 —— 别指望上一个人记得手工修。
+    """
+    if not link:
+        return link
+    exe = Path(link) / "rh-ai-detector" / "app.py"
+    if exe.is_file():
+        return link
+    target = _suite_target()
+    if not (target / "rh-ai-detector" / "app.py").is_file():
+        print(f"[FAIL] 上游套件找不到：{target}（仓库里没有，链接也没指向它）")
+        return link
+    lp = Path(link)
+    if lp.is_dir() and not os.path.islink(lp):
+        print(f"[FAIL] {link} 是个真目录、不是链接，不敢动；请手工处理")
+        return link
+    print(f"[link] {link} 走不通 → 重建链接到 {target}")
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    f"if (Test-Path -LiteralPath '{link}') {{ "
+                    f"Remove-Item -LiteralPath '{link}' -Force -Recurse }}"],
+                   capture_output=True)
+    r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                        f"New-Item -ItemType Junction -Path '{link}' -Target '{target}' | Out-Null"],
+                       capture_output=True, text=True, errors="replace")
+    if not (Path(link) / "rh-ai-detector" / "app.py").is_file():
+        print(f"[FAIL] 重建链接失败：{(r.stderr or r.stdout or '').strip()[:200]}")
+    else:
+        print(f"[link] 好了：{link} -> {target}")
+    return link
+
+
 def start_upstream(c: dict, wait: float) -> subprocess.Popen | None:
     port = int(c.get("PORT_FACE") or 20091)
     if port_listening(port):
@@ -302,7 +367,7 @@ def start_upstream(c: dict, wait: float) -> subprocess.Popen | None:
         stale_hint(f"http://127.0.0.1:{port}/api/health", "上游")
         return None
     py = c.get("PY_RHAI") or ""
-    suite = c.get("SUITE") or ""
+    suite = ensure_suite_link(c.get("SUITE") or "")
     if not py or not Path(py).exists():
         print(f"[FAIL] 上游解释器不存在：{py or '(backend.bat 里没有 PY_RHAI)'}")
         return None
@@ -655,7 +720,11 @@ def check(c: dict) -> int:
             ok = False
     # 模型：缺了不会报错，只会"某一轴静默失效"，所以必须逐个体检。
     # 2026-12-09 实测：藏掉 yunet.onnx 之后 --check 仍然 exit 0，等于没体检。
-    suite = Path(c.get("SUITE") or "")
+    # 上游套件在仓库外那条 junction 上；断了就是「上游代码不存在」，先自愈再体检
+    suite = Path(ensure_suite_link(c.get("SUITE") or ""))
+    link_ok = (suite / "rh-ai-detector" / "app.py").is_file()
+    print(f"{'上游套件链接':19s} : {'OK' if link_ok else 'FAIL'} {suite}")
+    ok = link_ok and ok
     rh_dir = suite / "rh-ai-detector"
     if not (rh_dir / "models").exists():  # 有的机器是套件 zip 原样解开的多一层
         alt = suite / "RealHuman-Detection-Suite-v2.1" / "RealHuman-Detection-Suite" / "rh-ai-detector"
@@ -729,18 +798,33 @@ def main() -> int:
     print("=" * 78)
 
     try:
-        if args.only in (None, "upstream"):
-            p = start_upstream(c, args.timeout)
-            if p:
-                started.append(p)
+        # 顺序不能反：**先 8000，再 20091**（2026-12-09 检查单"坑 7"）。
+        # 反过来起时，服务端的复核/音频两条轴会按"上游不可达"判成未启用，
+        # 日志只写"未启用"、界面一切正常——最贵的那种假绿。
+        # 实测（2026-12-10 11:38）：先起 8000 再起上游，`/healthz` 仍是
+        # `recheck=remote audio=remote`，因为服务端是按需探测、不是启动时一锤定音。
         if args.only in (None, "server"):
             p = start_server(c, args.timeout)
+            if p:
+                started.append(p)
+        if args.only in (None, "upstream"):
+            p = start_upstream(c, args.timeout)
             if p:
                 started.append(p)
 
         if port_listening(ours):
             good, msg = http_ok(f"http://127.0.0.1:{ours}/healthz")
             print(f"[health] :{ours}/healthz -> {'OK' if good else 'FAIL'} {msg}")
+            # 只看"端口通了"不够：复核轴/音频轴被静默关掉时，healthz 里
+            # `recheck_backend` / `audio_recheck_backend` 会变成 off，而界面全绿。
+            axes = healthz_axes(f"http://127.0.0.1:{ours}/healthz")
+            if axes:
+                bad = [k for k in ("recheck", "audio") if axes.get(k) != "remote"]
+                if bad:
+                    print(f"[WARN] 复核轴未接上：{', '.join(f'{k}={axes.get(k)}' for k in bad)}"
+                          f" —— 先确认上游 :{c.get('PORT_FACE')} 在跑，然后重启服务端（8000 只能由 2号 重启）")
+                else:
+                    print(f"[health] 两轴都在：recheck=remote audio=remote gen={axes.get('gen')}")
         else:
             print(f"[FAIL] 服务端没起来，壳会白屏。先看 {LOGDIR}\\launcher_server.log")
 
