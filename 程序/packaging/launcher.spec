@@ -65,7 +65,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    console=True,
+    console=False,   # 双击不再弹黑窗口；输出由 launch_all._console_guard() 接管（--check 会挂到父控制台）
     disable_windowed_traceback=False,
     icon=None,
 )

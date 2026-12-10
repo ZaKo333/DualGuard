@@ -830,7 +830,61 @@ def check(c: dict) -> int:
     return 0 if ok else 1
 
 
+
+def _console_guard(attach: bool = False) -> None:
+    """打包成 GUI 版（console=False）后仍然要有输出：控制台 + 日志双写。
+
+    attach=False（普通启动）：只用日志 —— 千万别 AttachConsole，否则会把启动它的
+    bat/cmd 黑窗口一直占着不关（2026-12-10 晚实测：点了 X 还会留一个终端窗口，
+    看起来就像"窗口反复弹出又关闭"）。
+    attach=True（--check/--help 这类要看输出的）：挂到父控制台，输出直接打在那儿。
+    """
+    import ctypes
+    console = None
+    try:
+        if attach and ctypes.windll.kernel32.AttachConsole(0xFFFFFFFF):  # ATTACH_PARENT_PROCESS
+            console = open("CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1)
+    except Exception:  # noqa: BLE001
+        console = None
+    log = None
+    try:
+        f = ROOT / "out" / "launcher_console.log"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        log = open(f, "a", encoding="utf-8", errors="replace", buffering=1)
+    except Exception:  # noqa: BLE001
+        log = None
+
+    class _Tee:
+        def __init__(self, *streams):
+            self._streams = [x for x in streams if x is not None]
+
+        def write(self, data):
+            for st in self._streams:
+                try:
+                    st.write(data)
+                except Exception:  # noqa: BLE001
+                    pass
+            return len(data)
+
+        def flush(self):
+            for st in self._streams:
+                try:
+                    st.flush()
+                except Exception:  # noqa: BLE001
+                    pass
+
+        def isatty(self):
+            return False
+
+    tee = _Tee(console, log)
+    if tee._streams:
+        sys.stdout = tee
+        sys.stderr = tee
+
+
 def main() -> int:
+    _console_guard(attach=any(a in ('--check', '--help', '-h', '--dry-run', '--version')
+                              for a in sys.argv[1:]))
     # 被重定向到文件时（4号 录屏、演示排障都这么跑）print 默认块缓冲，
     # 日志会一直空着直到进程退出 —— 排查时看不到"卡在哪一步"。
     # 顺带把重定向时的编码钉成 UTF-8：cmd 里 exe 输出是 GBK，用 PowerShell
