@@ -31,8 +31,8 @@ import re
 import socket
 import shutil
 import subprocess
-import sys
 import time
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -956,6 +956,18 @@ def main() -> int:
         if args.only is None and not args.no_shell and not args.no_client:
             shell_proc = start_shell(c, base, hold=False)
 
+        # 采集控制口(:8770)不依赖服务端就能 LISTEN —— 提前拉起来，
+        # 免得首屏先闪一句「采集控制口没开（8770）」再自己变好（12-10 主人反馈）。
+        if args.only is None and not args.no_client:
+            p = start_guarded("capture_host", "采集控制口", start_capture_host, c, api_base)
+            if p:
+                started.append(p)
+
+        # 顺序仍是"先上游、等 LISTEN、再起服务端"，但**不再等两轴就绪**：
+        # 12-10 实测：服务端启动探针在上游没起时会阻塞约 12 秒才绑定端口
+        # （先起服务端反而把首屏拖到 19 秒），而它本身是按需探测 —— 上游起来后
+        # 两轴会自己恢复成 remote（实测 25 秒内）。所以：上游 LISTEN 即可，
+        # 两轴交给下面的轮询等。
         if args.only in (None, "upstream"):
             p = start_upstream(c, args.timeout)
             if p:
@@ -968,11 +980,24 @@ def main() -> int:
                 started.append(p)
 
         if port_listening(ours):
-            good, msg = http_ok(f"http://127.0.0.1:{ours}/healthz")
+            # 端口通了不等于能应答：exe 起来后还要几秒才 ready，轮询一会儿再判。
+            good = False
+            msg = ""
+            for _ in range(30):
+                good, msg = http_ok(f"http://127.0.0.1:{ours}/healthz")
+                if good:
+                    break
+                time.sleep(1.0)
             print(f"[health] :{ours}/healthz -> {'OK' if good else 'FAIL'} {msg}")
             # 只看"端口通了"不够：复核轴/音频轴被静默关掉时，healthz 里
             # `recheck_backend` / `audio_recheck_backend` 会变成 off，而界面全绿。
-            axes = healthz_axes(f"http://127.0.0.1:{ours}/healthz")
+            # 上游刚起时两轴可能还是 off（按需探测），给它最多 30 秒自己恢复。
+            axes = {}
+            for _ in range(15):
+                axes = healthz_axes(f"http://127.0.0.1:{ours}/healthz")
+                if axes and all(axes.get(k) == "remote" for k in ("recheck", "audio")):
+                    break
+                time.sleep(2.0)
             if axes:
                 bad = [k for k in ("recheck", "audio") if axes.get(k) != "remote"]
                 if bad:
@@ -987,7 +1012,7 @@ def main() -> int:
         # 这两件必须在它之前起好，否则演示时"壳开着但没人听"。
         # 采集控制口要在壳之前起：它才是把画面送进鉴真的那一段，
         # 壳只是给人看的控制台；壳一起来就 hold 住主线程等退出。
-        if args.only in (None, "client") and not args.no_client:
+        if args.only == "client" and not args.no_client:
             if port_listening(ours):
                 p = start_guarded("capture_host", "采集控制口", start_capture_host, c, api_base)
                 if p:
