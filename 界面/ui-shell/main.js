@@ -30,10 +30,13 @@ if (!hadLock) {
 }
 
 // 关掉客户端 = 收拾整套后台（桌宠 / 悬浮球 / 采集口 / 服务端 / 上游）。
-// 只有真正持有实例锁的那个进程才做，避免"第二个实例退出"把服务端带走。
+// 只有"用户真的关了这个窗口"才做：
+//   - 拿不到实例锁的进程（第二个实例）不算；
+//   - 崩溃 / 被强杀 / 启动期异常退出也不算，否则一次意外退出会把正在跑的服务端带走。
 let stoppingBackend = false;
+let userClosed = false;
 function stopBackend() {
-  if (!hadLock || stoppingBackend) return;
+  if (!hadLock || !userClosed || stoppingBackend) return;
   stoppingBackend = true;
   try {
     const { spawn } = require('child_process');
@@ -104,6 +107,8 @@ function createWindow() {
     } catch (e) {}
   };
   win.on('resize', applyShape);
+  // 用户点了 X（或走 win:close）→ 只有这一种情况才允许收尾整套后台
+  win.on('close', () => { userClosed = true; });
   let shapeTimer = null;
   win.on('move', () => { clearTimeout(shapeTimer); shapeTimer = setTimeout(applyShape, 220); });
   win.webContents.on('did-finish-load', applyShape);
