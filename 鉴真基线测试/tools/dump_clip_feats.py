@@ -71,7 +71,7 @@ def ascii_path(src: Path, tag: str) -> str:
 
 def yunet_path() -> str:
     for cand in (V2.parents[1] / "models" / "yunet.onnx",
-                 PROJ / "素材与源码" / "models" / "yunet.onnx"):
+                 PROJ / "程序" / "models" / "yunet.onnx"):
         if cand.exists():
             break
     else:

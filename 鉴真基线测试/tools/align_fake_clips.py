@@ -40,7 +40,7 @@ VID = WS / "鉴真基线测试" / "视频"
 L0_DIR = VID / "L0"
 INBOX = VID / "AI视频" / "AI视频" / "inbox"
 OUT_DIR = WS / "鉴真基线测试" / "结果" / "验收"
-MODEL = WS / "素材与源码" / "models" / "yunet.onnx"
+MODEL = WS / "程序" / "models" / "yunet.onnx"
 
 FPS_L0 = 12.0
 DET_W = 640                 # 检测前把帧缩到这个宽度（脸仍 ~150px，速度快 3 倍）

@@ -45,7 +45,7 @@ PROJ = ROOT.parent
 V2 = ROOT / "视频" / "v2"
 L0_SRC = ROOT / "视频" / "L0"
 F_DIR = ROOT / "视频" / "AI视频" / "AI视频" / "F_换脸换声"
-EMB_DIR = PROJ / "_对话与产物" / "模型" / "embed"
+EMB_DIR = PROJ / "模型资源" / "embed"
 OUT_DIR = ROOT / "结果" / "验收"
 
 ARCFACE = EMB_DIR / "w600k_r50.onnx"
@@ -86,7 +86,7 @@ def face_sess():
 
 
 def detector():
-    for cand in (PROJ / "素材与源码" / "models" / "yunet.onnx",):
+    for cand in (PROJ / "程序" / "models" / "yunet.onnx",):
         if cand.exists():
             return cv2.FaceDetectorYN_create(ascii_path(cand, "yunet"), "", (640, 640), 0.6, 0.3, 5000)
     raise SystemExit("找不到 yunet.onnx")

@@ -36,7 +36,7 @@ WORKSPACE = Path(__file__).resolve().parents[2]
 DEFAULT_INBOX = WORKSPACE / "鉴真基线测试" / "视频" / "AI视频" / "AI视频" / "inbox"
 DEFAULT_OUT = WORKSPACE / "鉴真基线测试" / "结果" / "验收"
 DEFAULT_L0 = WORKSPACE / "鉴真基线测试" / "视频" / "L0"
-YUNET = WORKSPACE / "素材与源码" / "models" / "yunet.onnx"
+YUNET = WORKSPACE / "程序" / "models" / "yunet.onnx"
 FFMPEG_CANDIDATES = [
     r"C:\Program Files\Topaz Labs LLC\Topaz Video AI\ffmpeg.exe",
     r"E:\WORK\工具\zip\ffmpeg\bin\ffmpeg.exe",

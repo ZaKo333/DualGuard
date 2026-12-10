@@ -81,8 +81,8 @@ RAW_MAX_SIDE = 1200       # raw 变体的上限：再大 PNG 会超请求体，�
 VOICE_WINDOW_S = 4.04     # 与 rh-ai-detector 的 voice 切窗一致
 
 ROOT = Path(__file__).resolve().parents[2]
-YU_NET = ROOT / "素材与源码" / "models" / "yunet.onnx"
-SERVER_YAML = ROOT / "素材与源码" / "configs" / "server.yaml"
+YU_NET = ROOT / "程序" / "models" / "yunet.onnx"
+SERVER_YAML = ROOT / "程序" / "configs" / "server.yaml"
 DEFAULT_OUT = ROOT / "鉴真基线测试" / "结果" / "raw"
 
 
@@ -251,7 +251,7 @@ class GradeProbe:
     def __init__(self) -> None:
         self.fn = None
         try:
-            sys.path.insert(0, str(ROOT / "素材与源码"))
+            sys.path.insert(0, str(ROOT / "程序"))
             from server.core.degradation import estimate  # type: ignore
             self.fn = estimate
         except Exception as e:  # noqa: BLE001

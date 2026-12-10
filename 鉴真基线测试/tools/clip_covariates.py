@@ -33,7 +33,7 @@ import numpy as np
 WS = pathlib.Path(__file__).resolve().parents[2]
 INBOX = WS / "鉴真基线测试" / "视频" / "AI视频" / "AI视频" / "inbox"
 OUT_DIR = WS / "鉴真基线测试" / "结果" / "验收"
-MODEL = WS / "素材与源码" / "models" / "yunet.onnx"
+MODEL = WS / "程序" / "models" / "yunet.onnx"
 FFMPEG = r"C:\Program Files\Topaz Labs LLC\Topaz Video AI\ffmpeg.exe"
 DET_W = 640
 
