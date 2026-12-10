@@ -1198,7 +1198,10 @@ function bannerDefs() {
       actions: [{ label: '重试', action: 'refresh' }],
     });
   }
-  if (!S.modelInfo && !cfg.demo && S.health?.ok) {
+  // 冷启动那 8~10 秒里窗口比服务端早出来，model-info 必然拿不到；
+  // 这段时间不该弹提示（2026-12-10 主人反馈「一进来就一条蓝条，重试才消失」）。
+  // 只有服务端已连通、且这条请求连续失败约 20 秒（每 2 秒一次、>10 次）才提示是真问题。
+  if (!S.modelInfo && !cfg.demo && S.health?.ok && (S.modelRetry || 0) > 10) {
     list.push({
       key: 'model-missing',
       kind: 'info',
