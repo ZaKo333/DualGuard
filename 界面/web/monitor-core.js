@@ -532,11 +532,12 @@ async function refreshModelInfo(force = false) {
     S.modelErr = err.message;
     // 冷启动自愈：服务端比窗口晚几秒就绪时，别一直挂着「未加载」。
     // 每 2 秒重试一次，最多 30 次（约 1 分钟），成功后自动清横幅。
+    // 不设次数上限：冷启动、服务重启、端口换号都能自己长回来。
+    // 前 10 次（约 20 秒）每 2 秒一次，之后退到 5 秒一次，直到成功为止。
     S.modelRetry = (S.modelRetry || 0) + 1;
-    if (S.modelRetry <= 30) {
-      clearTimeout(S.modelTimer);
-      S.modelTimer = setTimeout(() => { refreshModelInfo(true); }, 2000);
-    }
+    const wait = S.modelRetry <= 10 ? 2000 : 5000;
+    clearTimeout(S.modelTimer);
+    S.modelTimer = setTimeout(() => { refreshModelInfo(true); }, wait);
   }
   if (!S.modelErr) {
     S.modelRetry = 0;
@@ -818,6 +819,8 @@ function handleWsText(text) {
   if (!msg || typeof msg !== 'object') return;
   switch (msg.type) {
     case 'hello':
+    // 实时流一连上就补取一次模型参数：断线期间服务端可能才起来（2026-12-10）。
+    if (!S.modelInfo) { try { refreshModelInfo(true); } catch { /* ignore */ } }
       S.ws.protocol = msg.protocol || S.ws.protocol;
       S.ws.hello = msg;
       S.serverDemo = !!msg.demo;
