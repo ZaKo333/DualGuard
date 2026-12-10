@@ -320,6 +320,10 @@ def bootstrap() -> int:
             continue
         if conda:
             py = ensure_conda_env(conda, name)
+            if not py and base:
+                # conda 被渠道条款/网络/权限挡住时别判死：base 的 python 建个 venv 也能跑。
+                say(WARN, f"conda 建不出 {name}，改用 venv 兜底（base python: {base}）")
+                py = ensure_venv(base, name)
         elif base:
             py = ensure_venv(base, name)
         else:
