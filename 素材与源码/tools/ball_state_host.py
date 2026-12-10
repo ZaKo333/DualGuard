@@ -64,6 +64,9 @@ SHELL_TITLE_HINTS = ("DualGuard", "声影鉴真", "底层", "ShenYingGuard")
 # （两者 exe 同名、标题都带"声影鉴真"，只能靠窗口类区分：Electron 是 Chrome_WidgetWin_1）。
 SHELL_PROCESS_NAMES = ("electron.exe", "shenyingguard.exe", "shenyingpet.exe")
 SHELL_WINDOW_CLASSES = ("Chrome_WidgetWin_1", "Electron")
+# 交付包菜单 id → 本宿主的分支名。2026-12-10：「打开监控台」在 ball_ui 里叫 "monitor"，
+# 宿主只认 "open"，点下去静默无反应。别名表在模块级，tools\test_ball_menu.py 会盯住它。
+MENU_ALIASES = {"monitor": "open"}
 # (exe, 额外参数, 工作目录)
 # 优先用开发态 `electron .`：它读的是 ui-shell\web 里的**当前**页面，
 # 而 `dist\ShenYingGuard-win32-x64` 是 12-07 打的包，里面的 resources\app 只有
@@ -202,6 +205,16 @@ def _focus_window(hwnd: int) -> bool:
         return bool(user32.GetForegroundWindow() == hwnd)
     except Exception:
         return False
+
+
+def _canon_action(aid: str) -> str:
+    """把交付包菜单里的 id 映射成本宿主的分支名。
+
+    交付包 `悬浮球_定版\01_源码\ball_ui.py:327` 给「打开监控台」这项的 id 是 "monitor"，
+    而宿主历史分支写的是 "open" → 点下去落到 if/elif 链外，静默什么都不做
+    （2026-12-10 主人报"没反应"）。别名表放模块级，`tools\test_ball_menu.py` 才测得到。
+    """
+    return MENU_ALIASES.get(aid, aid)
 
 
 def open_console(ball) -> str:
@@ -624,6 +637,7 @@ def main(argv: list[str] | None = None) -> int:
         ball = ball_holder.get("ball")
         if ball is None:
             return
+        aid = _canon_action(aid)
         if aid == "hide":
             # 交付包的菜单只有"隐藏"，没有"显示"入口：藏了之后球就没有任何可点的东西，
             # 只能靠外部事件召回。记下位置与标记，等下一次事件或召唤把它捞回来。
@@ -639,11 +653,12 @@ def main(argv: list[str] | None = None) -> int:
             ball.set_source(new)
             ball.toast("来源：" + ("摄像头" if new == "camera" else "屏幕共享"))
         elif aid == "open":
-            # 先聚焦已开的监控台壳；没有才起壳。打包后没有 8011，别再往浏览器里塞死地址。
             try:
                 ball.toast(open_console(ball))
             except Exception as exc:
                 ball.toast(f"打不开监控台：{exc}")
+        else:
+            ball.toast(f"未处理的菜单：{aid}")
 
     ball = ball_ui.BallUI(
         ball_scale,
