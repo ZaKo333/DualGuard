@@ -1,23 +1,39 @@
 @echo off
-rem  DualGuard - health check only, starts nothing. ASCII only.
+rem  DualGuard - environment self check (starts nothing). ASCII only.
+rem  2026-12-10: merged the old separate "env self check" launcher into this one.
+rem    1) DualGuard.exe --check -> stack / models / devices / healthz
+rem    2) check_env.py          -> python packages (numpy / cv2 / onnxruntime ...)
 chcp 936 >nul
 title DualGuard - check
 setlocal
 cd /d "%~dp0"
+set "RC=0"
 
 if exist "%~dp0DualGuard.exe" (
   "%~dp0DualGuard.exe" --check
-  echo.
-  pause
-  exit /b 0
+  if errorlevel 1 set "RC=1"
+) else (
+  echo [WARN] DualGuard.exe not found next to this file.
 )
 
-set "ENVS=%USERPROFILE%\.conda\envs"
-if not exist "%ENVS%" set "ENVS=%USERPROFILE%\miniconda3\envs"
-if exist "%ENVS%\shenying\python.exe" (
-  "%ENVS%\shenying\python.exe" "%~dp0install_env.py" --check
-) else (
-  echo [FAIL] no launcher exe and no conda env, run "install environment" first
-)
+set "PYEXE="
+if defined PY_SY if exist "%PY_SY%" set "PYEXE=%PY_SY%"
+if not defined PYEXE if defined PY if exist "%PY%" set "PYEXE=%PY%"
+set "CAND=%USERPROFILE%\.conda\envs\shenying\python.exe"
+if not defined PYEXE if exist "%CAND%" set "PYEXE=%CAND%"
+if not defined PYEXE where python >nul 2>nul && set "PYEXE=python"
+
 echo.
+if defined PYEXE (
+  echo --- python dependency check ---
+  "%PYEXE%" "%~dp0check_env.py"
+  if errorlevel 1 set "RC=1"
+) else (
+  echo [WARN] python not found; skipped dependency check.
+  echo        run the install launcher first.
+)
+
+echo.
+if "%RC%"=="0" (echo ALL OK.) else (echo SOME CHECKS FAILED - see FAIL lines above.)
 pause
+exit /b %RC%

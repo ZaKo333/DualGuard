@@ -92,7 +92,7 @@ REST 端点：`GET /healthz`（免鉴权）、`GET /api/sessions`、`GET /api/mo
 
 `一键启动.bat`：起上游 + 服务端，轮询 8000 就绪（上限 120 秒），再拉起客户端。上游冷启动加载 2.4GB 权重约 60–90 秒。
 
-手工分步：`自检环境.bat` / `启动服务.bat` / `查看状态.bat` / `停止服务.bat`。
+手工分步：`环境自检.bat` / `启动服务.bat` / `查看状态.bat` / `停止服务.bat`。
 
 演示模式（无上游套件时）：`set SHENYING_FACE_BACKEND=plugin` + `set SHENYING_FACE_PLUGIN=server.core.face.mock:analyze`，分数为哈希假值，界面标「演示数据」水印。
 

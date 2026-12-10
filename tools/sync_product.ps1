@@ -57,11 +57,14 @@ $excludeDirs = @(
     '前端整合V3\ui-shell\dist'          # 267.9MB，12-07 打的包 resources\app 没有 web\，跑起来白屏
     '前端整合V3\web\_archive'           # 9 文件/0.8MB 前端旧稿；壳里 copy-web.js 也跳过它，进包只会让读者以为还有效
     '素材与源码\out'                     # 520 文件/26MB 运行日志与临时导出（上面那条 'out' 只匹配仓库根下的 out）
+    '设计与开发文档'          # 2026-12-10：开发文档（54 号剧本、检查单、接口文档…）不进发行版，只留开发树
+    '素材与源码\_对话与产物'   # 2026-12-10：空壳目录（真模型在根下 _对话与产物\模型\asr），进包只会让人以为有东西
+    'y'                      # 2026-12-10：历史遗留空目录
 )
 
 # 这些文件不进产品包
 $excludeFiles = @(
-    '*.log', '*.pid', '_merge.py', 'DualGuard.exe'
+    '*.log', '*.pid', '_merge.py', 'DualGuard.exe', '.gitignore'
 )
 
 if (-not (Test-Path $Source)) { throw "源目录不存在：$Source" }
@@ -127,19 +130,31 @@ if (Test-Path $stale) {
     Write-Host "[收尾] 产品包里没有 dist\ShenYingGuard（正常）"
 }
 
-# 同样道理：这四块在新排除表里，但产品包里已有的不会自己消失（robocopy /XD 只跳过不删）。
+# 同样道理：这些在新排除表里，但产品包里已有的不会自己消失（robocopy /XD 只跳过不删）。
 #   desktop-pet      548.9 MB —— 36 号文档写明 11-23 已停用（改用 悬浮球_定版），全仓无代码引用
 #   ui-shell\dist    267.9 MB —— 12-07 打的 Electron 包，resources\app 里没有 web\，跑起来是白屏
 #   web\_archive     0.8 MB   —— 前端旧稿，进包会让读者以为还有效
 #   素材与源码\out    26 MB    —— 运行日志与临时导出
+#   设计与开发文档    3.9 MB   —— 开发文档不进发行版
+#   素材与源码\_对话与产物 / y / 交付物 —— 空壳、历史遗留、已停用的旧桌宠稿
 foreach ($rel in @('前端整合V3\desktop-pet', '前端整合V3\ui-shell\dist',
-                   '前端整合V3\web\_archive', '素材与源码\out', '素材与源码\build')) {
+                   '前端整合V3\web\_archive', '素材与源码\out', '素材与源码\build',
+                   '设计与开发文档', '素材与源码\_对话与产物', 'y', '交付物')) {
     $path = Join-Path $Destination $rel
     if (Test-Path $path) {
         $mb = [math]::Round((Get-ChildItem $path -Recurse -File -Force -ErrorAction SilentlyContinue |
                              Measure-Object Length -Sum).Sum / 1MB, 1)
         Remove-Item $path -Recurse -Force
         Write-Host ("[收尾] 已删产品包里的 {0}（{1} MB）" -f $rel, $mb)
+    }
+}
+
+# 文件级的排除项同理：/XF 只跳过，包里的旧副本要显式删掉
+foreach ($rel in @('.gitignore', '_merge.py')) {
+    $path = Join-Path $Destination $rel
+    if (Test-Path $path) {
+        Remove-Item $path -Force
+        Write-Host ("[收尾] 已删产品包里的文件 {0}" -f $rel)
     }
 }
 
