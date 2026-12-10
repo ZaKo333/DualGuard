@@ -434,7 +434,7 @@ class Session:
             "[startup] generated 分段阈值: "
             + (", ".join(f"补丁>={lo}px→{thr:+.2f}" for lo, thr in self._gen_thr_bands)
                or f"无（单阈值 {float(generated_head.THR):+.2f}）")
-            + f"；闸门 patch_px>={self._gen_min_patch}px 且 lap_var>={self._gen_min_lap:g}",
+            + f"；闸门补丁>={self._gen_min_patch}px 且 lap_var(native)>={self._gen_min_lap:g}",
             flush=True,
         )
         # 人脸后端若是"复核器档"，把本会话的复核器绑上去（窗口是会话私有的，
@@ -1112,13 +1112,25 @@ class Session:
                     # 两者可以不一致（thr=0.00 时任何正分都叫 suspected）。把"按分段
                     # 阈值到底命中没有"单独打成 band_hit，免得日志自相矛盾。
                     _band_hit = (not gated) and float(g["score"]) >= thr
+                    # 闸门括号里必须带量纲：`lap_var` 是在**原生补丁**上量的，
+                    # 换到缩到 224 之后再量会差约 7 倍（3号 12-10 的复算）。
+                    # 不带量纲，下一个人拿 224 口径的数来比 120，会以为闸门坏了。
+                    if no_face:
+                        _gate_txt = "（闸门：补丁内检不到脸，不下结论）"
+                    elif gated:
+                        _hit = []
+                        if patch_px < self._gen_min_patch:
+                            _hit.append(f"patch_px(native)={patch_px} < {self._gen_min_patch:g}")
+                        if lap < self._gen_min_lap:
+                            _hit.append(f"lap_var(native)={lap:.0f} < {self._gen_min_lap:g}")
+                        _gate_txt = "（闸门：" + " / ".join(_hit) + "，不下结论）"
+                    else:
+                        _gate_txt = ""
                     print(
                         f"[generated] seq={frm.seq} score={g['score']:.4f} "
                         f"state={state} band_hit={'Y' if _band_hit else 'N'} patch_px={patch_px} "
                         f"lap_var={lap:.1f} ms={float(g.get('latency_ms') or 0):.0f} "
-                        f"mode={generated_head.MODE} thr={thr:.2f}"
-                        + ("（闸门：补丁内检不到脸，不下结论）" if no_face
-                           else "（闸门：补丁过小/过糊，不下结论）" if gated else ""),
+                        f"mode={generated_head.MODE} thr={thr:.2f}" + _gate_txt,
                         flush=True,
                     )
             except Exception as exc:          # 证据算不出来不该影响主链路

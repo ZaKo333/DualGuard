@@ -166,5 +166,12 @@ check('"small_face_frames": r.get("small_face_frames")' in hist_src,
 check('"no_face_upstream_tiny": r.get("no_face_upstream_tiny")' in hist_src,
       "/api/stats/sessions 透传 no_face_upstream_tiny")
 
+# 闸门文案必须带量纲（3号 12-10：lap_var 量在**原生补丁**上，缩到 224 之后差约 7 倍；
+# 不带量纲，下一个人拿 224 口径的数去比 120，会以为闸门坏了）。
+gen_src = inspect.getsource(Session)
+check('lap_var(native)=' in gen_src, "闸门文案带 lap_var(native) 量纲")
+check('patch_px(native)=' in gen_src, "闸门文案带 patch_px(native) 量纲")
+check('lap_var(native)>=' in gen_src, "[startup] 那行也标了 lap_var(native)")
+
 print(f"\n{'FAILED: ' + ', '.join(FAILED) if FAILED else 'ALL PASS'}  {TOTAL - len(FAILED)}/{TOTAL}")
 sys.exit(1 if FAILED else 0)
