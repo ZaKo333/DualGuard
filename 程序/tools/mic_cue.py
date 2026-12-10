@@ -551,16 +551,16 @@ class MicCue(QWidget):
              "evidence": {"gate": {"value": gate_now}}, "ts": time.time()}
         try:
             self._enrich(d)
-        except Exception as exc:  # noqa: BLE001
-            print(f"[dbg] _enrich 失败 {exc!r}", flush=True)
+        except Exception:  # noqa: BLE001
+            pass
         pub = getattr(self, "_pub", None)
         # 心跳**不看 --quiet**：quiet 只是"别让换源事件顶掉告警"，
         # 而门控态是唯一能把"在不在听"告诉页面的通道。
         if pub is not None:
             try:
                 pub.publish(d)
-            except Exception as exc:  # noqa: BLE001 推不出去不影响采集
-                print(f"[dbg] 心跳 publish 异常 {exc!r}", flush=True)
+            except Exception:  # noqa: BLE001 推不出去不影响采集
+                pass
 
     def _beat_loop(self) -> None:
         while True:
