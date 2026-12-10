@@ -336,14 +336,30 @@ class Capture:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self.hwnd, self.title, self.started = hwnd, title, time.time()
             pid = self.proc.pid
-        _log(f"采集启动 pid={pid} hwnd={hwnd} {title!r} log={self.log_path.name}")
+        picked = {"hwnd": int(hwnd), "title": title,
+                  "kind": self._kind_of(hwnd) or "other"}
+        _log(f"采集启动 pid={pid} hwnd={hwnd} {title!r} kind={picked['kind']} log={self.log_path.name}")
         # 预览单独开一路 WGC：拿的就是这个窗口，和采集端看到的是同一块画面
         self.start_tap(hwnd)
         time.sleep(1.2)                      # 给它时间连上 WS，状态查询才有意义
         st = self.state()
+        # 2号 16:45 坑 B：没带 hwnd 时到底挑了谁，页面上看不出来，排查多花半小时。
+        # 把"这一路采的是谁"原样回给调用方（页面/球都拿得到），日志里也有一行 [picked]。
+        st["picked"] = picked
         if not st["running"]:
             st["hint"] = f"启动后立刻退出了，看 {self.log_path}"
         return {"ok": st["running"], **st}
+
+    @staticmethod
+    def _kind_of(hwnd: int) -> str:
+        """按 list_windows() 的行反查 kind（只用于回报，不参与任何判定）。"""
+        try:
+            for row in list_windows():
+                if int(row.get("hwnd") or 0) == int(hwnd):
+                    return str(row.get("kind") or "")
+        except Exception:                     # 枚举失败不该把启动搞挂
+            pass
+        return ""
 
     def stop(self) -> dict:
         with self.lock:
@@ -462,6 +478,17 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(404, {"ok": False, "error": f"没有标题含「{title}」的窗口"})
                     return
                 hwnd, title = hit[0]["hwnd"], hit[0]["title"]
+            if not hwnd:
+                # 2号 16:45 坑 B 的根：不带 hwnd 时"挑第一条"是调用方（页面/球）干的，
+                # 桌面上有个腾讯会议窗口就会被优先选中 —— 采 30 秒一次首警都不出。
+                # 这里不猜，直接把候选列回去，让调用方显式选。
+                cands = [{"hwnd": w["hwnd"], "title": w["title"], "kind": w["kind"]}
+                         for w in list_windows()[:5]]
+                self._send(400, {"ok": False,
+                                 "error": "没给 hwnd：请在 candidates 里显式选一个再开始",
+                                 "hint": "meeting 是会议窗（会被优先排序），演示幕 4 要选 media",
+                                 "candidates": cands})
+                return
             CAP.roi_norm = roi_norm  # 重启后 state 里还看得见这次框的范围
             self._send(200, CAP.start(hwnd, title, roi_norm))
         elif path == "/capture/stop":
