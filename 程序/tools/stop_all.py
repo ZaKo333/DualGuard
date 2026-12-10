@@ -29,6 +29,19 @@ OUT = PROG / "out"
 PORTS = {"capture": 8770, "server": 8000, "upstream": 20091}
 
 
+
+# ---- 子进程一律不弹黑窗口 -------------------------------------------------
+# 2026-12-10 实测：点 X 后 2~3 秒会闪一个 "C:\WINDOWS\System32\WindowsPowerShell"
+# 窗口 —— 就是下面这些 powershell / netstat / taskkill 调用在抢控制台。
+# CREATE_NO_WINDOW 让它们完全静默；不加的话控制台程序每次都会开一个窗口。
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
+def _run(cmd, **kw):
+    if os.name == "nt":
+        kw.setdefault("creationflags", _NO_WINDOW)
+    return subprocess.run(cmd, **kw)
+
 def log(msg: str) -> None:
     print(f"[stop] {msg}", flush=True)
 
@@ -43,7 +56,7 @@ def _pids_by_cmdline(markers: tuple[str, ...]) -> list[int]:
     恰好含 "mic_cue.py" 字样的 DeepSeek Harness / powershell 外壳一起杀掉。
     """
     try:
-        out = subprocess.run(
+        out = _run(
             ["powershell", "-NoProfile", "-Command",
              "Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress"],
             capture_output=True, text=True, timeout=25,
@@ -71,7 +84,7 @@ def _pids_by_cmdline(markers: tuple[str, ...]) -> list[int]:
 
 def _pid_on_port(port: int) -> int | None:
     try:
-        out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=20).stdout
+        out = _run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=20).stdout
     except Exception:  # noqa: BLE001
         return None
     for line in out.splitlines():
@@ -100,7 +113,7 @@ def _alive(pid: int) -> bool:
 def _kill(pid: int) -> bool:
     if not _alive(pid):
         return False
-    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=20)
+    _run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=20)
     for _ in range(20):
         if not _alive(pid):
             return True

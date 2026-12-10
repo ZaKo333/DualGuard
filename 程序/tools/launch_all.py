@@ -106,6 +106,16 @@ SERVICES = {
 SET_RE = re.compile(r'^\s*set\s+"?([A-Za-z_][A-Za-z0-9_]*)=([^"]*)"?\s*$')
 
 
+
+_NO_WINDOW_FLAGS = 0x08000000 if os.name == "nt" else 0
+
+
+def _run(cmd, **kw):
+    """跑控制台程序（powershell / tasklist / netstat）时不弹黑窗口。"""
+    if os.name == "nt":
+        kw.setdefault("creationflags", _NO_WINDOW_FLAGS)
+    return subprocess.run(cmd, **kw)
+
 def read_bat_vars(path: Path) -> dict:
     """把 set "K=V" 读成字典；模板里的 %VAR% 做一次展开。"""
     out: dict = {}
@@ -347,11 +357,11 @@ def ensure_suite_link(link: str) -> str:
         print(f"[FAIL] {link} 是个真目录、不是链接，不敢动；请手工处理")
         return link
     print(f"[link] {link} 走不通 → 重建链接到 {target}")
-    subprocess.run(["powershell", "-NoProfile", "-Command",
+    _run(["powershell", "-NoProfile", "-Command",
                     f"if (Test-Path -LiteralPath '{link}') {{ "
                     f"Remove-Item -LiteralPath '{link}' -Force -Recurse }}"],
                    capture_output=True)
-    r = subprocess.run(["powershell", "-NoProfile", "-Command",
+    r = _run(["powershell", "-NoProfile", "-Command",
                         f"New-Item -ItemType Junction -Path '{link}' -Target '{target}' | Out-Null"],
                        capture_output=True, text=True, errors="replace")
     if not (Path(link) / "rh-ai-detector" / "app.py").is_file():
@@ -557,7 +567,7 @@ def ball_host_pids() -> list[int]:
         ps = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe' or Name='pythonw.exe'\" | "
               "Where-Object { $_.CommandLine -like '*ball_state_host*' } | "
               "Select-Object -ExpandProperty ProcessId")
-        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+        r = _run(["powershell", "-NoProfile", "-Command", ps],
                            capture_output=True, text=True, timeout=25,
                            encoding="utf-8", errors="replace")
         return [int(x.strip()) for x in (r.stdout or "").splitlines() if x.strip().isdigit()]
