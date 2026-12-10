@@ -10,7 +10,8 @@
     默认 **只预演不落盘**（robocopy /L），确认无误再加 -Apply。
 
 .PARAMETER Destination
-    产品包目录，默认 D:\设置\项目\DualGuard（2026-12-10 由 DualGuard-产品 改名而来）
+    产品包目录，默认 D:\设置\项目\DualGuard-v1.0.0-win64
+    命名规范：<产品名>-v<主>.<次>.<修订>-<平台>；改名只需改这一处默认值与仓库文档里的路径
 
 .PARAMETER Apply
     真正执行。不加就是 dry-run，只打印"会拷哪些、会删哪些"。
@@ -22,7 +23,7 @@
 [CmdletBinding()]
 param(
     [string]$Source,
-    [string]$Destination = 'D:\设置\项目\DualGuard',
+    [string]$Destination = 'D:\设置\项目\DualGuard-v1.0.0-win64',
     [switch]$Apply
 )
 
