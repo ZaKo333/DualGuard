@@ -939,6 +939,13 @@ def main() -> int:
         # 12-10 复测：先起 8000 再起上游时 /healthz 也能恢复 remote（服务端是按需探测），
         # 但两条轴在"先起后起"上的表现不能靠运气 ⇒ 这里按老顺序起，并且**等上游真的
         # listening 再拉服务端**，双保险；起完再断言两轴（下面那段 [WARN]）。
+        # 先把客户端窗口拉起来：窗口 2~3 秒就出来，服务和上游在后台继续起，
+        # 界面上先显示"连接中"。12-10 主人反馈"启动变慢"——原来壳排在最后，
+        # 要等上游(最多 25s)+服务端都就绪才出窗口。
+        shell_proc = None
+        if args.only is None and not args.no_shell and not args.no_client:
+            shell_proc = start_shell(c, base, hold=False)
+
         if args.only in (None, "upstream"):
             p = start_upstream(c, args.timeout)
             if p:
@@ -992,8 +999,11 @@ def main() -> int:
             else:
                 print("[skip] 服务端没起，球没有状态可读")
 
-        if args.only in (None, "shell") and not args.no_shell:
+        if args.only == "shell" and not args.no_shell:
             start_shell(c, base, hold=True)
+        elif shell_proc is not None:
+            print("[ok] 客户端已起来；启动器在此守候，关掉客户端就一起退")
+            shell_proc.wait()
     except KeyboardInterrupt:
         print("\n[中断] 收尾中…")
     finally:
