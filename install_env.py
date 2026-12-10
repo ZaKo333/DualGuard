@@ -300,7 +300,21 @@ def write_local_cfg(py_sy: str, py_rh: str) -> None:
     say(OK, f"已写 {LOCAL_CFG.relative_to(ROOT)}（启动器会读这两个路径）")
 
 
+def bundled_python() -> "Path | None":
+    """随包交付的解释器：发布版把它放在 运行环境\\python311（第 3 现场零安装）。"""
+    p = ROOT / "运行环境" / "python311" / "python.exe"
+    return p if p.exists() else None
+
+
 def bootstrap() -> int:
+    py_bundled = bundled_python()
+    if py_bundled:
+        say(OK, f"用包里自带的解释器（不联网、不建环境）：{py_bundled}")
+        rel = r"%~dp0..\..\运行环境\python311\python.exe"
+        write_local_cfg(rel, rel)
+        print("[2/2] 跳过装依赖：自带环境已装好")
+        print("\n下一步：双击 04-一键启动.bat 或包根 DualGuard.exe")
+        return 0
     print("[1/2] 找 Python 运行时（有就复用，没有才建）")
     conda = detect_conda()
     base = detect_base_python()

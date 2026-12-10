@@ -49,6 +49,7 @@ $excludeDirs = @(
     '交付物'
     '__pycache__'
     'out'                   # 运行日志与临时导出
+    '运行环境'              # 只存在于发布包：随包交付的 python311（约 750MB），源树里没有，不能被 /MIR 删掉
     '程序\build'
     '程序\dist\ShenYingGuard'   # 旧采集端界面，产品只留采集控制口
     # 注意：`界面\ui-shell\node_modules`（280MB）**不能排**，产品包里的 Electron 就在这里面，

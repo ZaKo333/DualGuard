@@ -142,6 +142,10 @@ def read_bat_vars(path: Path) -> dict:
             if new == v:
                 break
             v = new
+        # 支持相对写法：backend.local.bat 里用 %~dp0..\..\运行环境\python311\python.exe
+        # 指向随包交付的解释器，换机器/换目录都不用改文件。
+        if "%~dp0" in v:
+            v = v.replace("%~dp0", str(path.parent) + os.sep)
         out[k] = v
     return out
 
