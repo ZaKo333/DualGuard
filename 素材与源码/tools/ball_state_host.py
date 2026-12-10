@@ -722,6 +722,20 @@ def main(argv: list[str] | None = None) -> int:
     # 全屏游戏盖住球时，还有一个不依赖窗口可见的入口（连球被"隐藏悬浮球"藏了也能用）
     _start_hotkey(ball_holder)
 
+    # 自测钩子：`BALL_SELFTEST_ACTION=monitor` 起进程 → 启动后立刻按菜单 id 走一遍 on_action。
+    # 鼠标那一段要靠人点（合成消息会被球按真实鼠标位置命中，不认 lParam），
+    # 所以把"菜单 id → 分支"这段做成可自动验证的。
+    _selftest = os.environ.get("BALL_SELFTEST_ACTION")
+    if _selftest:
+        def _run_selftest() -> None:
+            time.sleep(0.8)
+            print(f"[selftest] on_action({_selftest!r}) -> {_canon_action(_selftest)!r}", flush=True)
+            try:
+                on_action(_selftest)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[selftest] 抛错：{exc!r}", flush=True)
+        threading.Thread(target=_run_selftest, name="ball-selftest", daemon=True).start()
+
     # 交付包的四个分层窗口都调了 SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)，
     # 人类看得见、录屏/截图看不见（这也是我一开始以为"球没渲染出来"的原因）。
     # 演示要录像，所以默认把它关掉。

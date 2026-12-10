@@ -550,6 +550,20 @@ def start_pet(c: dict, base: str) -> subprocess.Popen | None:
     return p
 
 
+def ball_host_pids() -> list[int]:
+    """按命令行找在跑的球宿主（python.exe / pythonw.exe 都算）。"""
+    try:
+        ps = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe' or Name='pythonw.exe'\" | "
+              "Where-Object { $_.CommandLine -like '*ball_state_host*' } | "
+              "Select-Object -ExpandProperty ProcessId")
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                           capture_output=True, text=True, timeout=25,
+                           encoding="utf-8", errors="replace")
+        return [int(x.strip()) for x in (r.stdout or "").splitlines() if x.strip().isdigit()]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def start_ball(c: dict, base: str) -> subprocess.Popen | None:
     """悬浮球宿主：轮询 `/api/pet/state`，按 status/level 换色。
 
@@ -566,8 +580,16 @@ def start_ball(c: dict, base: str) -> subprocess.Popen | None:
         "--scale", "0.875",           # 56px（5号 16:08 拍的默认档）
     ]
     p = spawn("ball", cmd, SRC, {})
+    # 球宿主在"设置里的球径 ≠ 命令行 --scale"时会**换进程重启**（_restart_with_scale），
+    # 父进程退出、子进程接管 —— 这时 poll() 非空并不代表球没起来，别拿它当失败报警。
     time.sleep(1.0)
     if p.poll() is not None:
+        time.sleep(2.0)
+        real = ball_host_pids()
+        if real:
+            print(f"[start] ball: 换进程重启（球径设置与命令行不同），新 pid={real[0]}")
+            print(f"[ok] 悬浮球已起（pid {real[0]}）")
+            return p
         print(f"[WARN] 球宿主起来就退了，看 {LOGDIR}\\launcher_ball.log")
     else:
         print("[ok] 悬浮球已起")
