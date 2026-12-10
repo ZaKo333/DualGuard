@@ -14,7 +14,7 @@
 
 为什么要有第二套
 ----------------
-服务端已有一套 `素材与源码\\tools\\baseline_run.py`。**两套独立实现、同一口径**，
+服务端已有一套 `程序\\tools\\baseline_run.py`。**两套独立实现、同一口径**，
 `Δ` 对不上就说明有一处口径理解错了 —— 这比任何单边数字都值钱。口径见
 `设计与开发文档\\05-协作结论与待办.md`：
   * CSV 里视频名**不带扩展名**
@@ -122,7 +122,7 @@ class FaceFinder:
 
     def __init__(self, model: Path = YU_NET) -> None:
         if not model.exists():
-            die(f"找不到 YuNet 模型：{model}\n（素材与源码\\models\\yunet.onnx，232KB）")
+            die(f"找不到 YuNet 模型：{model}\n（程序\\models\\yunet.onnx，232KB）")
         src = model
         if non_ascii(model):
             tmp = Path(tempfile.gettempdir()) / f"sv_yunet_{os.getpid()}.onnx"

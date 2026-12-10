@@ -10,7 +10,7 @@
 
 同时给出**同人正例分布**（同一个人不同段之间的距离），没有它这几个数没法定阈值。
 
-模型（都在 `_对话与产物/模型/embed/`，共 193MB，不随仓库发布）：
+模型（都在 `模型资源/embed/`，共 193MB，不随仓库发布）：
   w600k_r50.onnx                 insightface buffalo_l 的 ArcFace R50，512d
   campplus_cn_en_common_200k.onnx 3D-Speaker CAM++，192d，输入 80 维 fbank
 
