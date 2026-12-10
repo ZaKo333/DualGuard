@@ -66,7 +66,12 @@ def main() -> int:
             continue
         h, w = patch.shape[:2]
         patch_px = min(h, w)
-        lap = float(sg.lap_var(patch))
+        # 闸门用的 lap_var 必须与服务端同一个量：spsl.evidence()（128×128 YCrCb）。
+        # 早先误用了 sg.lap_var()（全分辨率 Laplacian 方差），两者量纲完全不同。
+        try:
+            lap = float(bdr.spsl.evidence(patch).get("lap_var") or 0.0)
+        except Exception:  # noqa: BLE001
+            lap = 0.0
         thr = thr_of(patch_px)
         if patch_px < GATE_PATCH or lap < GATE_LAP or thr is None:
             rows.append({"file": p.name, "state": "gated", "patch_px": patch_px,

@@ -1,0 +1,771 @@
+{
+ "gate_threshold_native": 120,
+ "note": "ratio = lap_var(缩到 224 后) / lap_var(原生补丁)；同一张补丁两种量纲",
+ "all": {
+  "n": 82,
+  "ratio_p05": 0.71,
+  "ratio_p50": 0.78,
+  "ratio_p95": 0.82,
+  "lap_native_p50": 720.3,
+  "lap_224_p50": 574.6,
+  "native_120_eq_224": 93.6
+ },
+ "real": {
+  "n": 42,
+  "ratio_p05": 0.76,
+  "ratio_p50": 0.79,
+  "ratio_p95": 0.82,
+  "lap_native_p50": 637.8,
+  "lap_224_p50": 492.4,
+  "native_120_eq_224": 94.8
+ },
+ "gen": {
+  "n": 40,
+  "ratio_p05": 0.69,
+  "ratio_p50": 0.76,
+  "ratio_p95": 0.82,
+  "lap_native_p50": 1117.3,
+  "lap_224_p50": 861.1,
+  "native_120_eq_224": 91.2
+ },
+ "rows": [
+  {
+   "kind": "real",
+   "src": "L0-real--01_office-p01",
+   "frame": 232,
+   "patch_px": 386,
+   "lap_native": 631.9,
+   "lap_224": 480.6,
+   "ratio": 0.76
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--01_office-p01",
+   "frame": 464,
+   "patch_px": 380,
+   "lap_native": 628.6,
+   "lap_224": 500.3,
+   "ratio": 0.8
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--01_office-p01",
+   "frame": 696,
+   "patch_px": 395,
+   "lap_native": 698.8,
+   "lap_224": 542.0,
+   "ratio": 0.78
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--01_office-p01",
+   "frame": 928,
+   "patch_px": 376,
+   "lap_native": 620.1,
+   "lap_224": 479.3,
+   "ratio": 0.77
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--01_office-p01",
+   "frame": 1160,
+   "patch_px": 379,
+   "lap_native": 631.8,
+   "lap_224": 492.0,
+   "ratio": 0.78
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--01_office-p01",
+   "frame": 1392,
+   "patch_px": 384,
+   "lap_native": 684.9,
+   "lap_224": 492.4,
+   "ratio": 0.72
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--02_office-p02",
+   "frame": 232,
+   "patch_px": 471,
+   "lap_native": 637.8,
+   "lap_224": 488.2,
+   "ratio": 0.77
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--02_office-p02",
+   "frame": 464,
+   "patch_px": 480,
+   "lap_native": 458.2,
+   "lap_224": 367.6,
+   "ratio": 0.8
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--02_office-p02",
+   "frame": 696,
+   "patch_px": 487,
+   "lap_native": 652.8,
+   "lap_224": 499.0,
+   "ratio": 0.76
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--02_office-p02",
+   "frame": 928,
+   "patch_px": 481,
+   "lap_native": 673.0,
+   "lap_224": 519.5,
+   "ratio": 0.77
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--02_office-p02",
+   "frame": 1160,
+   "patch_px": 464,
+   "lap_native": 750.3,
+   "lap_224": 572.0,
+   "ratio": 0.76
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--02_office-p02",
+   "frame": 1392,
+   "patch_px": 479,
+   "lap_native": 716.8,
+   "lap_224": 555.2,
+   "ratio": 0.77
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--03_office-p03",
+   "frame": 231,
+   "patch_px": 413,
+   "lap_native": 499.6,
+   "lap_224": 394.5,
+   "ratio": 0.79
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--03_office-p03",
+   "frame": 462,
+   "patch_px": 382,
+   "lap_native": 370.3,
+   "lap_224": 305.0,
+   "ratio": 0.82
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--03_office-p03",
+   "frame": 693,
+   "patch_px": 411,
+   "lap_native": 481.6,
+   "lap_224": 384.0,
+   "ratio": 0.8
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--03_office-p03",
+   "frame": 925,
+   "patch_px": 403,
+   "lap_native": 493.3,
+   "lap_224": 398.4,
+   "ratio": 0.81
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--03_office-p03",
+   "frame": 1156,
+   "patch_px": 403,
+   "lap_native": 487.9,
+   "lap_224": 387.1,
+   "ratio": 0.79
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--03_office-p03",
+   "frame": 1387,
+   "patch_px": 388,
+   "lap_native": 488.9,
+   "lap_224": 390.3,
+   "ratio": 0.8
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--04_office-p04",
+   "frame": 232,
+   "patch_px": 360,
+   "lap_native": 423.9,
+   "lap_224": 376.1,
+   "ratio": 0.89
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--04_office-p04",
+   "frame": 464,
+   "patch_px": 356,
+   "lap_native": 405.8,
+   "lap_224": 355.2,
+   "ratio": 0.88
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--04_office-p04",
+   "frame": 696,
+   "patch_px": 368,
+   "lap_native": 422.9,
+   "lap_224": 334.3,
+   "ratio": 0.79
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--04_office-p04",
+   "frame": 928,
+   "patch_px": 366,
+   "lap_native": 439.6,
+   "lap_224": 351.6,
+   "ratio": 0.8
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--04_office-p04",
+   "frame": 1160,
+   "patch_px": 363,
+   "lap_native": 415.9,
+   "lap_224": 336.1,
+   "ratio": 0.81
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--04_office-p04",
+   "frame": 1392,
+   "patch_px": 371,
+   "lap_native": 429.6,
+   "lap_224": 345.1,
+   "ratio": 0.8
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--05_office-p05",
+   "frame": 234,
+   "patch_px": 379,
+   "lap_native": 724.9,
+   "lap_224": 559.6,
+   "ratio": 0.77
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--05_office-p05",
+   "frame": 468,
+   "patch_px": 354,
+   "lap_native": 464.9,
+   "lap_224": 373.6,
+   "ratio": 0.8
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--05_office-p05",
+   "frame": 702,
+   "patch_px": 385,
+   "lap_native": 738.1,
+   "lap_224": 574.8,
+   "ratio": 0.78
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--05_office-p05",
+   "frame": 936,
+   "patch_px": 397,
+   "lap_native": 754.6,
+   "lap_224": 585.4,
+   "ratio": 0.78
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--05_office-p05",
+   "frame": 1170,
+   "patch_px": 391,
+   "lap_native": 719.1,
+   "lap_224": 554.4,
+   "ratio": 0.77
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--05_office-p05",
+   "frame": 1404,
+   "patch_px": 386,
+   "lap_native": 754.0,
+   "lap_224": 590.5,
+   "ratio": 0.78
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--06_office-p06",
+   "frame": 234,
+   "patch_px": 461,
+   "lap_native": 734.8,
+   "lap_224": 581.0,
+   "ratio": 0.79
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--06_office-p06",
+   "frame": 468,
+   "patch_px": 451,
+   "lap_native": 777.3,
+   "lap_224": 597.9,
+   "ratio": 0.77
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--06_office-p06",
+   "frame": 702,
+   "patch_px": 451,
+   "lap_native": 670.6,
+   "lap_224": 526.3,
+   "ratio": 0.78
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--06_office-p06",
+   "frame": 937,
+   "patch_px": 503,
+   "lap_native": 663.1,
+   "lap_224": 519.0,
+   "ratio": 0.78
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--06_office-p06",
+   "frame": 1171,
+   "patch_px": 313,
+   "lap_native": 568.9,
+   "lap_224": 458.9,
+   "ratio": 0.81
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--06_office-p06",
+   "frame": 1405,
+   "patch_px": 542,
+   "lap_native": 699.4,
+   "lap_224": 533.8,
+   "ratio": 0.76
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--07_office-p07",
+   "frame": 233,
+   "patch_px": 392,
+   "lap_native": 718.0,
+   "lap_224": 576.5,
+   "ratio": 0.8
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--07_office-p07",
+   "frame": 467,
+   "patch_px": 462,
+   "lap_native": 619.4,
+   "lap_224": 490.0,
+   "ratio": 0.79
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--07_office-p07",
+   "frame": 701,
+   "patch_px": 425,
+   "lap_native": 720.3,
+   "lap_224": 582.5,
+   "ratio": 0.81
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--07_office-p07",
+   "frame": 935,
+   "patch_px": 398,
+   "lap_native": 737.9,
+   "lap_224": 589.0,
+   "ratio": 0.8
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--07_office-p07",
+   "frame": 1169,
+   "patch_px": 404,
+   "lap_native": 756.9,
+   "lap_224": 599.8,
+   "ratio": 0.79
+  },
+  {
+   "kind": "real",
+   "src": "L0-real--07_office-p07",
+   "frame": 1403,
+   "patch_px": 415,
+   "lap_native": 773.1,
+   "lap_224": 596.2,
+   "ratio": 0.77
+  },
+  {
+   "kind": "gen",
+   "src": "g001_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 438,
+   "lap_native": 1235.7,
+   "lap_224": 924.3,
+   "ratio": 0.75
+  },
+  {
+   "kind": "gen",
+   "src": "g002_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 406,
+   "lap_native": 1844.4,
+   "lap_224": 1334.9,
+   "ratio": 0.72
+  },
+  {
+   "kind": "gen",
+   "src": "g003_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 487,
+   "lap_native": 393.8,
+   "lap_224": 274.5,
+   "ratio": 0.7
+  },
+  {
+   "kind": "gen",
+   "src": "g004_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 354,
+   "lap_native": 1768.3,
+   "lap_224": 1313.8,
+   "ratio": 0.74
+  },
+  {
+   "kind": "gen",
+   "src": "g005_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 376,
+   "lap_native": 915.7,
+   "lap_224": 705.6,
+   "ratio": 0.77
+  },
+  {
+   "kind": "gen",
+   "src": "g006_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 316,
+   "lap_native": 1224.5,
+   "lap_224": 934.0,
+   "ratio": 0.76
+  },
+  {
+   "kind": "gen",
+   "src": "g007_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 312,
+   "lap_native": 2496.8,
+   "lap_224": 1944.3,
+   "ratio": 0.78
+  },
+  {
+   "kind": "gen",
+   "src": "g008_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 381,
+   "lap_native": 2500.7,
+   "lap_224": 1887.5,
+   "ratio": 0.75
+  },
+  {
+   "kind": "gen",
+   "src": "g009_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 335,
+   "lap_native": 923.1,
+   "lap_224": 745.3,
+   "ratio": 0.81
+  },
+  {
+   "kind": "gen",
+   "src": "g010_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 426,
+   "lap_native": 712.6,
+   "lap_224": 558.0,
+   "ratio": 0.78
+  },
+  {
+   "kind": "gen",
+   "src": "g011_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 307,
+   "lap_native": 972.1,
+   "lap_224": 773.8,
+   "ratio": 0.8
+  },
+  {
+   "kind": "gen",
+   "src": "g012_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 431,
+   "lap_native": 1298.8,
+   "lap_224": 965.7,
+   "ratio": 0.74
+  },
+  {
+   "kind": "gen",
+   "src": "g013_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 299,
+   "lap_native": 1644.0,
+   "lap_224": 1260.9,
+   "ratio": 0.77
+  },
+  {
+   "kind": "gen",
+   "src": "g014_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 512,
+   "lap_native": 1168.1,
+   "lap_224": 768.6,
+   "ratio": 0.66
+  },
+  {
+   "kind": "gen",
+   "src": "g015_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 421,
+   "lap_native": 1349.5,
+   "lap_224": 1018.8,
+   "ratio": 0.75
+  },
+  {
+   "kind": "gen",
+   "src": "g016_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 279,
+   "lap_native": 802.2,
+   "lap_224": 628.3,
+   "ratio": 0.78
+  },
+  {
+   "kind": "gen",
+   "src": "g017_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 392,
+   "lap_native": 1466.4,
+   "lap_224": 1109.3,
+   "ratio": 0.76
+  },
+  {
+   "kind": "gen",
+   "src": "g018_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 306,
+   "lap_native": 1143.8,
+   "lap_224": 869.9,
+   "ratio": 0.76
+  },
+  {
+   "kind": "gen",
+   "src": "g019_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 512,
+   "lap_native": 406.1,
+   "lap_224": 278.6,
+   "ratio": 0.69
+  },
+  {
+   "kind": "gen",
+   "src": "g020_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 290,
+   "lap_native": 996.1,
+   "lap_224": 786.2,
+   "ratio": 0.79
+  },
+  {
+   "kind": "gen",
+   "src": "g021_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 383,
+   "lap_native": 1974.6,
+   "lap_224": 1417.8,
+   "ratio": 0.72
+  },
+  {
+   "kind": "gen",
+   "src": "g022_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 270,
+   "lap_native": 1574.6,
+   "lap_224": 1243.4,
+   "ratio": 0.79
+  },
+  {
+   "kind": "gen",
+   "src": "g023_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 393,
+   "lap_native": 931.7,
+   "lap_224": 665.2,
+   "ratio": 0.71
+  },
+  {
+   "kind": "gen",
+   "src": "g024_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 241,
+   "lap_native": 753.5,
+   "lap_224": 603.8,
+   "ratio": 0.8
+  },
+  {
+   "kind": "gen",
+   "src": "g025_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 409,
+   "lap_native": 576.1,
+   "lap_224": 449.0,
+   "ratio": 0.78
+  },
+  {
+   "kind": "gen",
+   "src": "g026_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 328,
+   "lap_native": 1182.8,
+   "lap_224": 887.4,
+   "ratio": 0.75
+  },
+  {
+   "kind": "gen",
+   "src": "g027_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 344,
+   "lap_native": 1273.1,
+   "lap_224": 950.8,
+   "ratio": 0.75
+  },
+  {
+   "kind": "gen",
+   "src": "g028_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 441,
+   "lap_native": 647.5,
+   "lap_224": 483.6,
+   "ratio": 0.75
+  },
+  {
+   "kind": "gen",
+   "src": "g029_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 466,
+   "lap_native": 522.9,
+   "lap_224": 414.2,
+   "ratio": 0.79
+  },
+  {
+   "kind": "gen",
+   "src": "g030_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 385,
+   "lap_native": 890.3,
+   "lap_224": 733.0,
+   "ratio": 0.82
+  },
+  {
+   "kind": "gen",
+   "src": "g031_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 361,
+   "lap_native": 569.7,
+   "lap_224": 457.5,
+   "ratio": 0.8
+  },
+  {
+   "kind": "gen",
+   "src": "g032_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 432,
+   "lap_native": 1494.8,
+   "lap_224": 1089.9,
+   "ratio": 0.73
+  },
+  {
+   "kind": "gen",
+   "src": "g033_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 286,
+   "lap_native": 1109.8,
+   "lap_224": 841.6,
+   "ratio": 0.76
+  },
+  {
+   "kind": "gen",
+   "src": "g034_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 381,
+   "lap_native": 868.1,
+   "lap_224": 643.6,
+   "ratio": 0.74
+  },
+  {
+   "kind": "gen",
+   "src": "g035_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 384,
+   "lap_native": 1367.0,
+   "lap_224": 861.1,
+   "ratio": 0.63
+  },
+  {
+   "kind": "gen",
+   "src": "g036_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 214,
+   "lap_native": 917.2,
+   "lap_224": 917.2,
+   "ratio": 1.0
+  },
+  {
+   "kind": "gen",
+   "src": "g037_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 423,
+   "lap_native": 1919.9,
+   "lap_224": 1452.1,
+   "ratio": 0.76
+  },
+  {
+   "kind": "gen",
+   "src": "g038_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 395,
+   "lap_native": 548.0,
+   "lap_224": 402.9,
+   "ratio": 0.74
+  },
+  {
+   "kind": "gen",
+   "src": "g039_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 209,
+   "lap_native": 574.6,
+   "lap_224": 574.6,
+   "ratio": 1.0
+  },
+  {
+   "kind": "gen",
+   "src": "g040_p1_cnwoman.png",
+   "frame": 0,
+   "patch_px": 425,
+   "lap_native": 1117.3,
+   "lap_224": 864.3,
+   "ratio": 0.77
+  }
+ ]
+}
