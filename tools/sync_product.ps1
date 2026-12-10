@@ -141,6 +141,10 @@ if (Test-Path $stale) {
 foreach ($rel in @('界面\desktop-pet', '界面\ui-shell\dist',
                    '界面\web\_archive', '程序\out', '程序\build',
                    '设计与开发文档', '程序\协作记录', 'y', '交付物',
+                   # 桌宠\03_成品 里只有一个成品 exe，文件名和包根启动器重名（DualGuard.exe），
+                   # 被 $excludeFiles 排掉后包里只剩空目录——发行版里桌宠跑的是源码进程，
+                   # 不靠这个单机成品，所以整个目录一起清掉。
+                   '桌宠\03_成品',
                    # 2026-12-10 改名：发行包里的旧名字必须清掉，否则新旧两套并存
                    '素材与源码', '前端整合V3', '悬浮球_定版', '鉴真模型2', '_对话与产物')) {
     $path = Join-Path $Destination $rel
