@@ -1,0 +1,498 @@
+"""采集端的本地控制口（给网页用）。
+
+为什么要这个：采集端（WGC 抓屏 + WASAPI 回环）必须跑成本机进程，网页没有这些权限；
+但只要把"选窗口 / 开始 / 停止 / 状态"做成一个回环 HTTP 口，网页就能当采集端的遥控器，
+整套产品只留一个交互窗口（Electron 壳）。
+
+    python -m tools.capture_host --port 8770
+
+接口（全部回环，不对外）：
+    GET  /capture/windows       可抓窗口列表（腾讯会议优先）
+    POST /capture/start         {"hwnd": 123456} 或 {"title": "腾讯会议"}
+    POST /capture/stop
+    GET  /capture/state         是否在采、采的谁、跑了多久
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SRC = HERE.parent                      # 程序
+OUT = SRC / "out"
+OUT.mkdir(exist_ok=True)
+
+# list_windows() 要 `from tools.probe_windows import enum_windows`，
+# 直接 `python tools\capture_host.py` 起时 sys.path[0] 是 tools\ 本身，import 会挂
+# （表现为 /capture/windows 返回 500、页面下拉显示"没有可抓的窗口"）。
+# 这里自己把 程序 塞进 sys.path，不依赖 launcher 传 PYTHONPATH。
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+# 桌面/任务栏/输入法这类窗口抓了没意义
+SKIP_CLS = {"Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow", "IME"}
+MAX_WINDOWS = 40
+
+
+def _log(msg: str) -> None:
+    print(f"[capture-host] {msg}", flush=True)
+
+
+# 播放器白名单：只认 ApplicationFrameHost 会把"照片""计算器"也当播放器
+MEDIA_EXES = {
+    "vlc.exe", "potplayermini64.exe", "potplayermini.exe",
+    "mpc-hc64.exe", "mpc-be64.exe",
+    "applicationframehost.exe", "microsoft.media.player.exe",
+    "music.ui.exe", "video.ui.exe", "photos.exe",
+}
+MEDIA_MIN_AREA = 480 * 270     # 排掉小浮窗：播放器至少得有这么一块画面
+# 光认出进程不够：ApplicationFrameHost 是通用 UWP 宿主，计算器/设置/照片都挂在它下面，
+# 所以还要看标题有没有"媒体证据"（视频扩展名或播放器字样）。
+MEDIA_NEG_WORDS = ("计算器", "calculator", "设置", "settings", "相机", "camera",
+                  "画图", "paint", "照片", "photos", "邮件", "mail", "日历", "calendar",
+                  "商店", "store", "天气", "weather", "时钟", "clock", "录音机",
+                  "sound recorder", "地图", "maps", "记事本", "notepad",
+                  "任务管理器", "task manager", "控制面板", "control panel")
+
+
+def _looks_media(title: str) -> bool:
+    """标题非空、且不是那些"不是播放器但挂在 ApplicationFrameHost 下"的 UWP。"""
+    t = (title or "").strip().lower()
+    if not t:
+        return False
+    return not any(n in t for n in MEDIA_NEG_WORDS)
+
+
+def _is_meeting(title: str, exe: str) -> bool:
+    t = (title or "").lower()
+    e = (exe or "").lower()
+    return ("腾讯会议" in t or "wemeet" in e or "tencent meeting" in t
+            or "钉钉" in t or "zoom" in t)
+
+
+def _kind(title: str, exe: str, width: int, height: int) -> str:
+    """这一行是什么：meeting（会议）/ media（播放器）/ other。
+
+    只回答"是什么"，不回答"拿它干什么"——下游怎么用是球和页面的事。
+    1号 定的不变量：meeting 布尔恒等于 (kind == "meeting")，由下面 list_windows 保证。
+    """
+    if _is_meeting(title, exe):
+        return "meeting"
+    e = (exe or "").lower()
+    if (e in MEDIA_EXES and (title or "").strip() and _looks_media(title)
+            and int(width) * int(height) >= MEDIA_MIN_AREA):
+        return "media"
+    return "other"
+
+
+_KIND_RANK = {"meeting": 0, "media": 1, "other": 2}
+
+
+def list_windows() -> list[dict]:
+    from tools.probe_windows import enum_windows
+
+    wins = [w for w in enum_windows()
+            if getattr(w, "cls", "") not in SKIP_CLS and (w.title or "").strip()]
+    rows = [{"hwnd": int(w.hwnd), "title": (w.title or "")[:80], "exe": w.exe,
+             "width": int(w.width), "height": int(w.height),
+             "kind": _kind(w.title, w.exe, w.width, w.height)} for w in wins]
+    for r in rows:
+        r["meeting"] = (r["kind"] == "meeting")     # 不变量，别单独算一遍
+    rows.sort(key=lambda r: -int(r["width"]) * int(r["height"]))
+    rows.sort(key=lambda r: _KIND_RANK.get(str(r["kind"]), 9))
+    return rows[:MAX_WINDOWS]
+
+
+def _python() -> str:
+    """用哪个解释器跑采集端。冻结成 exe 时 sys.executable 是这个 exe，得靠环境变量指回 python。"""
+    env_py = os.environ.get("PY_SY") or os.environ.get("SHENYING_PY")
+    if env_py and Path(env_py).exists():
+        return env_py
+    if getattr(sys, "frozen", False):
+        cand = Path(os.environ.get("USERPROFILE", "")) / ".conda" / "envs" / "shenying" / "python.exe"
+        if cand.exists():
+            return str(cand)
+    return sys.executable
+
+
+class FrameTap(threading.Thread):
+    """抓"被采集的那个窗口"的最新一帧，给网页里的实时画面用。
+
+    为什么不用浏览器自己的 getDisplayMedia：Chromium 的窗口源走它那套 picker，
+    实测对腾讯会议直接 NotReadableError（DirectComposition 窗口拿不到），只能退整屏。
+    而采集端用的 windows_capture（WGC）抓同一个 hwnd 是正常的 —— 所以预览也走 WGC，
+    顺便还能拿到"被抓的那块画面"，演示时和右侧判定对得上。
+    """
+
+    def __init__(self, hwnd: int, max_w: int = 960, fps: float = 4.0) -> None:
+        super().__init__(daemon=True, name="frame-tap")
+        self.hwnd = int(hwnd)
+        self.max_w = int(max_w)
+        self.min_interval = int(1000 / max(fps, 1.0))
+        self.lock = threading.Lock()
+        self._jpeg: bytes | None = None
+        self.err = ""
+        self.stop_flag = threading.Event()
+        self.ctl = None
+
+    # ------------------------------------------------------------------ 读
+    def jpeg(self) -> bytes | None:
+        with self.lock:
+            return self._jpeg
+
+    def stop(self) -> None:
+        """只置位，不去碰 capture_control。
+
+        实测：从 HTTP 请求线程调 ctl.stop() 会让整个进程静默退出
+        （日志停在"采集已停"就没了）。WGC 的 control 只能在它自己的回调线程里停 ——
+        on_frame_arrived 里已经加了"看到 stop_flag 就 stop"的分支。
+        窗口静止时 WGC 本来就不产帧，回调不会再来，此时这个线程作为 daemon 一直挂着，
+        进程退出时随之回收，不影响功能。
+        """
+        self.stop_flag.set()
+
+    # ------------------------------------------------------------------ 跑
+    def run(self) -> None:
+        try:
+            from windows_capture import WindowsCapture
+        except Exception as e:                     # noqa: BLE001
+            self.err = f"没有 windows_capture：{e}"
+            return
+        try:
+            cap = WindowsCapture(
+                window_hwnd=self.hwnd,
+                cursor_capture=False,
+                minimum_update_interval=self.min_interval,
+            )
+        except Exception as e:                     # noqa: BLE001
+            self.err = f"WGC 初始化失败：{type(e).__name__}: {e}"
+            return
+
+        @cap.event
+        def on_frame_arrived(frame, capture_control):   # noqa: ANN001, ARG001
+            if self.stop_flag.is_set():
+                try:
+                    capture_control.stop()
+                except Exception:
+                    pass
+                return
+            try:
+                import cv2
+                import numpy as np
+
+                buf = frame.frame_buffer
+                if buf is None:
+                    return
+                arr = np.asarray(buf)
+                if arr.ndim != 3:
+                    return
+                bgr = cv2.cvtColor(arr, cv2.COLOR_BGRA2BGR) if arr.shape[2] == 4 else arr
+                h, w = bgr.shape[:2]
+                if w > self.max_w:
+                    s = self.max_w / float(w)
+                    bgr = cv2.resize(bgr, (self.max_w, max(1, int(h * s))))
+                ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+                if ok:
+                    with self.lock:
+                        self._jpeg = enc.tobytes()
+            except Exception:
+                pass
+
+        @cap.event
+        def on_closed():                                # noqa: ANN202
+            self.err = "窗口已关闭"
+            self.stop_flag.set()
+
+        try:
+            self.ctl = cap.start_free_threaded()
+            self.ctl.wait()
+        except Exception as e:                     # noqa: BLE001
+            self.err = f"WGC 运行失败：{type(e).__name__}: {e}"
+
+
+class Capture:
+    """只管一个子进程；同一时刻只允许一路采集。"""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.proc: subprocess.Popen | None = None
+        self.hwnd = 0
+        self.title = ""
+        self.started = 0.0
+        self.log_path: Path | None = None
+        # 页面里那块「实时画面」到底接上没有：由 capture-preview.js 回报
+        self.preview: dict = {}
+        self.roi_norm: tuple | None = None
+        # WGC 预览（拿被采窗口本身，而不是浏览器那套屏幕捕获）
+        self.tap: subprocess.Popen | None = None
+
+    def set_preview(self, info: dict) -> None:
+        with self.lock:
+            self.preview = dict(info or {})
+
+    def running(self) -> bool:
+        with self.lock:
+            return self.proc is not None and self.proc.poll() is None
+
+    def state(self) -> dict:
+        with self.lock:
+            alive = self.proc is not None and self.proc.poll() is None
+            d = {"running": alive, "hwnd": self.hwnd, "title": self.title,
+                 "pid": (self.proc.pid if alive else 0),
+                 "since_s": round(time.time() - self.started, 1) if alive else 0.0,
+                 "returncode": (None if alive or self.proc is None else self.proc.returncode)}
+            d["roi_norm"] = list(self.roi_norm) if self.roi_norm else None
+        tail = []
+        if self.log_path and self.log_path.exists():
+            try:
+                tail = self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]
+            except OSError:
+                tail = []
+        d["log_tail"] = tail
+        d["preview"] = dict(self.preview)
+        return d
+
+    def start_tap(self, hwnd: int) -> None:
+        """预览抓帧单独起一个进程（tools/frame_tap.py）。
+
+        不能在本进程里开 WGC：同一个 hwnd 开第二次会把整个进程带走（实测第二轮
+        start 直接连接被 reset）。子进程用 taskkill /T /F 收，这条路验证过不会波及自己。
+        """
+        self.stop_tap()
+        out = OUT / "tap.jpg"
+        cmd = [_python(), "-m", "tools.frame_tap", "--hwnd", str(hwnd), "--out", str(out)]
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(SRC) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
+        env.pop("ELECTRON_RUN_AS_NODE", None)
+        try:
+            fh = open(OUT / "frame_tap.log", "w", encoding="utf-8")   # noqa: SIM115
+            self.tap = subprocess.Popen(
+                cmd, cwd=str(SRC), env=env, stdout=fh, stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            _log(f"预览抓帧已启动 pid={self.tap.pid} hwnd={hwnd} -> {out.name}")
+        except Exception as e:                     # noqa: BLE001
+            self.tap = None
+            _log(f"预览抓帧启动失败：{e!r}")
+
+    def stop_tap(self) -> None:
+        p = self.tap
+        self.tap = None
+        if p is None or p.poll() is not None:
+            return
+        try:
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
+                           capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            p.terminate()
+
+    def frame_jpeg(self) -> bytes | None:
+        """读 tools/frame_tap.py 写出来的那张图；超过 3 秒没更新就当没有。"""
+        p = OUT / "tap.jpg"
+        try:
+            if not p.exists() or time.time() - p.stat().st_mtime > 3.0:
+                return None
+            data = p.read_bytes()
+            return data or None
+        except OSError:
+            return None
+
+    def start(self, hwnd: int, title: str, roi_norm: tuple | None = None) -> dict:
+        if self.running():
+            return {"ok": False, "error": "已经在采了，先停再起", **self.state()}
+        if not hwnd:
+            return {"ok": False, "error": "没给 hwnd"}
+        ts = time.strftime("%H%M%S")
+        self.log_path = OUT / f"capture_{ts}.log"
+        # 换窗口就丢掉上一次的框：归一化坐标是"相对上一块画面"的，套到新窗口上
+        # 会指着完全不相干的地方（今天实测：框还在、人没了，平台一路"补丁内检不到脸"）。
+        if roi_norm and self.hwnd and int(hwnd) != int(self.hwnd):
+            _log(f"换窗口 hwnd {self.hwnd}→{hwnd}，丢弃上一次的手动框选")
+            roi_norm = None
+        # 注意：--i-consent 是 ui.py 的参数，app.py（headless）不认；headless 没有界面也不需要弹窗
+        cmd = [_python(), "-m", "client.app", "--headless", "--hwnd", str(hwnd)]
+        if roi_norm:
+            # 手动框选：归一化坐标（0~1）交给采集端，窗口缩放不会漂。
+            cmd += ["--roi", ",".join(f"{float(v):.4f}" for v in roi_norm)]
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(SRC) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        # 采集端会往 stdout 打中文和符号；GBK 控制台编不出就抛 UnicodeEncodeError 整个进程退出
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
+        env.pop("ELECTRON_RUN_AS_NODE", None)
+        fh = open(self.log_path, "w", encoding="utf-8")   # noqa: SIM115 - 交给子进程持有
+        with self.lock:
+            self.proc = subprocess.Popen(
+                cmd, cwd=str(SRC), env=env, stdout=fh, stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.hwnd, self.title, self.started = hwnd, title, time.time()
+            pid = self.proc.pid
+        _log(f"采集启动 pid={pid} hwnd={hwnd} {title!r} log={self.log_path.name}")
+        # 预览单独开一路 WGC：拿的就是这个窗口，和采集端看到的是同一块画面
+        self.start_tap(hwnd)
+        time.sleep(1.2)                      # 给它时间连上 WS，状态查询才有意义
+        st = self.state()
+        if not st["running"]:
+            st["hint"] = f"启动后立刻退出了，看 {self.log_path}"
+        return {"ok": st["running"], **st}
+
+    def stop(self) -> dict:
+        with self.lock:
+            p = self.proc
+        if p is None or p.poll() is not None:
+            return {"ok": True, "note": "本来就没在采", **self.state()}
+        try:
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
+                           capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            p.terminate()
+        try:
+            p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        self.stop_tap()
+        _log("采集已停")
+        return {"ok": True, **self.state()}
+
+
+CAP = Capture()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "DualGuardCaptureHost/1.0"
+
+    def log_message(self, fmt, *args):   # 别把每 0.7 秒一次的状态轮询刷进日志
+        if "/capture/state" not in (args[0] if args else ""):
+            _log(fmt % args)
+
+    # ---------------------------------------------------------------- 工具
+    def _cors(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")   # file:// 的 Origin 是 null
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+
+    def _send(self, code: int, obj: dict) -> None:
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self._cors()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_bytes(self, code: int, body: bytes, ctype: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self._cors()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return {}
+        try:
+            return json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        except (ValueError, UnicodeDecodeError):
+            return {}
+
+    # ---------------------------------------------------------------- 路由
+    def do_OPTIONS(self) -> None:                     # noqa: N802
+        self.send_response(204)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self) -> None:                         # noqa: N802
+        path = self.path.split("?")[0]
+        if path in ("/capture/windows", "/capture/window_list"):
+            try:
+                wins = list_windows()
+            except Exception as e:                    # noqa: BLE001
+                self._send(500, {"ok": False, "error": f"枚举窗口失败：{e}"})
+                return
+            self._send(200, {"ok": True, "windows": wins, "count": len(wins)})
+        elif path == "/capture/state":
+            self._send(200, {"ok": True, **CAP.state()})
+        elif path == "/capture/frame.jpg":
+            # 网页里的「实时画面」直接 <img src="/capture/frame.jpg?ts=…"> 轮询这一路。
+            # 走 WGC 抓被采窗口本身，不依赖 Chromium 的屏幕捕获。
+            jpg = CAP.frame_jpeg()
+            if not jpg:
+                self._send(404, {"ok": False, "error": "还没有画面（采集没在跑，或窗口抓不到）"})
+                return
+            self._send_bytes(200, jpg, "image/jpeg")
+        elif path in ("/", "/capture"):
+            self._send(200, {"ok": True, "service": "capture-host",
+                             "routes": ["/capture/windows", "/capture/start",
+                                        "/capture/stop", "/capture/state"]})
+        else:
+            self._send(404, {"ok": False, "error": f"没有 {path}"})
+
+    def do_POST(self) -> None:                        # noqa: N802
+        path = self.path.split("?")[0]
+        body = self._body()
+        if path == "/capture/start":
+            hwnd = int(body.get("hwnd") or 0)
+            title = str(body.get("title") or "")
+            rect = body.get("rect") or None
+            roi_norm = None
+            if isinstance(rect, (list, tuple)) and len(rect) == 4:
+                try:
+                    vals = tuple(float(v) for v in rect)
+                    if all(0.0 <= v <= 1.0 for v in vals):
+                        roi_norm = vals
+                except (TypeError, ValueError):
+                    roi_norm = None
+            if not hwnd and title:
+                hit = [w for w in list_windows() if title.lower() in w["title"].lower()]
+                if not hit:
+                    self._send(404, {"ok": False, "error": f"没有标题含「{title}」的窗口"})
+                    return
+                hwnd, title = hit[0]["hwnd"], hit[0]["title"]
+            CAP.roi_norm = roi_norm  # 重启后 state 里还看得见这次框的范围
+            self._send(200, CAP.start(hwnd, title, roi_norm))
+        elif path == "/capture/stop":
+            self._send(200, CAP.stop())
+        elif path == "/capture/preview":
+            # 页面里的「实时画面」接上流之后回报一次；没有它就只能靠肉眼判断
+            CAP.set_preview(body if isinstance(body, dict) else {})
+            self._send(200, {"ok": True})
+        else:
+            self._send(404, {"ok": False, "error": f"没有 {path}"})
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="采集端本地控制口（网页当遥控器用）")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("SHENYING_CAPTURE_PORT", "8770")))
+    ap.add_argument("--host", default="127.0.0.1")
+    args = ap.parse_args()
+
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    srv.daemon_threads = True
+    _log(f"监听 http://{args.host}:{args.port}   （Python {sys.version.split()[0]}）")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        _log("收到 Ctrl+C")
+    finally:
+        if CAP.running():
+            CAP.stop()
+        srv.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

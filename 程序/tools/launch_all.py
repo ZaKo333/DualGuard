@@ -1,0 +1,950 @@
+"""一键启动：上游鉴真(20091) + 服务端(8000) + 采集控制口(8770) + 桌宠 + 球 + Electron 桌面壳。
+
+设计原则
+--------
+1. **变量只有一个来源**：`configs/backend.bat`（端口/解释器/套件路径）与 `secrets.bat`（key）。
+   本脚本不复制一份默认值，避免"编排的端口和 start_all 的端口不一样"。
+2. **幂等**：端口已 LISTEN 就跳过，不重复起进程；重复双击只会把已有的那套复用起来。
+3. **可拆**：`--only upstream|server|shell` 只起一件，`--manual` 只打印命令不执行
+   （演示时想逐个进程手动起、自己指着屏幕讲"这是模型进程、这是 API"，就用这个模式）。
+4. **收尾**：默认只结束"本脚本起的"进程；已经开着的（别人起的）不动。
+
+用法
+----
+    python 程序/tools/launch_all.py                 # 全起（推荐：双击 DualGuard.exe 等价）
+    python 程序/tools/launch_all.py --manual         # 只打印三条命令 + 代码地址
+    python 程序/tools/launch_all.py --only server    # 只起服务端
+    python 程序/tools/launch_all.py --check          # 只体检，不起任何进程
+    python 程序/tools/launch_all.py --keep           # 壳关掉后不杀后台服务
+
+演示时"把端口删掉"的做法：本文件里 SERVER_PORT / UPSTREAM_PORT 只从 backend.bat 读，
+演示脚本里想串讲"三进程各自起"，用 --manual 打出来照着敲即可；要彻底不自动拉，
+把 main() 里 `start_upstream` / `start_server` 两段去掉，只留 `start_shell`。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import socket
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+# 控制台编码兜底：cmd 双击是 936、PowerShell 管道是 UTF-8，
+# 打印中文时不因为编码不匹配抛 UnicodeEncodeError 把启动打断。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")   # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        pass
+
+HERE = Path(__file__).resolve().parent          # 程序/tools（源码）或 _MEIPASS/tools（打包）
+if getattr(sys, "frozen", False):
+    # 打包成 DualGuard.exe 后有两种摆法，都要能认：
+    #  ① 包根：DualGuard\DualGuard.exe        → SRC = DualGuard\程序
+    #  ② 旧摆法：程序\dist\DualGuard.exe → SRC = 程序
+    _exe_dir = Path(sys.executable).resolve().parent
+    _sibling = _exe_dir / "程序"
+    if _sibling.is_dir():
+        ROOT = _exe_dir
+        SRC = _sibling
+    elif _exe_dir.name.lower() == "dist":
+        SRC = _exe_dir.parent
+        ROOT = SRC.parent
+    else:
+        SRC = _exe_dir
+        ROOT = _exe_dir.parent
+else:
+    SRC = HERE.parent                            # 程序/
+    ROOT = SRC.parent                            # 项目根
+LOGDIR = SRC / "out"
+BACKEND_BAT = SRC / "configs" / "backend.bat"
+LOCAL_BAT = SRC / "configs" / "backend.local.bat"   # install_env.py --bootstrap 生成
+SECRETS_BAT = SRC / "secrets.bat"
+
+# 三个被编排的进程（代码地址写在这里，方便别人对着看）
+SERVICES = {
+    "upstream": {
+        "label": "上游鉴真（GenD 视觉 + tropa 音频）",
+        "code": r"鉴真模型\RealHuman-Detection-Suite-v2.1\RealHuman-Detection-Suite\rh-ai-detector\app.py",
+        "launched_by": r"程序\start_all.bat（第 93/98 行）或本脚本 start_upstream()",
+    },
+    "server": {
+        "label": "后端 API（FastAPI / uvicorn）",
+        "code": r"程序\server\api\main.py",
+        "launched_by": r"程序\start_all.bat（第 106 行）或 dist\ShenYingServer\ShenYingServer.exe",
+    },
+    "shell": {
+        "label": "桌面壳（Electron，本地 file:// 加载 web/index.html，接口打 8000）",
+        "code": r"界面\ui-shell\main.js",
+        "launched_by": r"本脚本 start_shell()（electron.exe . ；--no-shell 可关）",
+    },
+    "client": {
+        "label": "采集客户端（PySide6：选窗口抓帧 + 人脸 ROI + 上行）",
+        "code": r"程序\tools\capture_host.py",
+        "launched_by": r"本脚本 start_capture_host()（无界面，网页当遥控器）",
+    },
+    "pet": {
+        "label": "桌宠监听（会议门控 + 回环采集 + ASR + 诈骗规则 + 鉴真）",
+        "code": r"程序\tools\mic_cue.py",
+        "launched_by": r"本脚本 start_pet()（--no-pet 可关）",
+    },
+    "ball": {
+        "label": "悬浮球宿主（轮询 /api/pet/state 改颜色）",
+        "code": r"程序\tools\ball_state_host.py",
+        "launched_by": r"本脚本 start_ball()（--no-ball 可关）",
+    },
+}
+
+SET_RE = re.compile(r'^\s*set\s+"?([A-Za-z_][A-Za-z0-9_]*)=([^"]*)"?\s*$')
+
+
+def read_bat_vars(path: Path) -> dict:
+    """把 set "K=V" 读成字典；模板里的 %VAR% 做一次展开。"""
+    out: dict = {}
+    if not path.exists():
+        return out
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "gbk", "utf-8"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        return out
+    for line in text.splitlines():
+        m = SET_RE.match(line)
+        if not m:
+            continue
+        k, v = m.group(1), m.group(2)
+        for _ in range(3):  # 简单展开 %X%
+            def sub(mm):
+                return out.get(mm.group(1), mm.group(0))
+            new = re.sub(r"%([A-Za-z_][A-Za-z0-9_]*)%", sub, v)
+            if new == v:
+                break
+            v = new
+        out[k] = v
+    return out
+
+
+def cfg() -> dict:
+    """合并 backend.bat + backend.local.bat + secrets.bat + 环境变量（后者优先）。
+
+    backend.bat 只写 SUITE 和三个端口；backend.local.bat 由
+    `install_env.py --bootstrap` 生成（本机解释器路径，用 conda 还是 venv 各不相同），
+    不入 git。都没有时才退回"用 %USERPROFILE% 推 conda 环境"的老默认值。
+    """
+    v = read_bat_vars(BACKEND_BAT)
+    v.update(read_bat_vars(LOCAL_BAT))
+    v.update(read_bat_vars(SECRETS_BAT))
+    home = Path(os.environ.get("USERPROFILE") or Path.home())
+    defaults = {
+        "PORT_OURS": "8000",
+        "PORT_FACE": "20091",
+        "SINGLE_UPSTREAM": "1",
+        "PY_RHAI": str(home / ".conda" / "envs" / "rhai" / "python.exe"),
+        "PY_SY": str(home / ".conda" / "envs" / "shenying" / "python.exe"),
+    }
+    for k, d in defaults.items():
+        if not v.get(k):
+            v[k] = d
+    for k in ("SUITE", "PY_RHAI", "PY_SY", "PORT_FACE", "PORT_OURS", "PORT_LIVE",
+              "SHENYING_RECHECK_KEY", "SHENYING_AUDIO_RECHECK_KEY", "SHENYING_TOKEN",
+              "SINGLE_UPSTREAM"):
+        if os.environ.get(k):
+            v[k] = os.environ[k]
+    return v
+
+
+def port_listening(port: int, host: str = "127.0.0.1") -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.6)
+        return s.connect_ex((host, port)) == 0
+
+
+def wait_port(port: int, timeout: float, what: str) -> bool:
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if port_listening(port):
+            return True
+        time.sleep(0.5)
+    print(f"[timeout] {what} :{port} 在 {timeout:.0f}s 内没有 LISTEN")
+    return False
+
+
+def http_ok(url: str, headers: dict | None = None, timeout: float = 4.0) -> tuple[bool, str]:
+    req = urllib.request.Request(url, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = r.read(400)
+            return True, f"{r.status} {body[:200]!r}"
+    except urllib.error.HTTPError as e:
+        return False, f"HTTP {e.code}"
+    except Exception as e:  # noqa: BLE001
+        return False, f"{type(e).__name__}: {e}"
+
+
+def healthz_axes(url: str, timeout: float = 4.0) -> dict:
+    """读 /healthz 的三条轴状态。拿不到就返回空字典（调用方按"不知道"处理）。"""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return {}
+    return {
+        "recheck": str(d.get("recheck_backend") or ""),
+        "audio": str(d.get("audio_recheck_backend") or ""),
+        "gen": d.get("generated_available"),
+    }
+
+
+def spawn(name: str, cmd: list, cwd: Path, env_extra: dict) -> subprocess.Popen:
+    LOGDIR.mkdir(parents=True, exist_ok=True)
+    log = open(LOGDIR / f"launcher_{name}.log", "ab", buffering=0)
+    env = os.environ.copy()
+    env.update({k: str(v) for k, v in env_extra.items() if v is not None})
+    # 明确关掉"把自己当 node"的继承变量，避免 Electron 被当 Node 起（历史坑）
+    env.pop("ELECTRON_RUN_AS_NODE", None)
+    print(f"[start] {name}: {Path(cmd[0]).name} (cwd={cwd})")
+    flags = 0
+    if os.name == "nt":
+        # DETACHED_PROCESS：子进程不挂在启动器的控制台上。
+        # 2026-12-09 实测：只给 CREATE_NO_WINDOW 时子进程仍共用父控制台，
+        # 启动器一退出（关控制台窗口 / Ctrl+C / 脚本跑完），ShenYingServer 被
+        # 一起带走 —— 端口 8000 消失、20091 还活着，界面变成"永远等待结果"。
+        flags = (subprocess.CREATE_NEW_PROCESS_GROUP
+                 | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                 | getattr(subprocess, "DETACHED_PROCESS", 0))
+    return subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
+
+
+def pid_alive(pid: int) -> bool:
+    """PID 还活着吗（Windows 用 OpenProcess，不用 os.kill：后者在 Windows 上会 TerminateProcess）。"""
+    if not pid or pid <= 0:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        code = ctypes.c_ulong(0)
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == 259  # STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def pid_path(name: str) -> Path:
+    return LOGDIR / f"{name}.pid"
+
+
+def running_pid(name: str) -> int:
+    """读 pid 文件；死了就清掉。返回 0 表示没有活着的实例。"""
+    p = pid_path(name)
+    try:
+        pid = int(p.read_text(encoding="utf-8").strip() or 0)
+    except Exception:  # noqa: BLE001
+        return 0
+    if pid_alive(pid):
+        return pid
+    p.unlink(missing_ok=True)
+    return 0
+
+
+def remember_pid(name: str, proc: subprocess.Popen | None) -> None:
+    if proc is not None:
+        try:
+            pid_path(name).write_text(str(proc.pid), encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def http_json(url: str, timeout: float = 6.0) -> dict | None:
+    """直接取 JSON（不用 http_ok 的可读串：里面 bytes repr 的 \\xNN 会让 json 解析失败）。"""
+    try:
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", errors="replace"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def stale_hint(url: str, name: str) -> None:
+    """端口已在跑时提醒一句：跳过的是"起"，不是"版本对"。
+
+    今晚的坑：8000 上跑的是改代码之前的旧进程，接口全 401，代码却是新的。
+    用 /healthz 的 uptime_s 反推启动时刻，让人一眼看出"它比我的提交老"。
+    """
+    data = http_json(url)
+    if not data:
+        ok, msg = http_ok(url, timeout=6.0)
+        print(f"         └ {name} 未通过健康检查：{msg}")
+        return
+    try:
+        up = float(data.get("uptime_s") or 0)
+    except Exception:  # noqa: BLE001
+        up = 0.0
+    if up <= 0:
+        print(f"         └ 若刚改过代码，先停掉再起：跳过不等于版本对")
+        return
+    started = time.strftime("%H:%M:%S", time.localtime(time.time() - up))
+    print(f"         └ 它起于 {started}（已跑 {up/60:.0f} 分钟）；"
+          f"若最后一次提交晚于这个时间，先停掉再起 —— 跳过不等于版本对")
+
+
+SUITE_REL = ("鉴真模型", "RealHuman-Detection-Suite-v2.1", "RealHuman-Detection-Suite")
+
+
+def _suite_target() -> Path:
+    """仓库里上游套件的真实位置（目录挪过也能找到）。"""
+    cand = ROOT.joinpath(*SUITE_REL)
+    if (cand / "rh-ai-detector" / "app.py").is_file():
+        return cand
+    base = ROOT / "鉴真模型"
+    if base.is_dir():
+        for p in base.glob("*/*/rh-ai-detector/app.py"):
+            return p.parent.parent
+    return cand
+
+
+def ensure_suite_link(link: str) -> str:
+    """保证 backend.bat 里的 SUITE（默认 C:\\rh-suite2）能走到真实套件。
+
+    2026-12-09 项目根目录改名后，这条 junction 变成死链：链接本身还在
+    （`lexists` 为真），但一列目录就报「未能找到路径的一部分」，上游起不来，
+    只留下一句「上游代码不存在」。链接是仓库外的绝对路径，git 管不到它，
+    所以每次启动都对一遍、断了就重建 —— 别指望上一个人记得手工修。
+    """
+    if not link:
+        return link
+    exe = Path(link) / "rh-ai-detector" / "app.py"
+    if exe.is_file():
+        return link
+    target = _suite_target()
+    if not (target / "rh-ai-detector" / "app.py").is_file():
+        print(f"[FAIL] 上游套件找不到：{target}（仓库里没有，链接也没指向它）")
+        return link
+    lp = Path(link)
+    if lp.is_dir() and not os.path.islink(lp):
+        print(f"[FAIL] {link} 是个真目录、不是链接，不敢动；请手工处理")
+        return link
+    print(f"[link] {link} 走不通 → 重建链接到 {target}")
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    f"if (Test-Path -LiteralPath '{link}') {{ "
+                    f"Remove-Item -LiteralPath '{link}' -Force -Recurse }}"],
+                   capture_output=True)
+    r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                        f"New-Item -ItemType Junction -Path '{link}' -Target '{target}' | Out-Null"],
+                       capture_output=True, text=True, errors="replace")
+    if not (Path(link) / "rh-ai-detector" / "app.py").is_file():
+        print(f"[FAIL] 重建链接失败：{(r.stderr or r.stdout or '').strip()[:200]}")
+    else:
+        print(f"[link] 好了：{link} -> {target}")
+    return link
+
+
+def start_upstream(c: dict, wait: float) -> subprocess.Popen | None:
+    port = int(c.get("PORT_FACE") or 20091)
+    if port_listening(port):
+        print(f"[skip] 上游已在 :{port} LISTEN（不是我起的，退出时不动它）")
+        stale_hint(f"http://127.0.0.1:{port}/api/health", "上游")
+        return None
+    py = c.get("PY_RHAI") or ""
+    suite = ensure_suite_link(c.get("SUITE") or "")
+    if not py or not Path(py).exists():
+        print(f"[FAIL] 上游解释器不存在：{py or '(backend.bat 里没有 PY_RHAI)'}")
+        return None
+    svc = Path(suite) / "rh-ai-detector"
+    if not (svc / "app.py").exists():
+        print(f"[FAIL] 上游代码不存在：{svc / 'app.py'}（backend.bat 的 SUITE 指向 {suite}）")
+        return None
+    env = {
+        "PYTHONPATH": str(SRC / "_windows_shim"),
+        "RHAI_API_KEY": c.get("SHENYING_RECHECK_KEY") or "",
+        "RHAI_PORT": port,
+        "RHAI_INTRA_THREADS": "6",
+    }
+    p = spawn("upstream", [py, "app.py"], svc, env)
+    wait_port(port, wait, "上游")
+    return p
+
+
+def ensure_server_configs(exe_dir: Path) -> None:
+    """把 configs/server.yaml 与 secrets.bat 放到服务端 exe 同级。
+
+    打包后的服务端 `ROOT = exe 所在目录`，它去 `ROOT/configs/server.yaml` 读配置、
+    去 `ROOT/secrets.bat` 补上游 key（`server/api/main.py:50-59`）。
+    PyInstaller 不会自动带这两个文件，缺了的后果不是报错而是**静默走内置默认值**：
+    2026-12-09 冷启动实测就是这么翻车的——复核被当成 `enabled=false` 关掉，
+    融合退回 enter_p=0.8/exit_p=0.55、audio_ai_threshold=0.98，
+    界面上一切正常，只是鉴真整条链没在工作。
+
+    只在缺失或源码更新时覆盖，别人的改动不硬盖。
+    """
+    import shutil
+
+    cfg_dst = exe_dir / "configs" / "server.yaml"
+    cfg_src = SRC / "configs" / "server.yaml"
+    copied = []
+    if cfg_src.exists():
+        need = (not cfg_dst.exists()) or (cfg_src.stat().st_mtime > cfg_dst.stat().st_mtime)
+        if need:
+            cfg_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(cfg_src, cfg_dst)
+            copied.append("configs/server.yaml")
+    sec_src = SRC / "secrets.bat"
+    sec_dst = exe_dir / "secrets.bat"
+    if sec_src.exists() and not sec_dst.exists():
+        shutil.copy2(sec_src, sec_dst)
+        copied.append("secrets.bat")
+    if copied:
+        print(f"[cfg] 已补到 {exe_dir}：{', '.join(copied)}")
+    elif not cfg_dst.exists():
+        print(f"[WARN] 找不到 {cfg_src}，服务端会用内置默认值（复核可能被判为未启用）")
+
+
+def start_server(c: dict, wait: float) -> subprocess.Popen | None:
+    port = int(c.get("PORT_OURS") or 8000)
+    if port_listening(port):
+        print(f"[skip] 服务端已在 :{port} LISTEN（不是我起的，退出时不动它）")
+        stale_hint(f"http://127.0.0.1:{port}/healthz", "服务端")
+        return None
+    up = c.get("PORT_FACE") or "20091"
+    env = {
+        "SHENYING_TOKEN": c.get("SHENYING_TOKEN") or "dev-token",
+        "SHENYING_FACE_BACKEND": "recheck",
+        # 这两行是 2026-12-09 冷启动实测补的：只给 URL 不够，
+        # `server/api/main.py:100/125` 的开关是 SHENYING_RECHECK / SHENYING_AUDIO_RECHECK，
+        # 不设就走 yaml；而打包版没带 yaml 时它们默认关，日志会写"未启用"，界面却一切正常。
+        "SHENYING_RECHECK": "1",
+        "SHENYING_AUDIO_RECHECK": "1",
+        "SHENYING_RECHECK_URL": f"http://127.0.0.1:{up}",
+        "SHENYING_RECHECK_KEY": c.get("SHENYING_RECHECK_KEY") or "",
+        "SHENYING_AUDIO_RECHECK_URL": f"http://127.0.0.1:{up}",
+        "SHENYING_AUDIO_RECHECK_KEY": c.get("SHENYING_AUDIO_RECHECK_KEY") or c.get("SHENYING_RECHECK_KEY") or "",
+        # 2026-12-09：整脸生成轴的模型默认按"仓库里的历史位置"找
+        # （`模型资源\gend_feat.onnx`），那份已经在 12-03 挪进 `models\face\`。
+        # 打包版 ROOT 是 exe 目录，相对路径根本找不到 → /healthz 报
+        # `generated_available:false / 缺特征模型`。这里按 `generated_scorer._resolve()`
+        # 的契约直接给根目录（它会拼 `face\<name>`）。
+        "SHENYING_MODELS": str(SRC / "models"),
+    }
+    exe = SRC / "dist" / "ShenYingServer" / "ShenYingServer.exe"
+    if exe.exists():
+        ensure_server_configs(exe.parent)
+        p = spawn("server", [str(exe)], exe.parent, env)
+
+    else:
+        py = c.get("PY_SY") or sys.executable
+        print(f"[warn] 没有 {exe}，退回源码模式：{py} -m uvicorn ...")
+        p = spawn("server", [py, "-m", "uvicorn", "server.api.main:app",
+                             "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
+                  SRC, env)
+    wait_port(port, wait, "服务端")
+    return p
+
+
+def start_shell(c: dict, base: str, hold: bool) -> subprocess.Popen | None:
+    """桌面壳：Electron 打开本地 web/index.html，接口地址经 SHENYING_API 传给页面。
+
+    方案 A（5号 8bb833a）：壳 loadFile 本地 `ui-shell/web/index.html`，
+    `main.js:8` 读 `SHENYING_API` → `?api=` → `route-settings.js` 落成页面配置。
+    **不能给 `SHENYING_URL`** —— 那是"回退到从 HTTP 取页面"的开关，而 1号 0ab7a12
+    之后 8000 不再托管页面（/index.html 404），设了只会开出 404 页。
+    """
+    shell_dir = ROOT / "界面" / "ui-shell"
+    electron = shell_dir / "node_modules" / "electron" / "dist" / "electron.exe"
+    if not electron.exists():
+        print(f"[FAIL] Electron 不在：{electron}（先在 ui-shell 里 npm install）")
+        return None
+    env = {"SHENYING_API": base.rstrip("/")}
+    p = spawn("shell", [str(electron), "."], shell_dir, env)
+    if hold:
+        print("[hold] 等壳退出（关掉窗口即收尾；Ctrl+C 也可以）")
+        try:
+            p.wait()
+        except KeyboardInterrupt:
+            pass
+    return p
+
+
+def start_guarded(name: str, label: str, fn, c: dict, base: str) -> subprocess.Popen | None:
+    """没有端口的子进程（采集口/桌宠/球）用 pid 文件去重。
+
+    2026-12-09 实测：这三个不占独占端口时会被起第二份 —— 两个 capture_host 同时
+    绑 8770（allow_reuse_address，请求随机落到其中一个），两份 mic_cue 抢同一个回环，
+    两份悬浮球叠在一起。端口查不出重复，所以只能记账。
+    """
+    pid = running_pid(name)
+    if pid:
+        print(f"[skip] {label}已在跑 pid={pid}（上一轮留下的；要换新的先把它关掉）")
+        return None
+    proc = fn(c, base)
+    remember_pid(name, proc)
+    return proc
+
+
+def start_capture_host(c: dict, base: str) -> subprocess.Popen | None:
+    """采集端的本地控制口（不弹窗）：网页当遥控器用。
+
+    为什么要它：采集要靠 WGC + WASAPI，必须跑成本机进程；但演示只允许有一个交互窗口，
+    所以采集进程不带界面，网页通过 http://127.0.0.1:8770 列窗口 / 开始 / 停止。
+    """
+    py = c.get("PY_SY") or sys.executable
+    env = {"PYTHONPATH": str(SRC), "PY_SY": py,
+           "SHENYING_CAPTURE_PORT": os.environ.get("SHENYING_CAPTURE_PORT", "8770")}
+    p = spawn("capture_host", [py, "-m", "tools.capture_host"], SRC, env)
+    time.sleep(1.2)
+    if p.poll() is not None:
+        print(f"[WARN] 采集控制口一起来就退了，看 {LOGDIR}\\launcher_capture_host.log")
+        return p
+    port = env["SHENYING_CAPTURE_PORT"]
+    print(f"[ok] 采集控制口 ::{port}（网页里选窗口开始采集；不带界面窗口）")
+    return p
+
+
+def start_pet(c: dict, base: str) -> subprocess.Popen | None:
+    """桌宠监听：会议门控 → 回环/麦克风 → SenseVoice → 规则 → 命中才喂鉴真。
+
+    `--recheck` 必须带：不带就只有"听 + 转写 + 打关键词"，不接鉴真模型
+    （mic_cue.py:432 默认是关的，2026-12-09 之前一键启动因此少了这一环）。
+    `--i-consent` 让自动化跳过授权弹窗；授权文案本身仍由 client/consent.py 管。
+    `--quiet` 让探针窗隐藏、只留托盘（1号 41674ba）：演示时桌面上不该多一个窗口，
+    状态看悬浮球就够；要排查就单独 `python tools\\mic_cue.py` 起带窗的。
+    """
+    script = SRC / "tools" / "mic_cue.py"
+    if not script.exists():
+        print(f"[FAIL] 桌宠监听脚本不存在：{script}")
+        return None
+    cmd = [
+        c.get("PY_SY") or "python", str(script),
+        "--recheck",
+        "--source", "auto",          # 先回环（会议里对方的声音），不可用再退麦克风
+        "--publish", base.rstrip("/"),
+        "--i-consent",
+        "--quiet",
+    ]
+    p = spawn("pet", cmd, SRC, {"SHENYING_TOKEN": c.get("SHENYING_TOKEN")})
+    time.sleep(1.5)                   # 让 ASR 加载失败的报错先落进日志
+    if p.poll() is not None:
+        print(f"[WARN] 桌宠监听起来就退了，看 {LOGDIR}\\launcher_pet.log")
+    else:
+        print("[ok] 桌宠监听已起（会议里才识别；不在会议里不转写）")
+    return p
+
+
+def ball_host_pids() -> list[int]:
+    """按命令行找在跑的球宿主（python.exe / pythonw.exe 都算）。"""
+    try:
+        ps = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe' or Name='pythonw.exe'\" | "
+              "Where-Object { $_.CommandLine -like '*ball_state_host*' } | "
+              "Select-Object -ExpandProperty ProcessId")
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                           capture_output=True, text=True, timeout=25,
+                           encoding="utf-8", errors="replace")
+        return [int(x.strip()) for x in (r.stdout or "").splitlines() if x.strip().isdigit()]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def ball_scale_from_settings(base: str, token: str, default: str = "0.875") -> str:
+    """读后端设置里的 ball_scale。
+
+    以前这里硬写 0.875：用户在设置页把球径改成 48 或 64 之后，每次启动都会被
+    球宿主判成"命令行与设置不一致"→ 换进程重启一次（日志里那行"换进程重启"）。
+    多花 2~3 秒，还让 [ok] 那行看起来像失败。读设置就没这问题。
+    """
+    import json as _json
+    import urllib.request
+    url = base.rstrip("/") + "/api/pet/settings"
+    try:
+        req = urllib.request.Request(url)
+        if token:
+            req.add_header("Authorization", "Bearer " + token)
+        with urllib.request.urlopen(req, timeout=3.0) as r:
+            obj = _json.loads(r.read().decode("utf-8"))
+        v = str((obj or {}).get("ball_scale") or "").strip()
+        if v in ("0.75", "0.875", "1.0"):
+            return v
+    except Exception:  # noqa: BLE001 - 读不到就用默认档，不要卡住启动
+        pass
+    return default
+
+
+
+def pythonw_of(py: str) -> str:
+    """同一个解释器目录下的 pythonw.exe；找不到就原样返回。
+
+    2026-12-10 实测：用 python.exe 起球、并把 stdout 重定向到日志文件时，
+    球会打 `[ball][warn] 球窗口仍然没有画面`（分层窗口不能被隐藏控制台拉起），
+    一键启动出来的球是白的；换成 pythonw.exe 就正常（像素 std≈40）。
+    """
+    raw = py or "python"
+    p = Path(raw)
+    cand = p.with_name("pythonw" + (p.suffix or ".exe")) if p.suffix else p.with_name("pythonw.exe")
+    if cand.exists():
+        return str(cand)
+    # PY_SY 常常是裸命令名（只在 PATH 上），这时先解析出真路径再换
+    hit = shutil.which(raw)
+    if hit:
+        hp = Path(hit)
+        cand = hp.with_name("pythonw" + (hp.suffix or ".exe"))
+        if cand.exists():
+            return str(cand)
+    return raw
+
+
+def start_ball(c: dict, base: str) -> subprocess.Popen | None:
+    """悬浮球宿主：轮询 `/api/pet/state`，按 status/level 换色。
+
+    球本身是 `桌宠` 的产物（第三方交付），这里只跑宿主脚本。
+    """
+    script = SRC / "tools" / "ball_state_host.py"
+    if not script.exists():
+        print(f"[WARN] 球宿主不存在，跳过：{script}")
+        return None
+    cmd = [
+        pythonw_of(str(c.get("PY_SY") or "python")), str(script),
+        "--api", base.rstrip("/"),
+        "--token", c.get("SHENYING_TOKEN") or "",
+        "--scale", ball_scale_from_settings(base, c.get("SHENYING_TOKEN") or ""),
+    ]
+    p = spawn("ball", cmd, SRC, {})
+    # 球宿主在"设置里的球径 ≠ 命令行 --scale"时会**换进程重启**（_restart_with_scale），
+    # 父进程退出、子进程接管 —— 这时 poll() 非空并不代表球没起来，别拿它当失败报警。
+    time.sleep(1.0)
+    if p.poll() is not None:
+        time.sleep(2.0)
+        real = ball_host_pids()
+        if real:
+            print(f"[start] ball: 换进程重启（球径设置与命令行不同），新 pid={real[0]}")
+            print(f"[ok] 悬浮球已起（pid {real[0]}）")
+            return p
+        print(f"[WARN] 球宿主起来就退了，看 {LOGDIR}\\launcher_ball.log")
+    else:
+        print("[ok] 悬浮球已起")
+    return p
+
+
+def manual(c: dict) -> None:
+    up = c.get("PORT_FACE") or "20091"
+    ours = c.get("PORT_OURS") or "8000"
+    suite = c.get("SUITE") or r"C:\rh-suite2"
+    print("=" * 78)
+    print("三条启动命令（逐个敲，配 --manual 讲进程用）")
+    print("=" * 78)
+    print(f"""
+[1] 上游鉴真 :{up}   代码 {SERVICES['upstream']['code']}
+    cd "{suite}\\rh-ai-detector"
+    set PYTHONPATH={SRC}\\_windows_shim
+    set RHAI_API_KEY=%SHENYING_RECHECK_KEY%
+    set RHAI_PORT={up}
+    "{c.get('PY_RHAI')}" app.py
+
+[2] 后端 API :{ours}   代码 {SERVICES['server']['code']}
+    "{SRC}\\dist\\ShenYingServer\\ShenYingServer.exe"
+    （源码模式：{c.get('PY_SY')} -m uvicorn server.api.main:app --host 127.0.0.1 --port {ours}）
+
+[3] 桌面壳（Electron 控制台）  代码 {SERVICES['shell']['code']}
+    cd "{ROOT}\\界面\\ui-shell"
+    set SHENYING_API=http://127.0.0.1:{ours}
+    node_modules\\electron\\dist\\electron.exe .
+    （local file:// 加载 web/index.html；地址只当接口用，别设 SHENYING_URL）
+
+[4] 采集（无窗口，网页当遥控器）  代码 {SERVICES['client']['code']}
+    "{c.get('PY_SY')}" -m tools.capture_host
+    （监听 127.0.0.1:8770；网页里选窗口 → 开始采集。演示只留一个交互窗口，所以默认不起界面）
+    （无界面，网页里选窗口）
+
+[5] 桌宠监听        代码 {SERVICES['pet']['code']}
+    "{c.get('PY_SY')}" "{SRC}\\tools\\mic_cue.py" --recheck --source auto --publish http://127.0.0.1:{ours} --i-consent --quiet
+    （--recheck 不带就只打关键词、不接鉴真；--quiet 藏探针窗只留托盘）
+
+[6] 悬浮球          代码 {SERVICES['ball']['code']}
+    "{c.get('PY_SY')}" "{SRC}\\tools\\ball_state_host.py" --api http://127.0.0.1:{ours} --token <SHENYING_TOKEN> --scale 0.875
+""")
+
+
+# 名字里带这些字的播放设备，回环基本收不到对方声音：
+# 虚拟声卡/串流设备自己不出声，回环里永远是静音，桌宠会一直判「不在会议」。
+VIRTUAL_AUDIO_HINTS = (
+    "steam streaming", "vb-audio", "voicemeeter", "virtual audio", "virtual cable",
+    "cable output", "cable input", "虚拟", "loopback",
+)
+
+
+def default_playback_device() -> tuple[str, str]:
+    """系统默认播放设备的名字（console 角色）。不发声、不改设置，只读。
+
+    桌宠用系统回环抓对方声音，回环绑的就是这台设备（server/core/mic_vad.py::_pick_loopback）。
+    读不到时返回 ("", 原因)。
+    """
+    try:
+        from win_audio import default_playback_name
+    except Exception as exc:  # noqa: BLE001
+        return "", f"win_audio 不可用：{exc}"
+    try:
+        return default_playback_name("console"), ""
+    except Exception as exc:  # noqa: BLE001
+        return "", str(exc)
+
+
+def default_comm_device() -> tuple[str, str]:
+    """默认**通信**设备（腾讯会议 / QQ / 微信语音读的是这个角色）。"""
+    try:
+        from win_audio import default_playback_name
+    except Exception as exc:  # noqa: BLE001
+        return "", f"win_audio 不可用：{exc}"
+    try:
+        return default_playback_name("communications"), ""
+    except Exception as exc:  # noqa: BLE001
+        return "", str(exc)
+
+
+def check_audio_source() -> bool:
+    """体检默认播放设备。返回 False 表示这台设备上跑不出结果。"""
+    name, err = default_playback_device()
+    if not name:
+        print(f"默认播放设备        : 读不到（{err}）")
+        print("                     → 桌宠回环拿不到设备，会自动退回麦克风，只听得到本机说话")
+        return False
+    lowered = name.lower()
+    hit = next((h for h in VIRTUAL_AUDIO_HINTS if h in lowered), "")
+    if hit:
+        print(f"默认播放设备        : {name}")
+        print(f"                     → [WARN] 像虚拟/串流设备（命中 “{hit}”），回环里永远是静音，")
+        print("                       桌宠会一直判「不在会议」。改成真实扬声器/耳机：")
+        print('                       powershell 程序\\tools\\set_default_audio.ps1 -Name "<设备名片段>"')
+        return False
+    print(f"默认播放设备        : {name}  （桌宠回环抓的就是它）")
+
+    comm, _ = default_comm_device()
+    if comm and comm != name:
+        # 这一条最容易踩：在「声音设置」里改默认设备，只改 console/multimedia，
+        # 通信角色单独有一项。腾讯会议照旧往旧设备播，回环录的却是新设备 —— 录到一片静音。
+        # 只报警不改 ok：这台机器上未必用会议软件（自测/演示也可能只抓窗口），
+        # 让它把 --check 判死会让"体检"变成噪音；但演示前必须处理。
+        print(f"默认通信设备        : {comm}")
+        print("                     → [WARN] 和默认播放设备不是同一台。腾讯会议/QQ/微信语音走的是")
+        print("                       「通信」角色，声音会进前者、回环录的是后者，桌宠听到的是静音。")
+        print('                       一条命令把三个角色设成同一台：')
+        print('                       powershell 程序\\tools\\set_default_audio.ps1 -Name "<设备名片段>"')
+        return True
+    if comm:
+        print(f"默认通信设备        : {comm}  （与播放设备一致）")
+    return True
+
+
+def check(c: dict) -> int:
+    up = int(c.get("PORT_FACE") or 20091)
+    ours = int(c.get("PORT_OURS") or 8000)
+    ok = True
+    print(f"backend.bat : {'有' if BACKEND_BAT.exists() else '缺'}")
+    print(f"secrets.bat : {'有' if SECRETS_BAT.exists() else '缺'}")
+    for name, port in (("上游", up), ("服务端", ours)):
+        st = port_listening(port)
+        print(f"{name:6s} :{port}  {'LISTEN' if st else '--'}")
+    for key in ("SHENYING_RECHECK_KEY", "SHENYING_TOKEN"):
+        v = c.get(key) or ""
+        print(f"{key:24s} {'已设' if v and 'change-me' not in v else '缺/仍是模板值'}")
+    exe_s = SRC / "dist" / "ShenYingServer" / "ShenYingServer.exe"
+    # 启动器在包里只放包根（同步脚本的 $excludeFiles 排了 DualGuard.exe，
+    # 包内 程序\dist 下没有它），所以两处都要认，否则包里永远显示"缺"。
+    exe_g = SRC / "dist" / "DualGuard.exe"
+    if not exe_g.exists():
+        exe_g = ROOT / "DualGuard.exe"
+    print(f"ShenYingServer.exe : {'有' if exe_s.exists() else '缺'}")
+    print(f"DualGuard.exe      : {'有' if exe_g.exists() else '缺'}")
+    # 桌宠链：脚本 + ASR 三件模型（缺了监听还能起，但只打关键词、不出人话）
+    for name, rel in (("mic_cue.py", r"tools\mic_cue.py"),
+                      ("ball_state_host.py", r"tools\ball_state_host.py")):
+        p = SRC / rel
+        print(f"{name:19s} : {'有' if p.exists() else '缺'}")
+    asr_dir = ROOT / "模型资源" / "asr"
+    if not asr_dir.exists():  # 产品包里没有 协作记录，模型跟着宿主目录走
+        asr_dir = ROOT / "模型" / "asr"
+    for label, rel in (("ASR sensevoice", r"sensevoice\model.int8.onnx"),
+                       ("ASR tokens", r"sensevoice\tokens.txt"),
+                       ("VAD silero", r"vad\silero_vad.onnx")):
+        p = asr_dir / rel
+        size = f"{p.stat().st_size / 1024 / 1024:.1f}MB" if p.exists() else "--"
+        if p.exists():
+            print(f"{label:19s} : 有 {size}")
+        else:
+            # 演示里"对方说了什么"全靠这三个文件；缺了只剩关键词匹配，讲不了"他说了什么"
+            print(f"{label:19s} : 缺（桌宠转不出文字，只能打关键词）  {p}")
+            ok = False
+    # 模型：缺了不会报错，只会"某一轴静默失效"，所以必须逐个体检。
+    # 2026-12-09 实测：藏掉 yunet.onnx 之后 --check 仍然 exit 0，等于没体检。
+    # 上游套件在仓库外那条 junction 上；断了就是「上游代码不存在」，先自愈再体检
+    suite = Path(ensure_suite_link(c.get("SUITE") or ""))
+    link_ok = (suite / "rh-ai-detector" / "app.py").is_file()
+    print(f"{'上游套件链接':19s} : {'OK' if link_ok else 'FAIL'} {suite}")
+    ok = link_ok and ok
+    rh_dir = suite / "rh-ai-detector"
+    if not (rh_dir / "models").exists():  # 有的机器是套件 zip 原样解开的多一层
+        alt = suite / "RealHuman-Detection-Suite-v2.1" / "RealHuman-Detection-Suite" / "rh-ai-detector"
+        if (alt / "models").exists():
+            rh_dir = alt
+    models = [
+        ("YuNet 人脸检测", SRC / "models" / "yunet.onnx", "采集圈不到脸"),
+        ("整脸生成特征", SRC / "models" / "face" / "gend_feat.onnx", "生成人脸这一轴失效"),
+        ("生成人头部分支", SRC / "models" / "face" / "face_gen_head.npz", "同上"),
+        ("GenD 视觉鉴真", rh_dir / "models" / "vision" / "gend.onnx", "换脸判不了"),
+        ("tropa 音频鉴真", rh_dir / "voice" / "models" / "tropa" / "model.onnx", "假声判不了"),
+    ]
+    for label, p, why in models:
+        if p.exists():
+            print(f"{label:19s} : 有 {p.stat().st_size / 1024 / 1024:.0f}MB")
+        else:
+            print(f"{label:19s} : 缺 → {why}  ({p})")
+            ok = False
+    ok = check_audio_source() and ok
+    if port_listening(ours):
+        good, msg = http_ok(f"http://127.0.0.1:{ours}/healthz")
+        print(f"/healthz           : {'OK' if good else 'FAIL'} {msg}")
+        ok = ok and good
+    if port_listening(up):
+        key = c.get("SHENYING_RECHECK_KEY") or ""
+        good, msg = http_ok(f"http://127.0.0.1:{up}/api/health", {"X-API-Key": key})
+        print(f"上游 /api/health   : {'OK' if good else 'FAIL'} {msg}")
+        ok = ok and good
+    return 0 if ok else 1
+
+
+def main() -> int:
+    # 被重定向到文件时（4号 录屏、演示排障都这么跑）print 默认块缓冲，
+    # 日志会一直空着直到进程退出 —— 排查时看不到"卡在哪一步"。
+    # 顺带把重定向时的编码钉成 UTF-8：cmd 里 exe 输出是 GBK，用 PowerShell
+    # 的 Out-File -Encoding utf8 接就会整片乱码（2026-12-09 实测）。
+    try:
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
+        if not sys.stdout.isatty():
+            sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    ap = argparse.ArgumentParser(description="一键启动 DualGuard 三进程")
+    ap.add_argument("--only", choices=["upstream", "server", "shell", "client", "pet", "ball"], help="只起一个")
+    ap.add_argument("--manual", action="store_true", help="只打印命令，不执行")
+    ap.add_argument("--check", action="store_true", help="只体检")
+    ap.add_argument("--keep", action="store_true", help="壳退出后不杀后台服务")
+    ap.add_argument("--no-shell", action="store_true", help="不起桌面壳（Electron 控制台）")
+    ap.add_argument("--no-client", action="store_true", help="不起采集（只看前端时用）")
+    ap.add_argument("--no-pet", action="store_true", help="不起桌宠监听（联调前端时不听音频）")
+    ap.add_argument("--no-ball", action="store_true", help="不起悬浮球")
+    ap.add_argument("--timeout", type=float, default=180.0, help="每个进程的等待上限（秒）")
+    args = ap.parse_args()
+
+    c = cfg()
+    if args.manual:
+        manual(c)
+        return 0
+    if args.check:
+        return check(c)
+
+    ours = int(c.get("PORT_OURS") or 8000)
+    base = f"http://127.0.0.1:{ours}/?bg=desktop"
+    api_base = f"http://127.0.0.1:{ours}"
+    started: list[subprocess.Popen] = []
+
+    print("=" * 78)
+    print("DualGuard 一键启动")
+    print(f"套件: {c.get('SUITE')}")
+    print(f"上游 :{c.get('PORT_FACE')}   服务端 :{ours}")
+    print("=" * 78)
+
+    try:
+        # 顺序：**先 20091 再 8000**（检查单"坑 7"，12-09 实测：服务端先起而上游还没在听，
+        # 复核/音频两条轴会按"上游不可达"判成未启用，日志只写"未启用"、界面一切正常）。
+        # 12-10 复测：先起 8000 再起上游时 /healthz 也能恢复 remote（服务端是按需探测），
+        # 但两条轴在"先起后起"上的表现不能靠运气 ⇒ 这里按老顺序起，并且**等上游真的
+        # listening 再拉服务端**，双保险；起完再断言两轴（下面那段 [WARN]）。
+        if args.only in (None, "upstream"):
+            p = start_upstream(c, args.timeout)
+            if p:
+                started.append(p)
+            if args.only is None:
+                wait_port(int(c.get("PORT_FACE")), 25.0, "上游 : 20091")
+        if args.only in (None, "server"):
+            p = start_server(c, args.timeout)
+            if p:
+                started.append(p)
+
+        if port_listening(ours):
+            good, msg = http_ok(f"http://127.0.0.1:{ours}/healthz")
+            print(f"[health] :{ours}/healthz -> {'OK' if good else 'FAIL'} {msg}")
+            # 只看"端口通了"不够：复核轴/音频轴被静默关掉时，healthz 里
+            # `recheck_backend` / `audio_recheck_backend` 会变成 off，而界面全绿。
+            axes = healthz_axes(f"http://127.0.0.1:{ours}/healthz")
+            if axes:
+                bad = [k for k in ("recheck", "audio") if axes.get(k) != "remote"]
+                if bad:
+                    print(f"[WARN] 复核轴未接上：{', '.join(f'{k}={axes.get(k)}' for k in bad)}"
+                          f" —— 先确认上游 :{c.get('PORT_FACE')} 在跑，然后重启服务端（8000 只能由 2号 重启）")
+                else:
+                    print(f"[health] 两轴都在：recheck=remote audio=remote gen={axes.get('gen')}")
+        else:
+            print(f"[FAIL] 服务端没起来，壳会白屏。先看 {LOGDIR}\\launcher_server.log")
+
+        # 桌宠与球放在壳之前：壳一起来就占住主线程等退出，
+        # 这两件必须在它之前起好，否则演示时"壳开着但没人听"。
+        # 采集控制口要在壳之前起：它才是把画面送进鉴真的那一段，
+        # 壳只是给人看的控制台；壳一起来就 hold 住主线程等退出。
+        if args.only in (None, "client") and not args.no_client:
+            if port_listening(ours):
+                p = start_guarded("capture_host", "采集控制口", start_capture_host, c, api_base)
+                if p:
+                    started.append(p)
+            else:
+                print("[skip] 服务端没起，采集送不出帧")
+        if args.only in (None, "pet") and not args.no_pet:
+            if port_listening(ours):
+                p = start_guarded("pet", "桌宠监听", start_pet, c, api_base)
+                if p:
+                    started.append(p)
+            else:
+                print("[skip] 服务端没起，桌宠起了也推不出事件")
+        if args.only in (None, "ball") and not args.no_ball:
+            if port_listening(ours):
+                p = start_guarded("ball", "悬浮球", start_ball, c, api_base)
+                if p:
+                    started.append(p)
+            else:
+                print("[skip] 服务端没起，球没有状态可读")
+
+        if args.only in (None, "shell") and not args.no_shell:
+            start_shell(c, base, hold=True)
+    except KeyboardInterrupt:
+        print("\n[中断] 收尾中…")
+    finally:
+        if not args.keep:
+            for p in started:
+                if p.poll() is None:
+                    print(f"[stop] pid={p.pid}")
+                    try:
+                        p.terminate()
+                    except Exception:  # noqa: BLE001
+                        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

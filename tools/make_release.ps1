@@ -6,8 +6,8 @@
     产出的东西全部落在 -OutDir（默认 <仓库>/release），可以直接拖到 GitHub Release 页面上传。
 
     两个资产：
-      DualGuard-suite.7z.001 / .002 …          上游套件目录（鉴真模型/ 和/或 鉴真模型2/，存在哪个打哪个）
-      DualGuard-client-exe.zip                 素材与源码/dist（约 191MB，单卷）
+      DualGuard-suite.7z.001 / .002 …          上游套件目录（鉴真模型/ 和/或 鉴真模型/，存在哪个打哪个）
+      DualGuard-client-exe.zip                 程序/dist（约 191MB，单卷）
 
     另有 install_from_release.ps1、SHA256SUMS.txt、MANIFEST.json、使用说明.md 一起放进去。
 
@@ -55,8 +55,8 @@ $Root = Split-Path $PSScriptRoot -Parent
 if (-not $OutDir) { $OutDir = Join-Path $Root 'release' }
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 $ChunkSize = [long]$VolumeMB * 1MB
-$Suites = @('鉴真模型', '鉴真模型2') | ForEach-Object { Join-Path $Root $_ }
-$Dist = Join-Path $Root '素材与源码\dist'
+$Suites = @('鉴真模型', '鉴真模型') | ForEach-Object { Join-Path $Root $_ }
+$Dist = Join-Path $Root '程序\dist'
 
 function Say([string]$Msg, [string]$Kind = 'info') {
     switch ($Kind) {
@@ -236,7 +236,7 @@ if (-not $SkipSuite) {
             Say ("{0}  不存在，跳过" -f (Split-Path $s -Leaf)) 'warn'
         }
     }
-    if ($present.Count -eq 0) { throw "两个模型套件目录都不存在，没法打包。检查 $Root 下有没有 鉴真模型/ 鉴真模型2/。" }
+    if ($present.Count -eq 0) { throw "两个模型套件目录都不存在，没法打包。检查 $Root 下有没有 鉴真模型/ 鉴真模型/。" }
 
     $suiteBytes = 0
     foreach ($p in $present) { $suiteBytes += (Get-ChildItem -LiteralPath $p -Recurse -File -Force | Measure-Object Length -Sum).Sum }
@@ -295,7 +295,7 @@ if (-not $SkipExe) {
     if (-not (Test-Path -LiteralPath $Dist)) { throw "找不到 $Dist" }
     $exeFiles = Get-ChildItem -LiteralPath $Dist -Recurse -File -Force
     $distMB = ($exeFiles | Measure-Object Length -Sum).Sum / 1MB
-    Say ("{0}  {1} 个文件  {2:N1}MB" -f '素材与源码\dist', $exeFiles.Count, $distMB) 'ok'
+    Say ("{0}  {1} 个文件  {2:N1}MB" -f '程序\dist', $exeFiles.Count, $distMB) 'ok'
     if ($distMB -lt 1) { throw "dist 只有 $distMB MB，像是个空壳目录（打包前先跑一次 PyInstaller）。" }
 
     $name = 'DualGuard-client-exe.zip'
@@ -313,7 +313,7 @@ if (-not $SkipExe) {
             role           = 'client'
             format         = 'zip'
             base           = $name
-            dest           = '素材与源码/dist'
+            dest           = '程序/dist'
             archive_sha256 = $whole
             parts          = @([ordered]@{ file = $item.Name; bytes = $item.Length; sha256 = $whole })
         })
@@ -332,7 +332,7 @@ if (Test-Path -LiteralPath $inst) {
     Say "install_from_release.ps1 不在 tools\ 里，团队将只能手动解压" 'warn'
 }
 
-$sample = Join-Path $Root '素材与源码\secrets.sample.bat'
+$sample = Join-Path $Root '程序\secrets.sample.bat'
 if (Test-Path -LiteralPath $sample) {
     Copy-Item -LiteralPath $sample -Destination (Join-Path $OutDir 'secrets.sample.bat') -Force
     Say "secrets.sample.bat（模板，不含真实 key）" 'ok'
@@ -359,7 +359,7 @@ Say "SHA256SUMS.txt（$($sumLines.Count) 行）" 'ok'
 
 # 使用说明
 # 套件那一行必须按**实际打包的内容**写：2026-12-01 删掉 v2.0 之后本脚本原来那句
-# "鉴真模型/ + 鉴真模型2/，约 4.7GB" 就成了假话（说明里写着包里有、包里其实没有）。
+# "鉴真模型/ + 鉴真模型/，约 4.7GB" 就成了假话（说明里写着包里有、包里其实没有）。
 $suiteAsset = @($assets | Where-Object { $_.role -eq 'suite' })
 if ($suiteAsset.Count -gt 0) {
     $sa    = $suiteAsset[0]
@@ -389,7 +389,7 @@ $usage = @"
 $($assetLines -join "`n")
 
 $suiteDesc
-- `DualGuard-client-exe.zip`：打包好的客户端 `素材与源码/dist`（含 ShenYingGuard.exe）。
+- `DualGuard-client-exe.zip`：打包好的客户端 `程序/dist`（含 ShenYingGuard.exe）。
 - `secrets.sample.bat`：配置模板。真实 key 不在包里，找项目负责人要。
 - 样本视频**不公开**：真人画面与声音属于生物特征，不上传任何公开位置。
 
@@ -401,7 +401,7 @@ $suiteDesc
 powershell -ExecutionPolicy Bypass -File install_from_release.ps1
 ``````
 
-脚本会：校验每个分卷的 SHA256 → 拼回一个压缩包 → 解到正确位置（模型放到仓库的同级目录，exe 放进 `素材与源码/dist`）→ 检查 `secrets.bat` → 跑 `check_env.py` 复检。
+脚本会：校验每个分卷的 SHA256 → 拼回一个压缩包 → 解到正确位置（模型放到仓库的同级目录，exe 放进 `程序/dist`）→ 检查 `secrets.bat` → 跑 `check_env.py` 复检。
 
 装了就跳过校验（不推荐）：
 
@@ -424,7 +424,7 @@ powershell -ExecutionPolicy Bypass -File install_from_release.ps1 -Workspace "D:
    set SHENYING_FACE_PLUGIN=server.core.face.mock:analyze
    ````
    界面能跑，分数是哈希假值。
-3. 双击 `环境自检.bat`，等到 0 个致命项再开会。
+3. 双击 `03-环境自检.bat`，等到 0 个致命项再开会。
 
 ## 分卷注意事项
 

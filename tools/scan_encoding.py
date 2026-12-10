@@ -17,7 +17,7 @@
 用法
 ----
     python scan_encoding.py <文件或目录> [更多路径...]
-    python scan_encoding.py _对话与产物\信箱 --ext .md
+    python scan_encoding.py 协作记录\信箱 --ext .md
     python scan_encoding.py . --json            # 机器可读，便于挂 CI
     python scan_encoding.py . --quiet           # 只输出结论行
 

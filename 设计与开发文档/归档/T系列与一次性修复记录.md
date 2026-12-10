@@ -184,7 +184,7 @@ feed() → _fingerprint()       ┌───────────────
 
 ### 1. 补丁尺寸在真机上被钉到 384
 
-`素材与源码\configs\client.yaml:23` 的 `max_width: 384` 是上传前缩放上限。三张素材离线补丁分别是 277 / 385 / 512，到了真机一律 384 —— 不是巧合，是"512 的图被缩到 384 再裁脸、补丁又被画幅夹住"的结果。
+`程序\configs\client.yaml:23` 的 `max_width: 384` 是上传前缩放上限。三张素材离线补丁分别是 277 / 385 / 512，到了真机一律 384 —— 不是巧合，是"512 的图被缩到 384 再裁脸、补丁又被画幅夹住"的结果。
 
 **后果：档位会切。** g233 从 277px（+4.40 档）变成 384px（+0.00 档）。方向上更严（更容易报），演示不会因此漏报；但反过来推——**真人如果离线补丁是 277px，真机上会按 0.00 判，那个"宽松 200–300 档"在真机上其实很少用得上。** 这条要写进阈值说明。
 
@@ -206,7 +206,7 @@ feed() → _fingerprint()       ┌───────────────
 ## 五、复现
 
 ```bat
-cd /d "D:\设置\项目\...\素材与源码"
+cd /d "D:\设置\项目\...\程序"
 python tools\verify_demo_chain.py
 ```
 
@@ -273,7 +273,7 @@ python tools\verify_demo_chain.py
 ## 五、复现
 
 ```bat
-cd /d "...\素材与源码"
+cd /d "...\程序"
 python tools\t4_band_review.py
 ```
 
@@ -366,7 +366,7 @@ b03 那次的教训在这里复现了：缩短窗口 ≠ 更快，只会让"批�
 
 ## 三、我改了什么、没改什么
 
-**改了**：`素材与源码/configs/server.yaml` `recheck.interval_s: 8.0 → 3.0`（保留并提交）。
+**改了**：`程序/configs/server.yaml` `recheck.interval_s: 8.0 → 3.0`（保留并提交）。
 依据：A/B 实测 −52%，且 B 组 `dropped 0`、`p50 3575ms`，说明 3s 间隔下 6 帧批还吃得下（单轮 3.6s 略长于 3s，靠 B-4 的队列吸收，实测没丢）。
 
 **没改**（要 2号 拍板）：`中位批数 3→2`、`need_hits 3→2`。这两个是"证据强度"的旋钮，动了会同时放大误报——`_smooth_face` 当初就是为压 392 批里 16 次 ≥0.55 的抖动才加的。
@@ -502,7 +502,7 @@ box** 落一张盘（带 seq），攒够十几条就能看出到底是"没脸"�
 
 ## 二、改了什么
 
-`素材与源码/server/core/session.py`
+`程序/server/core/session.py`
 
 ```python
 SMALL_FACE_PX     = 90     # < 90 不判（插值糊块）
@@ -520,7 +520,7 @@ def should_vote(face_px):  # 只有 small / ok 允许投票
 3. 投票点（`self.gate.offer("face", …)` 之前）加闸门：`face_tier(face_px) == "reference"` → 不 offer，打一行 `[vote] 轮次 N 不参与告警：人脸 104px < 130px（参考档，p=0.289 仍显示）`（同一轮只打一次）。
 4. `SessionStats` 增 `reference_frames`（与 `small_face_frames` 分开：后者含 130~159），`/api/sessions` 可见。
 
-`素材与源码/client/ui.py`：副标题按 tier 分三档 —— `<90px` 「分辨率过低，判定不可靠」/ `90~129px` **「仅供参考（不参与判定）」** / `130~159px` 「偏小，仅供参考」。
+`程序/client/ui.py`：副标题按 tier 分三档 —— `<90px` 「分辨率过低，判定不可靠」/ `90~129px` **「仅供参考（不参与判定）」** / `130~159px` 「偏小，仅供参考」。
 
 ## 三、验证
 
@@ -641,7 +641,7 @@ if not gated:
 
 ```bat
 set SHENYING_DUMP_2102=1                        :: 打开
-set SHENYING_DUMP_2102_DIR=D:\tmp\dump2102      :: 换目录（默认 <项目>\_对话与产物\recheck_dump）
+set SHENYING_DUMP_2102_DIR=D:\tmp\dump2102      :: 换目录（默认 <项目>\协作记录\recheck_dump）
 set SHENYING_DUMP_2102_MAX=40                   :: 本次进程最多存多少（默认 40，防刷盘）
 ```
 

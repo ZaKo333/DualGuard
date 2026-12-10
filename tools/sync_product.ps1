@@ -40,7 +40,8 @@ if ($Source -ne $repoRoot) { throw "源目录必须是项目根（$repoRoot）�
 $excludeDirs = @(
     '.git'
     '鉴真基线测试'          # 测试数据 5GB+，含视频与逐帧 CSV
-    '_对话与产物'            # 内部协作记录、信箱、模型缓存
+    '协作记录'            # 内部协作记录、信箱
+    '模型资源'            # 11GB 上游模型与数据集（asr / gen300 / sd-turbo…）；发行包只要 asr 三个文件，下面单独拷
     '_内部归档'
     '_qa'                   # 截图 / 录屏取证
     '.dsh-pilot'
@@ -48,17 +49,17 @@ $excludeDirs = @(
     '交付物'
     '__pycache__'
     'out'                   # 运行日志与临时导出
-    '素材与源码\build'
-    '素材与源码\dist\ShenYingGuard'   # 旧采集端界面，产品只留采集控制口
-    # 注意：`前端整合V3\ui-shell\node_modules`（280MB）**不能排**，产品包里的 Electron 就在这里面，
+    '程序\build'
+    '程序\dist\ShenYingGuard'   # 旧采集端界面，产品只留采集控制口
+    # 注意：`界面\ui-shell\node_modules`（280MB）**不能排**，产品包里的 Electron 就在这里面，
     # 排除掉壳就起不来了（launch_all.py:410 与 ball_state_host.py:60 都指向它）。
-    '前端整合V3\node_modules'
-    '前端整合V3\desktop-pet'            # 548.9MB，11-23 起停用（36 号文档），全仓无代码引用
-    '前端整合V3\ui-shell\dist'          # 267.9MB，12-07 打的包 resources\app 没有 web\，跑起来白屏
-    '前端整合V3\web\_archive'           # 9 文件/0.8MB 前端旧稿；壳里 copy-web.js 也跳过它，进包只会让读者以为还有效
-    '素材与源码\out'                     # 520 文件/26MB 运行日志与临时导出（上面那条 'out' 只匹配仓库根下的 out）
+    '界面\node_modules'
+    '界面\desktop-pet'            # 548.9MB，11-23 起停用（36 号文档），全仓无代码引用
+    '界面\ui-shell\dist'          # 267.9MB，12-07 打的包 resources\app 没有 web\，跑起来白屏
+    '界面\web\_archive'           # 9 文件/0.8MB 前端旧稿；壳里 copy-web.js 也跳过它，进包只会让读者以为还有效
+    '程序\out'                     # 520 文件/26MB 运行日志与临时导出（上面那条 'out' 只匹配仓库根下的 out）
     '设计与开发文档'          # 2026-12-10：开发文档（54 号剧本、检查单、接口文档…）不进发行版，只留开发树
-    '素材与源码\_对话与产物'   # 2026-12-10：空壳目录（真模型在根下 _对话与产物\模型\asr），进包只会让人以为有东西
+    '程序\协作记录'   # 2026-12-10：空壳目录（真模型在根下 模型资源\asr），进包只会让人以为有东西
     'y'                      # 2026-12-10：历史遗留空目录
 )
 
@@ -96,18 +97,18 @@ Write-Host ("robocopy exit={0}（0/1/2/3 正常，≥8 才是失败）" -f $code
 if (-not $Apply) {
     Write-Host ""
     Write-Host "另外会单独带上桌宠的 ASR 三个文件（约 290MB）：" -ForegroundColor Cyan
-    Write-Host "  _对话与产物\模型\asr  ->  <产品包>\_对话与产物\模型\asr"
+    Write-Host "  模型资源\asr  ->  <产品包>\模型资源\asr"
     Write-Host "  （代码里 asr_sensevoice.py / mic_vad.py 硬写这个路径，不能改落点）"
     Write-Host ""
     Write-Host "确认无误后执行： .\tools\sync_product.ps1 -Apply" -ForegroundColor Yellow
     exit 0
 }
 
-# ASR 三个文件藏在 _对话与产物 里（整体被排除），但桌宠转写必须要，单独带过去。
-# 落点不能改：server\core\asr_sensevoice.py:23 与 mic_vad.py:38 硬写 <项目根>\_对话与产物\模型\asr
-$asrSrc = Join-Path $Source '_对话与产物\模型\asr'
+# ASR 三个文件藏在 协作记录 里（整体被排除），但桌宠转写必须要，单独带过去。
+# 落点不能改：server\core\asr_sensevoice.py:23 与 mic_vad.py:38 硬写 <项目根>\模型资源\asr
+$asrSrc = Join-Path $Source '模型资源\asr'
 if (Test-Path $asrSrc) {
-    $asrDst = Join-Path $Destination '_对话与产物\模型\asr'
+    $asrDst = Join-Path $Destination '模型资源\asr'
     robocopy $asrSrc $asrDst /E /NFL /NDL /NJH /NJS | Out-Null
     Write-Host ("ASR 模型已带过去：{0}" -f $asrDst)
 } else {
@@ -117,10 +118,10 @@ if (Test-Path $asrSrc) {
 # ---------------------------------------------------------------------------
 # 收尾三件（2026-12-09 补）：
 #   robocopy /XD 只是"跳过"，不会删除目标里已存在的同名目录 —— 所以产品包里
-#   那份 191MB 的 素材与源码\dist\ShenYingGuard 会一直留着，从产品包启动就会冒出
+#   那份 191MB 的 程序\dist\ShenYingGuard 会一直留着，从产品包启动就会冒出
 #   一个 PySide6 采集小窗。这里显式删掉，并核对两个 exe 的新旧。
 # ---------------------------------------------------------------------------
-$stale = Join-Path $Destination '素材与源码\dist\ShenYingGuard'
+$stale = Join-Path $Destination '程序\dist\ShenYingGuard'
 if (Test-Path $stale) {
     $mb = [math]::Round((Get-ChildItem $stale -Recurse -File -Force -ErrorAction SilentlyContinue |
                          Measure-Object Length -Sum).Sum / 1MB, 1)
@@ -131,15 +132,17 @@ if (Test-Path $stale) {
 }
 
 # 同样道理：这些在新排除表里，但产品包里已有的不会自己消失（robocopy /XD 只跳过不删）。
-#   desktop-pet      548.9 MB —— 36 号文档写明 11-23 已停用（改用 悬浮球_定版），全仓无代码引用
+#   desktop-pet      548.9 MB —— 36 号文档写明 11-23 已停用（改用 桌宠），全仓无代码引用
 #   ui-shell\dist    267.9 MB —— 12-07 打的 Electron 包，resources\app 里没有 web\，跑起来是白屏
 #   web\_archive     0.8 MB   —— 前端旧稿，进包会让读者以为还有效
-#   素材与源码\out    26 MB    —— 运行日志与临时导出
+#   程序\out    26 MB    —— 运行日志与临时导出
 #   设计与开发文档    3.9 MB   —— 开发文档不进发行版
-#   素材与源码\_对话与产物 / y / 交付物 —— 空壳、历史遗留、已停用的旧桌宠稿
-foreach ($rel in @('前端整合V3\desktop-pet', '前端整合V3\ui-shell\dist',
-                   '前端整合V3\web\_archive', '素材与源码\out', '素材与源码\build',
-                   '设计与开发文档', '素材与源码\_对话与产物', 'y', '交付物')) {
+#   程序\协作记录 / y / 交付物 —— 空壳、历史遗留、已停用的旧桌宠稿
+foreach ($rel in @('界面\desktop-pet', '界面\ui-shell\dist',
+                   '界面\web\_archive', '程序\out', '程序\build',
+                   '设计与开发文档', '程序\协作记录', 'y', '交付物',
+                   # 2026-12-10 改名：发行包里的旧名字必须清掉，否则新旧两套并存
+                   '素材与源码', '前端整合V3', '悬浮球_定版', '鉴真模型2', '_对话与产物')) {
     $path = Join-Path $Destination $rel
     if (Test-Path $path) {
         $mb = [math]::Round((Get-ChildItem $path -Recurse -File -Force -ErrorAction SilentlyContinue |
@@ -158,7 +161,7 @@ foreach ($rel in @('.gitignore', '_merge.py')) {
     }
 }
 
-foreach ($rel in @('素材与源码\dist\DualGuard.exe', '素材与源码\dist\ShenYingServer\ShenYingServer.exe')) {
+foreach ($rel in @('程序\dist\DualGuard.exe', '程序\dist\ShenYingServer\ShenYingServer.exe')) {
     $s = Join-Path $Source $rel
     $d = Join-Path $Destination $rel
     if ((Test-Path $s) -and (Test-Path $d)) {
@@ -169,10 +172,22 @@ foreach ($rel in @('素材与源码\dist\DualGuard.exe', '素材与源码\dist\S
     }
 }
 
-# 壳里的页面必须等于源码（ui-shell\web 由 copy-web.js 从 前端整合V3\web 拷过来）
-$copyWeb = Join-Path $Destination '前端整合V3\ui-shell\tools\copy-web.js'
+# 启动器不进 robocopy（$excludeFiles 里排了 *DualGuard.exe*），但它恰恰是用户双击的那个：
+# 不显式拷过去，包里就会留上一版的旧启动器——2026-12-10 踩过（包根 exe 还是改名前的
+# 13:48 版本，它还按 `素材与源码` 找同级目录，于是 --check 满屏"模型缺"）。
+$launcherSrc = Join-Path $Source '程序\dist\DualGuard.exe'
+if (Test-Path $launcherSrc) {
+    Copy-Item -LiteralPath $launcherSrc -Destination (Join-Path $Destination 'DualGuard.exe') -Force
+    $h = (Get-FileHash $launcherSrc -Algorithm SHA256).Hash.Substring(0, 12)
+    Write-Host ("[收尾] 启动器已按源码覆盖包根 DualGuard.exe（{0}，sha256 {1}）" -f (Get-Item $launcherSrc).LastWriteTime.ToString('HH:mm'), $h) -ForegroundColor Cyan
+} else {
+    Write-Host "[收尾][WARN] 源里没有 程序\dist\DualGuard.exe，包根启动器可能是旧的" -ForegroundColor Yellow
+}
+
+# 壳里的页面必须等于源码（ui-shell\web 由 copy-web.js 从 界面\web 拷过来）
+$copyWeb = Join-Path $Destination '界面\ui-shell\tools\copy-web.js'
 if (Test-Path $copyWeb) {
-    Push-Location (Join-Path $Destination '前端整合V3\ui-shell')
+    Push-Location (Join-Path $Destination '界面\ui-shell')
     try {
         $out = & node tools\copy-web.js 2>&1 | Select-Object -Last 1
         Write-Host ("[收尾] copy-web: {0}" -f $out)
@@ -189,12 +204,12 @@ $sizeGB = (Get-ChildItem $Destination -Recurse -File -Force -ErrorAction Silentl
 Write-Host ("产品包体积：{0:N2} GB" -f $sizeGB)
 foreach ($probe in @(
     'DualGuard.exe',
-    '装Python环境.bat',
+    '01-装Python环境.bat',
     '使用说明.txt',
-    '素材与源码\dist\ShenYingServer\ShenYingServer.exe',
-    '素材与源码\models\yunet.onnx',
-    '前端整合V3\ui-shell\web\index.html',
-    '鉴真模型2\RealHuman-Detection-Suite-v2.1\RealHuman-Detection-Suite\rh-ai-detector\models\vision\gend.onnx'
+    '程序\dist\ShenYingServer\ShenYingServer.exe',
+    '程序\models\yunet.onnx',
+    '界面\ui-shell\web\index.html',
+    '鉴真模型\RealHuman-Detection-Suite-v2.1\RealHuman-Detection-Suite\rh-ai-detector\models\vision\gend.onnx'
 )) {
     $p = Join-Path $Destination $probe
     Write-Host ("  {0,-78} {1}" -f $probe, $(if (Test-Path $p) { 'OK' } else { '缺' }))

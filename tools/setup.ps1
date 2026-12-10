@@ -12,7 +12,7 @@
       3. 装依赖：requirements-server.txt / requirements-rhai.txt
       4. secrets.bat：没有就从 secrets.sample.bat 复制，并把 change-me 换成随机 key
          （本地自栈不需要真 key，只要服务端与上游两边一致即可）
-      5. 模型附件：缺 鉴真模型2/ 就用 GitHub API 下最新 Release 再交给 install_from_release.ps1
+      5. 模型附件：缺 鉴真模型/ 就用 GitHub API 下最新 Release 再交给 install_from_release.ps1
          已有本地套件时用 -SuiteRoot 直接建 junction，省 2.3GB 下载
       6. 生成 configs\backend.bat（端口 + 套件路径，backends.py use v21）
       7. 跑 check_env.py，把还缺什么列出来
@@ -32,7 +32,7 @@
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tools\setup.ps1
     powershell -ExecutionPolicy Bypass -File tools\setup.ps1 -SkipModels
-    powershell -ExecutionPolicy Bypass -File tools\setup.ps1 -SuiteRoot "D:\models\鉴真模型2"
+    powershell -ExecutionPolicy Bypass -File tools\setup.ps1 -SuiteRoot "D:\models\鉴真模型"
 #>
 [CmdletBinding()]
 param(
@@ -49,7 +49,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-$Src  = Join-Path $Root '素材与源码'
+$Src  = Join-Path $Root '程序'
 
 function Say {
     param([string]$Msg, [string]$Kind = 'info')
@@ -231,7 +231,7 @@ function Test-Suite([string]$Base) {
     return $false
 }
 
-$suiteOk = (Test-Suite (Join-Path $Root '鉴真模型2')) -or (Test-Suite (Join-Path $Root '鉴真模型'))
+$suiteOk = (Test-Suite (Join-Path $Root '鉴真模型')) -or (Test-Suite (Join-Path $Root '鉴真模型'))
 
 if ($suiteOk) {
     Say '本机已有上游套件，跳过下载' 'ok'
@@ -294,7 +294,7 @@ if ($suiteOk) {
     if (-not (Test-Path $installer)) { Fail "缺 $installer。" '从仓库重新取回 tools\install_from_release.ps1。' }
     Say '解压并落位（校验 SHA256 → 拼卷 → 解压）...'
     $null = Invoke-Exe "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $installer, '-ReleaseDir', $relDir, '-Workspace', $Root) 'install_from_release.ps1 失败' "看它上面的报错；校验失败通常是某卷没下全，删掉 $relDir 里对应文件重跑。"
-    $suiteOk = (Test-Suite (Join-Path $Root '鉴真模型2')) -or (Test-Suite (Join-Path $Root '鉴真模型'))
+    $suiteOk = (Test-Suite (Join-Path $Root '鉴真模型')) -or (Test-Suite (Join-Path $Root '鉴真模型'))
     if ($suiteOk) { Say '上游套件已就位' 'ok' } else { Say '解压完仍找不到套件目录，请人工确认' 'warn' }
 }
 
@@ -302,7 +302,7 @@ if ($suiteOk) {
 Say '后端档案（端口 + 套件路径）' 'step'
 $backends = Join-Path $Src 'tools\backends.py'
 $profile = 'v21'
-if (-not (Test-Suite (Join-Path $Root '鉴真模型2'))) { $profile = 'v20' }
+if (-not (Test-Suite (Join-Path $Root '鉴真模型'))) { $profile = 'v20' }
 if (Test-Path $backends) {
     $null = Invoke-Exe $pyUpstream @($backends, 'use', $profile)
     $bat = Join-Path $Src 'configs\backend.bat'
@@ -327,9 +327,9 @@ if (-not $NoSelfCheck) {
 
 # ---------------------------------------------------------------- 7. 收尾
 Say '下一步' 'step'
-Write-Host '   双击 一键启动.bat     （起服务 + 起客户端）' -ForegroundColor White
-Write-Host '   双击 查看状态.bat     （看端口/日志）' -ForegroundColor White
-Write-Host '   双击 停止服务.bat     （全部停掉）' -ForegroundColor White
+Write-Host '   双击 04-一键启动.bat     （起服务 + 起客户端）' -ForegroundColor White
+Write-Host '   双击 07-查看状态.bat     （看端口/日志）' -ForegroundColor White
+Write-Host '   双击 06-停止服务.bat     （全部停掉）' -ForegroundColor White
 Write-Host ''
 Write-Host '   首次在会议里用：客户端界面里先点"同意"，再共享屏幕/开会议。' -ForegroundColor DarkGray
 Write-Host '   secrets.bat 里是本地随机 key，只在你自己机器内部用；别提交到 git。' -ForegroundColor DarkGray

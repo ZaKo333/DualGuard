@@ -7,7 +7,7 @@
 
 退出码：0 = 没有致命缺失（可能仍有警告）；1 = 有 FAIL。
 
-放在仓库根、纯 ASCII 文件名，是为了让 `环境自检.bat` 能用 `%~dp0check_env.py`
+放在仓库根、纯 ASCII 文件名，是为了让 `03-环境自检.bat` 能用 `%~dp0check_env.py`
 调用 —— .bat 里一旦出现中文路径字面量，控制台码页（936/65001）不同就会读错路径。
 
 设计原则：只说真话。没有模型就直说「只能跑演示模式」，不写「已就绪」。
@@ -23,13 +23,13 @@ import sys
 from pathlib import Path
 
 WORKSPACE = Path(__file__).resolve().parent
-SUITE_DIRS = ("鉴真模型", "鉴真模型2")
+SUITE_DIRS = ("鉴真模型", "鉴真模型")
 RESULTS: list[dict] = []
 
 
 def _find_src() -> Path | None:
     """定位源码目录：优先找含 server/api/main.py 的子目录，避免依赖中文名。"""
-    for cand in (WORKSPACE / "素材与源码", WORKSPACE / "src"):
+    for cand in (WORKSPACE / "程序", WORKSPACE / "src"):
         if (cand / "server" / "api" / "main.py").is_file():
             return cand
     for child in WORKSPACE.iterdir():
@@ -122,7 +122,7 @@ def check_deps() -> None:
         hint = "pip install -r requirements-server.txt"
         if "envs" not in sys.executable.lower():
             hint = ("当前解释器不是 conda 环境（看起来是系统 Python）。先激活 shenying："
-                    "conda activate shenying，或双击 环境自检.bat 让它自己挑解释器。"
+                    "conda activate shenying，或双击 03-环境自检.bat 让它自己挑解释器。"
                     "确实要在本环境装就 " + hint)
         add("FAIL", "服务端依赖", "缺 " + ", ".join(missing), hint)
     else:
@@ -189,7 +189,7 @@ def _ports_from_backend_bat() -> tuple[int, int]:
     为什么不再写死 10091：端口跟后端档案走（v2.0=1009x，v2.1=2009x），
     写死会让换过档案的人看到"上游没起"的假警告。
     """
-    svc = WORKSPACE / "素材与源码"
+    svc = WORKSPACE / "程序"
     bat = svc / "configs" / "backend.bat"
     ours, upstream = 8000, 20091
     if bat.is_file():
@@ -213,8 +213,8 @@ def _ports_from_backend_bat() -> tuple[int, int]:
 def check_ports() -> None:
     ours, upstream = _ports_from_backend_bat()
     for port, what, how in (
-        (ours, "服务端", "双击 一键启动.bat（或 启动服务.bat）"),
-        (upstream, "上游模型", "双击 一键启动.bat（会自动拉起）"),
+        (ours, "服务端", "双击 04-一键启动.bat（或 05-启动服务.bat）"),
+        (upstream, "上游模型", "双击 04-一键启动.bat（会自动拉起）"),
     ):
         if port_open(port):
             add("OK", f"端口 {port}", f"{what}已在监听")

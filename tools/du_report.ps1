@@ -18,12 +18,12 @@ function Get-SizeMB([string]$path) {
 # 三档：keep=不可再生或正在用；regen=能一条命令重建；ext=交付件（可挪到外部盘）
 $tiers = [ordered]@{
     "keep  鉴真模型（v2.0）"        = @{ path = "鉴真模型";                 tier = "keep";  note = "A/B 对照还要用" }
-    "keep  鉴真模型2（v2.1）"       = @{ path = "鉴真模型2";                tier = "keep";  note = "当前档案 v21 正在跑" }
+    "keep  鉴真模型（v2.1）"       = @{ path = "鉴真模型";                tier = "keep";  note = "当前档案 v21 正在跑" }
     "keep  视频\AI视频（247 条假样本）" = @{ path = "鉴真基线测试\视频\AI视频"; tier = "keep";  note = "标定/训练唯一假样本" }
-    "keep  素材与源码\dist"          = @{ path = "素材与源码\dist";          tier = "regen"; note = "exe 目录，重建约 40 秒" }
-    "regen 素材与源码\build"         = @{ path = "素材与源码\build";         tier = "regen"; note = "打包中间物，平时不存在" }
-    "regen _对话与产物\wheels-torch"   = @{ path = "_对话与产物\wheels-torch-cu128"; tier = "regen"; note = "torch 已装好，重装可再下" }
-    "regen _对话与产物\out-*"          = @{ path = "_对话与产物\out-20261201";   tier = "regen"; note = "历史截图与日志" }
+    "keep  程序\dist"          = @{ path = "程序\dist";          tier = "regen"; note = "exe 目录，重建约 40 秒" }
+    "regen 程序\build"         = @{ path = "程序\build";         tier = "regen"; note = "打包中间物，平时不存在" }
+    "regen 协作记录\wheels-torch"   = @{ path = "协作记录\wheels-torch-cu128"; tier = "regen"; note = "torch 已装好，重装可再下" }
+    "regen 协作记录\out-*"          = @{ path = "协作记录\out-20261201";   tier = "regen"; note = "历史截图与日志" }
     "ext   release\*suite.7z*"      = @{ path = "release";                 tier = "ext";   note = "两套模型的压缩备份（与上面重复）" }
 }
 
@@ -54,5 +54,5 @@ Write-Host "`n=== 合计 ===" -ForegroundColor Cyan
 "可回收（regen）  {0,9:N1} MB" -f $regenMb
 "可外置（ext）    {0,9:N1} MB" -f $extMb
 "整理后约        {0,9:N1} MB  ({1:N2} GB)" -f ($totalMb - $regenMb - $extMb), (($totalMb - $regenMb - $extMb) / 1024)
-Write-Host "`n提示：release\*suite.7z* 是 鉴真模型 + 鉴真模型2 的压缩备份，" -ForegroundColor Yellow
+Write-Host "`n提示：release\*suite.7z* 是 鉴真模型 + 鉴真模型 的压缩备份，" -ForegroundColor Yellow
 Write-Host "      本地两份解压目录都在，需要发布时用 tools\make_release.ps1 重新打包即可。" -ForegroundColor Yellow

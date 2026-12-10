@@ -55,11 +55,11 @@ REST 端点：`GET /healthz`（免鉴权）、`GET /api/sessions`、`GET /api/mo
 
 | 项 | 位置 | 说明 |
 |---|---|---|
-| 源码 | `素材与源码/{client,server,shared,tools,configs}` | 全部 |
-| YuNet 检脸模型 | `素材与源码/models/yunet.onnx`（227KB） | 入库存，只框脸不判真假 |
-| 上游套件 | `鉴真模型2/`（约 2.3GB） | 不入库，从 Release 下载 |
-| 客户端 exe | `素材与源码/dist/` | 不入库，从 Release 下载 |
-| 密钥 | `素材与源码/secrets.bat` | 不入库，安装时从 sample 生成 |
+| 源码 | `程序/{client,server,shared,tools,configs}` | 全部 |
+| YuNet 检脸模型 | `程序/models/yunet.onnx`（227KB） | 入库存，只框脸不判真假 |
+| 上游套件 | `鉴真模型/`（约 2.3GB） | 不入库，从 Release 下载 |
+| 客户端 exe | `程序/dist/` | 不入库，从 Release 下载 |
+| 密钥 | `程序/secrets.bat` | 不入库，安装时从 sample 生成 |
 | 基线样本 | `鉴真基线测试/视频/` | 不公开（真人生物特征） |
 
 模型清单：
@@ -75,24 +75,24 @@ REST 端点：`GET /healthz`（免鉴权）、`GET /api/sessions`、`GET /api/mo
 前置：Windows 10/11，已安装 conda（Miniconda 或 Anaconda），磁盘可用 ≥ 8GB，内存 ≥ 8GB。GPU 非必需。
 
 ```
-第 1 步  双击 装Python环境.bat（= 安装环境.bat，找 Python + 建环境 + 只补缺的包）
-第 2 步  双击 一键启动.bat
+第 1 步  双击 01-装Python环境.bat（= 02-安装环境.bat，找 Python + 建环境 + 只补缺的包）
+第 2 步  双击 04-一键启动.bat
 ```
 
-`安装环境.bat`（实现为 `tools\setup.ps1`）依次完成：
+`02-安装环境.bat`（实现为 `tools\setup.ps1`）依次完成：
 
 1. 创建 conda 环境 `shenying`（服务端）与 `rhai`（上游），已存在则跳过
 2. 将两个解释器路径写入 `secrets.bat`（`PY_SY` / `PY_RHAI`）
 3. 缺 `secrets.bat` 时从 `secrets.sample.bat` 生成，`change-me` 替换为随机值
-4. 缺 `鉴真模型2/` 时下载最新 Release 的 `suite.7z.001` + `client-exe.zip`，校验 SHA256 后解压
+4. 缺 `鉴真模型/` 时下载最新 Release 的 `suite.7z.001` + `client-exe.zip`，校验 SHA256 后解压
 5. 运行 `tools\backends.py use v21` 生成 `configs\backend.bat`
 6. 运行 `check_env.py` 自检
 
 可选参数：`-SkipEnv`（不动环境）、`-SkipModels`（不下载权重）、`-SuiteRoot <路径>`（用现成套件，建 junction 省空间）、`-NoSelfCheck`。
 
-`一键启动.bat`：起上游 + 服务端，轮询 8000 就绪（上限 120 秒），再拉起客户端。上游冷启动加载 2.4GB 权重约 60–90 秒。
+`04-一键启动.bat`：起上游 + 服务端，轮询 8000 就绪（上限 120 秒），再拉起客户端。上游冷启动加载 2.4GB 权重约 60–90 秒。
 
-手工分步：`环境自检.bat` / `启动服务.bat` / `查看状态.bat` / `停止服务.bat`。
+手工分步：`03-环境自检.bat` / `05-启动服务.bat` / `07-查看状态.bat` / `06-停止服务.bat`。
 
 演示模式（无上游套件时）：`set SHENYING_FACE_BACKEND=plugin` + `set SHENYING_FACE_PLUGIN=server.core.face.mock:analyze`，分数为哈希假值，界面标「演示数据」水印。
 
@@ -154,8 +154,8 @@ powershell -ExecutionPolicy Bypass -File tools\make_release.ps1
 
 | 文件 | 内容 |
 |---|---|
-| `DualGuard-suite.7z.001`（多卷则 .002…） | 上游套件 `鉴真模型2/`，1900MB 切卷 |
-| `DualGuard-client-exe.zip` | `素材与源码/dist/` |
+| `DualGuard-suite.7z.001`（多卷则 .002…） | 上游套件 `鉴真模型/`，1900MB 切卷 |
+| `DualGuard-client-exe.zip` | `程序/dist/` |
 | `install_from_release.ps1` | 安装脚本（校验 SHA256 → 拼卷 → 解压 → 生成 secrets.bat → check_env） |
 | `SHA256SUMS.txt` / `MANIFEST.json` | 校验与清单 |
 | `使用说明.md` | 随附件分发的说明书 |

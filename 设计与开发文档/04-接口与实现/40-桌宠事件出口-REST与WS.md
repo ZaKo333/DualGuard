@@ -60,7 +60,7 @@ WS → 收到 hello，随后收到 status=alert
 
 1. **`parents[1]` 拿错了目录**：`server/core/pet_publish.py` 里 `HERE = parents[1]`
    指到 `server\`，于是 `secrets.bat` 找不到 → 令牌为空 → **HTTP 401**。
-   正确是 `parents[2]`（`素材与源码\`）。这和 12-02 SPSL 基线那次 `parents[3]` 是同一类错误。
+   正确是 `parents[2]`（`程序\`）。这和 12-02 SPSL 基线那次 `parents[3]` 是同一类错误。
    现象很有迷惑性：`publish()` 返回 True（进了队列），失败只体现在 `stats.failed`。
 2. **WS 只收两条就退出**：连上会先来 `hello` + 当前快照，按"收满 2 条 break"写就永远看不到事件。
    改成"读到出现 alert 为止"。

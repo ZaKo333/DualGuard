@@ -9,8 +9,8 @@
     做的事：
       1. 读 MANIFEST.json，逐个分卷核对大小与 SHA256（少一卷、下一半、被改过都会当场报错）
       2. 把分卷拼回压缩包并解压
-           suite   → 工作区的**同级**目录（鉴真模型/ 鉴真模型2/）
-           client  → <工作区>\素材与源码\dist
+           suite   → 工作区的**同级**目录（鉴真模型/ 鉴真模型/）
+           client  → <工作区>\程序\dist
       3. 缺 secrets.bat 就复制 secrets.sample.bat 过去，并提醒填 key
       4. 跑 check_env.py 复检，把还缺什么列出来
 
@@ -295,16 +295,16 @@ if ($VerifyOnly) {
 
 # ---------------------------------------------------------------- 4. 装完核对关键文件
 Say "核对关键文件" 'step'
-# 上游套件二选一：v2.1（鉴真模型2）在用时 v2.0 已删，两个名字都认
+# 上游套件二选一：v2.1（鉴真模型）在用时 v2.0 已删，两个名字都认
 $suitePath = $null
-foreach ($suiteDir in @('鉴真模型2', '鉴真模型')) {
+foreach ($suiteDir in @('鉴真模型', '鉴真模型')) {
     $p = Join-Path $Workspace $suiteDir
     if (Test-Path -LiteralPath $p) { $suitePath = $p; break }
 }
 $checks = @(
-    @{ path = $(if ($suitePath) { $suitePath } else { Join-Path $Workspace '鉴真模型2' })
-       what = $(if ($suitePath) { '上游套件 ' + (Split-Path $suitePath -Leaf) + '/' } else { '上游套件 鉴真模型2/' }) },
-    @{ path = (Join-Path $Workspace '素材与源码\dist'); what = '客户端 dist/' }
+    @{ path = $(if ($suitePath) { $suitePath } else { Join-Path $Workspace '鉴真模型' })
+       what = $(if ($suitePath) { '上游套件 ' + (Split-Path $suitePath -Leaf) + '/' } else { '上游套件 鉴真模型/' }) },
+    @{ path = (Join-Path $Workspace '程序\dist'); what = '客户端 dist/' }
 )
 foreach ($c in $checks) {
     if (Test-Path -LiteralPath $c.path) {
@@ -318,8 +318,8 @@ foreach ($c in $checks) {
 
 # ---------------------------------------------------------------- 5. secrets.bat
 Say "配置" 'step'
-$secret = Join-Path $Workspace '素材与源码\secrets.bat'
-$sample = Join-Path $Workspace '素材与源码\secrets.sample.bat'
+$secret = Join-Path $Workspace '程序\secrets.bat'
+$sample = Join-Path $Workspace '程序\secrets.sample.bat'
 if (Test-Path -LiteralPath $secret) {
     Say "secrets.bat 已存在，不动它" 'ok'
 } elseif (Test-Path -LiteralPath $sample) {
@@ -348,9 +348,9 @@ if (-not $SkipCheck) {
 Write-Host @"
 
 装完了。接下来：
-  1. 填 素材与源码\secrets.bat 里的三把 key（找不到就问项目负责人）
-  2. 双击 环境自检.bat，等到 0 个致命项
-  3. 双击 启动客户端.bat（会自动拉起服务端与上游模型）
+  1. 填 程序\secrets.bat 里的三把 key（找不到就问项目负责人）
+  2. 双击 03-环境自检.bat，等到 0 个致命项
+  3. 双击 08-启动监控台.bat（会自动拉起服务端与上游模型）
 
 样本视频不随 Release 发布：真人画面与声音是生物特征，不外传。
 需要测基线就跟负责人要，按 鉴真基线测试\样本台账.md 记录参数。

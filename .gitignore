@@ -1,36 +1,35 @@
-# ---- 生成物 / 构建产物（体积大，可重建）----
+﻿# ---- 生成物 / 构建产物（体积大，可重建）----
 # out/ 是"夹具 + 运行产物"混放的目录：夹具必须进库（测试靠它们造样本），
 # 产物（日志、抓窗口图、pid 锁）不进库。整目录忽略后再逐个放行夹具。
-素材与源码/out/*
-!素材与源码/out/README.txt
-!素材与源码/out/face_ref.png
-!素材与源码/out/cap_01.png
-!素材与源码/out/speech_real_16k.wav
-!素材与源码/out/speech_fake_16k.wav
-素材与源码/build/
-素材与源码/dist/
+程序/out/*
+!程序/out/README.txt
+!程序/out/face_ref.png
+!程序/out/cap_01.png
+!程序/out/speech_real_16k.wav
+!程序/out/speech_fake_16k.wav
+程序/build/
+程序/dist/
 
 # ---- 第三方模型套件：本仓库不含权重，见 README §六 ----
 鉴真模型/
-鉴真模型2/
 
 # ---- 本机后端档案（由 tools/backends.py 生成，与机器路径/端口相关）----
-素材与源码/configs/backend.bat
-素材与源码/configs/backend.json
+程序/configs/backend.bat
+程序/configs/backend.json
 
 # ---- 前端整合（桌面壳 / 桌宠 / 监控台）：只进源码，不进依赖与打包产物 ----
-前端整合V3/**/node_modules/
-前端整合V3/**/dist/
-前端整合V3/**/*.log
-前端整合V3/desktop-pet/dist/
-前端整合V3/ui-shell/dist/
+界面/**/node_modules/
+界面/**/dist/
+界面/**/*.log
+界面/desktop-pet/dist/
+界面/ui-shell/dist/
 
 # ---- 本机验收截图与临时产物 ----
 _qa/
 _shot.png
 
 # ---- 内部归档：对话存档、桌面自动化截图、协作记录 ----
-_对话与产物/
+协作记录/
 对话存档/
 .dsh-pilot/
 
@@ -56,9 +55,9 @@ _对话与产物/
 鉴真基线测试/结果/验收/*.onnx
 鉴真基线测试/结果/验收/*.npz
 
-# 方案 B 的模型目录：由 素材与源码/tools/prepare_models_dir.py 从开发位置拷入（1.15 GB）
+# 方案 B 的模型目录：由 程序/tools/prepare_models_dir.py 从开发位置拷入（1.15 GB）
 # 只进 Release 包与本机，不进 git —— launcher 用 SHENYING_MODELS 指过来
-素材与源码/models/face/
+程序/models/face/
 
 # ---- Python ----
 __pycache__/
@@ -104,17 +103,18 @@ release_zip_backup/
 _内部归档/
 
 # ---- 壳打包时由 tools/copy-web.js 生成，不入库 ----
-前端整合V3/ui-shell/web/
+界面/ui-shell/web/
 
 # 第三方悬浮球：只入库源码与文档，30MB 的成品 exe 不入库
-悬浮球_定版/03_成品/
+桌宠/03_成品/
 # ---- 包根启动器与一次性脚本（构建产物，双击前由 make 流程生成）----
 /DualGuard.exe
 _merge.py
-前端整合V3/.joycode/
+界面/.joycode/
 鉴真基线测试/结果/验证/
 /out/
-/交付物/
+/交付物
+/模型资源/
 
 # 本机解释器路径（install_env.py --bootstrap 生成）
-素材与源码/configs/backend.local.bat
+程序/configs/backend.local.bat

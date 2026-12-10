@@ -1,0 +1,1187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#ffffff">
+<meta name="description" content="声影鉴真 SV02 · 只读监控控制台。实时读取本机鉴真服务端的融合结论、画面退化证据与链路指标，不参与判定，不直连采集通道。">
+<title>声影鉴真 SV02 · 实时监控台</title>
+<link rel="stylesheet" href="../theme.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ffffff'/%3E%3Cpath d='M16 6l9 3.5v6.8c0 5-3.7 8.6-9 9.7-5.3-1.1-9-4.7-9-9.7V9.5L16 6z' fill='none' stroke='%230e7490' stroke-width='1.6'/%3E%3Cpath d='M11 16h2l1.2-3 2 7 1.8-5 1 1h2' fill='none' stroke='%2337e0b1' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="monitor-core.css">
+
+<style id="embed-align">
+/* 嵌入外壳时的样式对齐（项目 logo / 圆角 / 字号） */
+.brand-img{ width:34px; height:34px; object-fit:contain; display:block; border-radius:9px; }
+:root{ --r-lg:18px; --r-md:14px; --r-sm:10px; }
+</style>
+</head>
+<body class="skin skin-monitor">
+<div class="bg-fx" aria-hidden="true">
+  <div class="bg-glow bg-glow-a"></div>
+  <div class="bg-glow bg-glow-b"></div>
+  <div class="bg-grid"></div>
+  <div class="bg-noise"></div>
+</div>
+
+<svg class="svg-sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M6.5 12.5l2.5-3 2.5 2 2.5-4 3.5 5"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5V10h5.5"/><path d="M12 8v4.5l3 1.8"/></symbol>
+  <symbol id="i-liveness" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="11" r="2.6"/><path d="M8.5 16.5c.7-1.3 1.9-2 3.5-2s2.8.7 3.5 2"/></symbol>
+  <symbol id="i-system" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.4c0 4.5-3.1 7.8-7.5 8.9-4.4-1.1-7.5-4.4-7.5-8.9V6L12 3z"/><path d="M9 11.5l2 2 4-4"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.56 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.65 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06A2 2 0 1 1 7.08 4.14l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-13.7-5.3L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 13.7 5.3L21 15"/><path d="M21 20v-5h-5"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5l9 16H3l9-16z"/><path d="M12 9.5v4.5M12 17.2v.3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+  <symbol id="i-face" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10.5h.01M15 10.5h.01M9.4 14.6c1.7 1.2 3.5 1.2 5.2 0"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2M21 12h-1"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5l5-2.5v8l-5-2.5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5l11 6.5-11 6.5v-13z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.5" y="10" width="15" height="10" rx="2"/><path d="M8 10V7.5a4 4 0 0 1 8 0V10"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13h10l1-13M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M3 3l18 18M8.5 8.9a11 11 0 0 1 11.2 1.6M5 14a11 11 0 0 1 2.4-1.6M9.5 17.5a4 4 0 0 1 5 0M12 21h.01"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v11M7 10l5 5 5-5M4 20h16"/></symbol>
+</svg>
+
+<div class="app" id="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <img class="brand-img" src="logo.png" alt="DualGuard">
+      </div>
+      <div class="brand-text">
+        <strong>DualGuard</strong>
+        <span>SV02 · 双模实时鉴真</span>
+      </div>
+    </div>
+
+    <nav class="nav" aria-label="主导航">
+      <div class="nav-label">监控台</div>
+      <a class="nav-item" href="#/live" data-route="live">
+        <svg class="ico"><use href="#i-monitor"/></svg><span>实时监控</span>
+        <span class="nav-badge" id="navLiveBadge">0</span>
+      </a>
+      <a class="nav-item" href="#/stats" data-route="stats">
+        <svg class="ico"><use href="#i-wave"/></svg><span>检测统计数据</span>
+      </a>
+      <a class="nav-item" href="#/history" data-route="history">
+        <svg class="ico"><use href="#i-history"/></svg><span>历史回看</span>
+      </a>
+      <a class="nav-item" href="#/qa" data-route="qa">
+        <svg class="ico"><use href="#i-info"/></svg><span>防骗知识库</span>
+      </a>
+      <div class="nav-label">运行</div>
+      <a class="nav-item" href="#/system" data-route="system">
+        <svg class="ico"><use href="#i-system"/></svg><span>系统信息</span>
+      </a>
+    </nav>
+
+    <div class="side-spacer"></div>
+
+    <div class="side-status" id="sideStatus" title="只读通道状态">
+      <div class="side-status-row">
+        <span class="dot" id="sideDot"></span>
+        <span class="side-state-text" id="sideStateText">未连接</span>
+        <span class="side-proto" id="sideProto">v0.2</span>
+      </div>
+      <div class="side-host" id="sideHost">127.0.0.1:8000</div>
+      <div class="side-meta" id="sideMeta">等待握手</div>
+    </div>
+
+    <div class="side-actions">
+      <button class="btn btn-ghost btn-block" id="btnSettings" type="button">
+        <svg class="ico"><use href="#i-settings"/></svg><span>连接设置</span>
+      </button>
+      <label class="switch-row" for="demoToggle">
+        <span class="switch-label">演示数据<small>本地模拟</small></span>
+        <input type="checkbox" id="demoToggle">
+        <span class="switch" aria-hidden="true"><i></i></span>
+      </label>
+    </div>
+
+    <div class="side-foot">
+      <span>只读前端 · 不做判定</span>
+      <span>协议 0.2</span>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="crumb">
+        <span class="crumb-root">监控台</span>
+        <span class="crumb-sep">/</span>
+        <span id="pageName">实时监控</span>
+      </div>
+      <div class="top-status">
+        <div class="chip chip-quiet" id="chipService" title="GET /healthz">
+          <span class="dot"></span><span id="chipServiceText">服务检测中</span>
+        </div>
+        <div class="chip chip-quiet" id="chipStream" title="WS /ws/view">
+          <span class="dot"></span><span id="chipStreamText">实时流未连接</span>
+        </div>
+        <div class="chip chip-quiet" id="chipModel" title="GET /api/model-info">
+          <svg class="ico ico-sm"><use href="#i-face"/></svg><span id="chipModelText">模型 —</span>
+        </div>
+        <div class="chip chip-demo" id="chipDemo" hidden>演示数据</div>
+      </div>
+      <div class="top-actions">
+        <div class="clock">
+          <span id="clockTime">--:--:--</span>
+          <small id="clockDate">----</small>
+        </div>
+        <button class="icon-btn" id="btnRefresh" type="button" title="立即刷新 REST 数据" aria-label="立即刷新">
+          <svg class="ico"><use href="#i-refresh"/></svg>
+        </button>
+        <button class="icon-btn" id="btnSettingsTop" type="button" title="连接设置" aria-label="连接设置">
+          <svg class="ico"><use href="#i-settings"/></svg>
+        </button>
+        <button class="icon-btn" id="btnDebug" type="button" title="调试面板" aria-label="调试面板">
+          <svg class="ico"><use href="#i-code"/></svg>
+        </button>
+        <button class="icon-btn" id="btnFullscreen" type="button" title="全屏" aria-label="全屏">
+          <svg class="ico"><use href="#i-expand"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="banner-stack" id="bannerStack" aria-live="polite"></div>
+    <div class="frame-error" id="frameError" hidden>
+      <svg class="ico"><use href="#i-alert"/></svg>
+      <span id="frameErrorText">服务端返回错误，该帧不可信。</span>
+      <button class="link-btn" id="btnFrameErrorClose" type="button">关闭</button>
+    </div>
+
+    <main class="content" id="content">
+      <!-- ============================ 实时监控 ============================ -->
+      <section class="view" id="view-live">
+        <div class="view-head">
+          <div class="view-head-copy">
+            <div class="eyebrow"><span class="eyebrow-line"></span>LIVE MONITOR / 本机回环</div>
+            <h2 class="view-title">实时鉴真监控</h2>
+            <p class="view-sub">只读取服务端结论 · 画面可在本机一键上行做实时检测（仅回环） · 页面不参与阈值判定；判定疑似 AI 合成后自动触发下方活体核验</p>
+          </div>
+          <div class="view-tools">
+            <span class="data-pill" id="liveDataPill"><span class="dot"></span><span id="liveDataText">等待数据</span></span>
+            <button class="btn btn-ghost btn-sm" id="btnClearSid" type="button" hidden>
+              <svg class="ico ico-sm"><use href="#i-close"/></svg><span>取消 sid 过滤</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="live-grid">
+          <div class="stage">
+            <article class="card stream-card" id="streamCard">
+              <div class="card-hd">
+                <div class="card-title">
+                  <span class="card-eyebrow">LIVE FRAME / 本地采集预览</span>
+                  <h3>实时画面</h3>
+                </div>
+                <div class="stream-tools">
+                  <div class="seg" role="group" aria-label="画面来源">
+                    <button class="seg-btn is-active" id="btnSrcCamera" type="button" data-src="camera">本机摄像头</button>
+                    <button class="seg-btn" id="btnSrcScreen" type="button" data-src="screen">会议窗口 / 屏幕</button>
+                  </div>
+                  <button class="btn btn-ghost btn-sm" id="btnStreamToggle" type="button">
+                    <svg class="ico ico-sm"><use href="#i-monitor"/></svg><span>开启画面</span>
+                  </button>
+                  <button class="btn btn-ghost btn-sm" id="btnFaceBox" type="button" disabled
+                          title="手动框选：可框选多个人脸并点选分析目标（未开启时自动框选 1 张人脸）">
+                    <svg class="ico ico-sm"><use href="#i-face"/></svg><span>手动框选人脸</span>
+                  </button>
+                  <button class="btn btn-primary btn-sm" id="btnDetect" type="button" disabled title="把当前画面按 5fps 送上服务端做实时鉴真">
+                    <svg class="ico ico-sm"><use href="#i-play"/></svg><span>开始检测</span>
+                  </button>
+                  <button class="icon-btn" id="btnStreamFull" type="button" title="画面全屏" aria-label="画面全屏" hidden>
+                    <svg class="ico"><use href="#i-expand"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="stream-frame" id="streamFrame" data-state="idle">
+                <video id="streamVideo" playsinline autoplay muted></video>
+                <canvas class="face-overlay" id="faceOverlay" aria-hidden="true"></canvas>
+                <div class="face-hint" id="faceHint"></div>
+                <div class="face-draw" id="faceDraw"></div>
+                <div class="stream-empty" id="streamEmpty">
+                  <svg class="ico"><use href="#i-monitor"/></svg>
+                  <strong>画面未接入</strong>
+                  <ol class="stream-steps">
+                    <li><span>01</span>选择画面来源</li>
+                    <li><span>02</span>点「开启画面」</li>
+                    <li><span>03</span>点「开始检测」</li>
+                  </ol>
+                  <small>画面与声音只在本机回环传输，不上传外网。</small>
+                </div>
+                <div class="stream-overlay" aria-hidden="true"><span class="stream-scan"></span></div>
+                <div class="stream-hud" id="streamHud" hidden>
+                  <span class="hud-item"><i></i><span id="hudState">LIVE</span></span>
+                  <span class="hud-item">源 <b id="hudSrc">摄像头</b></span>
+                  <span class="hud-item">分辨率 <b id="hudRes">——</b></span>
+                  <span class="hud-item">帧率 <b id="hudFps">——</b></span>
+                  <span class="hud-item">时长 <b id="hudDur">00:00</b></span>
+                </div>
+              </div>
+              <div class="stream-foot">
+                <div class="stream-foot-left">
+                  <span class="mono">getUserMedia / getDisplayMedia · 本机回环上行</span>
+                  <span class="stream-note" id="faceBoxNote"></span>
+                  <button class="card-link" id="btnFaceClear" type="button" hidden>清空框选</button>
+                </div>
+                <span class="stream-note" id="detectState">检测未启动 · 点「开始检测」把当前画面送服务端实时判定</span>
+              </div>
+            </article>
+
+            <article class="verdict card" id="verdictCard" data-tone="idle">
+              <div class="verdict-glow" aria-hidden="true"></div>
+              <div class="verdict-inner">
+                <div class="verdict-top">
+                  <div class="verdict-id">
+                    <span class="live-dot" id="verdictDot"></span>
+                    <span class="card-eyebrow">综合判定 · <code>fused</code></span>
+                    <span class="sid-tag" id="verdictSid">未选择会话</span>
+                    <span class="frame-time" id="verdictTime"></span>
+                  </div>
+                  <div class="verdict-chips" id="verdictChips"></div>
+                </div>
+
+                <div class="verdict-main">
+                  <div class="verdict-copy">
+                    <h1 id="verdictTitle">等待实时数据</h1>
+                    <p id="verdictSub">正在连接只读结果流 <code>/ws/view</code>…</p>
+                  </div>
+                  <div class="verdict-score" id="verdictScore">
+                    <span class="score-label">平滑伪造概率 <code>ema</code></span>
+                    <div class="score-line"><span class="score-num" id="emaValue">——</span><span class="score-max">/ 1.00</span></div>
+                    <span class="score-hint" id="emaHint">服务端结论 · 勿用单帧代替</span>
+                  </div>
+                </div>
+
+                <div class="gauge" id="gauge">
+                  <div class="gauge-zlegend" role="group" aria-label="判定分区：未识别风险、中风险区域、高风险区域疑似AI生成">
+                    <div class="gz gz-low"><b><i></i>未识别风险</b><span id="gzLowRange">0.00–0.55</span></div>
+                    <div class="gz gz-grey"><b><i></i>中风险区域</b><span id="gzGreyRange">0.55–0.80</span></div>
+                    <div class="gz gz-high"><b><i></i>高风险区域疑似AI生成</b><span id="gzHighRange">0.80–1.00</span></div>
+                  </div>
+                  <div class="gauge-track">
+                    <div class="gauge-zones"></div>
+                    <div class="gauge-marker" id="gaugeMarker"><i></i></div>
+                    <div class="gauge-tick" id="tickExit"></div>
+                    <div class="gauge-tick tick-enter" id="tickEnter"></div>
+                  </div>
+                  <div class="gauge-axis"><span>0.00</span><span>1.00</span></div>
+                </div>
+
+                <div class="verdict-foot">
+                  <div class="kv-inline">
+                    <span class="k">证据来源 <code>basis</code></span>
+                    <div class="chip-row" id="basisRow"><span class="empty-inline">——</span></div>
+                  </div>
+                  <div class="kv-inline kv-hits">
+                    <span class="k">连续命中 <code>hits / need_hits</code></span>
+                    <div class="hits-box">
+                      <span class="hits-num" id="hitsNum">——</span>
+                      <div class="hits-bar"><i id="hitsBarFill"></i></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="verdict-note" id="verdictNote" hidden></div>
+              </div>
+            </article>
+
+            <article class="card chart-card">
+              <div class="card-hd">
+                <div class="card-title">
+                  <span class="card-eyebrow">TREND / 60S</span>
+                  <h3>伪造分趋势</h3>
+                </div>
+                <div class="chart-legend">
+                  <span class="lg lg-ema">EMA 平滑分</span>
+                  <span class="lg lg-raw">单帧 p_fake</span>
+                  <span class="lg lg-enter">enter_p</span>
+                  <span class="lg lg-exit">exit_p</span>
+                </div>
+              </div>
+              <div class="chart-wrap" id="chartWrap">
+                <canvas id="trendCanvas" aria-label="最近 60 秒伪造分趋势"></canvas>
+                <div class="chart-empty" id="chartEmpty">
+                  <span class="chart-empty-mark">⌁</span>
+                  <p>等待 <code>/ws/view</code> 帧数据</p>
+                  <small>只保留最近 60 秒 / 240 点；<code>seq</code> 跳号不会清空曲线</small>
+                </div>
+                <div class="chart-tip" id="chartTip" hidden></div>
+              </div>
+              <div class="chart-stats">
+                <div><span id="statSamples">0</span><small>样本点</small></div>
+                <div><span id="statFps">——</span><small>当前帧率</small></div>
+                <div><span id="statAvg">——</span><small>60s 均值</small></div>
+                <div><span id="statPeak">——</span><small>60s 峰值</small></div>
+                <div class="chart-stats-note">阈值线来自 <code>/api/model-info</code> 的融合参数，仅作展示</div>
+              </div>
+            </article>
+
+            <div class="live-bottom">
+              <article class="card metrics-card">
+                <div class="card-hd">
+                  <div class="card-title">
+                    <span class="card-eyebrow">PIPELINE</span>
+                    <h3>链路指标</h3>
+                  </div>
+                  <span class="card-meta" id="metricsMeta">等待会话</span>
+                </div>
+                <div class="stat-grid">
+                  <div class="stat"><span class="stat-k">处理延迟 <code>latency_ms</code></span><strong id="mLatency">——</strong></div>
+                  <div class="stat"><span class="stat-k">人脸帧率 <code>face_fps</code></span><strong id="mFaceFps">——</strong></div>
+                  <div class="stat"><span class="stat-k">入带宽 <code>kbps_in</code></span><strong id="mKbps">——</strong></div>
+                  <div class="stat"><span class="stat-k">延迟 P50</span><strong id="mP50">——</strong></div>
+                  <div class="stat"><span class="stat-k">延迟 P95</span><strong id="mP95">——</strong></div>
+                  <div class="stat"><span class="stat-k">契约错误</span><strong id="mContract">——</strong></div>
+                </div>
+                <div class="mini-bars">
+                  <div class="mini-bars-hd"><span>退化档位分布 <code>grades</code></span><span id="gradeTotal">0 帧</span></div>
+                  <div class="grade-bar"><i class="g0" id="gradeBar0"></i><i class="g1" id="gradeBar1"></i><i class="g2" id="gradeBar2"></i></div>
+                  <div class="grade-legend">
+                    <span><i class="g0"></i>清晰 <b id="grade0">0</b></span>
+                    <span><i class="g1"></i>轻微平滑 <b id="grade1">0</b></span>
+                    <span><i class="g2"></i>明显磨皮/降噪 <b id="grade2">0</b></span>
+                  </div>
+                </div>
+              </article>
+
+              <article class="card events-card">
+                <div class="card-hd">
+                  <div class="card-title">
+                    <span class="card-eyebrow">EVENTS</span>
+                    <h3>事件流</h3>
+                  </div>
+                  <button class="link-btn" id="btnToggleEvents" type="button">展开全部</button>
+                  <button class="link-btn" id="btnClearEvents" type="button">清空</button>
+                </div>
+                <ol class="event-list" id="eventList"></ol>
+              </article>
+            </div>
+          </div>
+
+          <aside class="rail">
+            <article class="card quality-card" id="qualityCard">
+              <div class="card-hd">
+                <div class="card-title">
+                  <span class="card-eyebrow">EVIDENCE</span>
+                  <h3>画面质量</h3>
+                </div>
+                <span class="grade-pill" id="qualityPill">未评估</span>
+              </div>
+              <div class="quality-hero">
+                <div class="grade-dial" id="gradeDial" data-grade="-1"><span id="gradeNum">—</span><small>grade</small></div>
+                <div class="quality-copy">
+                  <strong id="qualityName">等待评估</strong>
+                  <p id="qualityNote">人脸过小时档位为 -1，本帧不评估。</p>
+                </div>
+              </div>
+              <div class="grade-steps" id="gradeSteps">
+                <i data-g="0"><b>0</b>清晰</i><i data-g="1"><b>1</b>轻微平滑</i><i data-g="2"><b>2</b>明显磨皮/降噪</i>
+              </div>
+              <dl class="kv-list">
+                <div><dt>人脸短边 <code>face_px</code></dt><dd id="qFacePx">——</dd></div>
+                <div><dt>折算系数 <code>factor</code></dt><dd id="qFactor">——</dd></div>
+                <div><dt>边缘密度 <code>edge_density</code></dt><dd id="qEdge">——</dd></div>
+                <div><dt>整脸生成 <code>generated</code></dt><dd id="qGenerated">——</dd></div>
+                <div><dt>拍屏证据 <code>recapture</code></dt><dd id="qRecapture">——</dd></div>
+                <div><dt>眨眼证据 <code>live</code></dt><dd id="qBlink">——</dd></div>
+              </dl>
+              <div class="badge-row" id="qualityBadges"></div>
+            </article>
+
+            <aside class="card sessions-card">
+              <div class="card-hd">
+                <div class="card-title">
+                  <span class="card-eyebrow">SESSIONS</span>
+                  <h3>会话</h3>
+                </div>
+                <span class="mini-count" id="liveCount">0 在场</span>
+              </div>
+              <div class="sessions-body">
+                <div class="sess-group">
+                  <div class="sess-group-hd"><span>在场</span><span id="livePollHint">每 2s 轮询</span></div>
+                  <div id="liveSessionList" class="sess-list"></div>
+                </div>
+                <div class="sess-group">
+                  <div class="sess-group-hd"><span>最近结束</span><span id="recentCount">0</span></div>
+                  <div id="recentSessionList" class="sess-list sess-list-recent"></div>
+                </div>
+              </div>
+              <div class="sessions-foot">
+                <span class="mono">/api/sessions</span>
+                <button class="link-btn" id="btnGotoHistory" type="button">历史回看 →</button>
+              </div>
+            </aside>
+
+            <article class="card recheck-card" id="recheckCard">
+              <div class="card-hd">
+                <div class="card-title">
+                  <span class="card-eyebrow">RECHECK</span>
+                  <h3>复核角标</h3>
+                </div>
+                <span class="badge badge-neutral" id="recheckRound">未触发</span>
+              </div>
+              <div class="recheck-hero" id="recheckHero">
+                <span class="verdict-badge neutral" id="recheckVerdict">—</span>
+                <div class="recheck-copy">
+                  <strong id="recheckTitle">尚未复核</strong>
+                  <p id="recheckSub">仅在灰区触发，1–3 秒/次，<b>只升级不降级</b>。</p>
+                </div>
+              </div>
+              <dl class="kv-list two-col" id="recheckKv" hidden>
+                <div><dt>复核分 <code>p_fake</code></dt><dd id="rPfake">——</dd></div>
+                <div><dt>批内分 <code>p_batch</code></dt><dd id="rPbatch">——</dd></div>
+                <div><dt>帧数 <code>frames</code></dt><dd id="rFrames">——</dd></div>
+                <div><dt>结论年龄 <code>age_s</code></dt><dd id="rAge">——</dd></div>
+                <div><dt>后端 <code>backend</code></dt><dd id="rBackend">——</dd></div>
+                <div><dt>频域指纹 <code>spsl</code></dt><dd id="rSpsl">——</dd></div>
+                <div><dt>耗时 <code>latency_ms</code></dt><dd id="rLatency">——</dd></div>
+              </dl>
+              <div class="badge-row" id="recheckBadges"></div>
+            </article>
+
+            <article class="card audio-card" id="audioCard">
+              <div class="card-hd">
+                <div class="card-title">
+                  <span class="card-eyebrow">AUDIO</span>
+                  <h3>语音通道</h3>
+                </div>
+                <span class="badge badge-neutral" id="audioBackend">off</span>
+              </div>
+              <div class="audio-head">
+                <div>
+                  <span class="muted">语音伪造概率 <code>p_fake</code></span>
+                  <strong class="audio-score" id="audioScore">——</strong>
+                </div>
+                <span class="badge badge-neutral" id="audioReady">未就绪</span>
+              </div>
+              <p class="audio-note" id="audioNote">麦克风接入后在这里显示语音复核分数。</p>
+              <p class="audio-note" id="audioHint" style="color:var(--dim);font-size:9px">语音复核结论默认只展示；是否参与融合由服务端 <code>fusion.audio_ai_threshold</code> 决定。</p>
+              <div class="audio-wave" aria-hidden="true"><span>语音波形 · 接入麦克风后显示</span></div>
+              <p class="audio-note" id="audioRetryRow" hidden>
+                <button class="card-link" id="btnAudioRetry" type="button">重试接入麦克风</button>
+              </p>
+              <div class="level-meter" aria-hidden="true">
+                <div class="level-fill" id="levelFill"></div>
+                <span class="level-zero">-60</span><span class="level-max">0 dBFS</span>
+              </div>
+              <dl class="kv-list two-col">
+                <div><dt>电平 <code>level_dbfs</code></dt><dd id="aLevel">——</dd></div>
+                <div><dt>峰值 <code>peak</code></dt><dd id="aPeak">——</dd></div>
+                <div><dt>削波比例 <code>clip_ratio</code></dt><dd id="aClip">——</dd></div>
+                <div><dt>谱平坦度 <code>flatness</code></dt><dd id="aFlat">——</dd></div>
+                <div><dt>人声占比 <code>voice_ratio</code></dt><dd id="aVoice">——</dd></div>
+                <div><dt>缓冲 <code>buffered_s</code></dt><dd id="aBuffer">——</dd></div>
+              </dl>
+              <div class="audio-recheck" id="audioRecheck" hidden></div>
+            </article>
+          </aside>
+        </div>
+
+        <!-- ==================== 活体核验 · 由实时监测触发 ==================== -->
+        <article class="card lx-panel" id="lxPanel" data-state="standby">
+          <div class="card-hd lx-panel-hd">
+            <div class="card-title">
+              <span class="card-eyebrow">LIVENESS / TRIGGERED BY LIVE MONITOR</span>
+              <h3>活体核验<span class="lx-panel-tag">二次确认</span></h3>
+            </div>
+            <div class="lx-panel-tools">
+              <span class="badge badge-neutral" id="lxModeBadge">活体接入</span>
+              <span class="badge badge-neutral" id="lxStatusBadge">待触发</span>
+              <button class="btn btn-ghost btn-sm" id="btnLxSettings" type="button">
+                <svg class="ico ico-sm"><use href="#i-settings"/></svg><span>接口设置</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="lx-chain" aria-label="触发链">
+            <div class="lx-chain-node is-live" id="lxChainWatch">
+              <b>1</b>
+              <div><strong>实时监测</strong><small>/ws/view · 视频 / 语音</small></div>
+            </div>
+            <i class="lx-chain-arrow" aria-hidden="true"></i>
+            <div class="lx-chain-node" id="lxChainJudge">
+              <b>2</b>
+              <div><strong>疑似 AI 合成判定</strong><small>level=high / gated</small></div>
+            </div>
+            <i class="lx-chain-arrow" aria-hidden="true"></i>
+            <div class="lx-chain-node" id="lxChainVerify">
+              <b>3</b>
+              <div><strong>活体核验</strong><small>三动作段 · 一次性</small></div>
+            </div>
+            <span class="lx-chain-state" id="lxChainText">未满足触发条件</span>
+          </div>
+
+          <div class="lx-offline" id="lxOfflineNote" hidden>
+            <svg class="ico ico-sm"><use href="#i-alert"/></svg>
+            <span id="lxOfflineText">活体服务未接入：本面板不会给出「通过」。</span>
+          </div>
+
+          <div class="lx-standby" id="lxStandby">
+            <span class="lx-standby-icon" aria-hidden="true"><svg class="ico"><use href="#i-liveness"/></svg></span>
+            <div class="lx-standby-copy">
+              <strong>等待实时监测触发</strong>
+              <p>活体核验不单独开放：系统对视频 / 音频做实时监测，只要进入高危（<code>fused.level = high</code>，含已 <code>gated</code> 的疑似判定）就会在这里自动发起一次动作核验；实时预览开着摄像头时会直接借用它开始，不用再点一次。未触发时不调用外部套件。<b>后端没有接入活体服务时，这里只显示「活体未接入」，不会给出「通过」。</b></p>
+            </div>
+            <div class="lx-standby-actions">
+              <span class="lx-standby-meta" id="lxStandbyMeta">最近判定 ——</span>
+              <button class="btn btn-ghost btn-sm" id="btnLxManual" type="button" title="仅用于联调：正式流程由实时监测自动触发">
+                <svg class="ico ico-sm"><use href="#i-play"/></svg><span>手动触发</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="lx-trigger-bar" id="lxTriggerBar" hidden>
+            <span class="lx-trigger-dot" aria-hidden="true"></span>
+            <div class="lx-trigger-copy">
+              <strong id="lxTriggerTitle">已触发：疑似 AI 合成</strong>
+              <p id="lxTriggerMeta">——</p>
+            </div>
+            <button class="link-btn" id="btnLxDisarm" type="button">退出本次核验</button>
+          </div>
+
+          <div class="lx-body" id="lxBody" hidden>
+            <div class="lx-grid">
+              <article class="card lx-stage-card">
+                <div class="lx-stage" id="lxStage">
+                  <video id="lxVideo" class="lx-video" autoplay muted playsinline hidden></video>
+                  <div class="lx-placeholder" id="lxPlaceholder">
+                    <div class="lx-face-oval"><svg class="ico"><use href="#i-face"/></svg></div>
+                    <strong>摄像头未启用</strong>
+                    <p>点击下方「启用摄像头」。模拟流程只演示界面，不产生核验结论。</p>
+                  </div>
+                  <div class="lx-overlay">
+                    <div class="lx-oval" id="lxOval"></div>
+                    <div class="lx-corner tl"></div><div class="lx-corner tr"></div><div class="lx-corner bl"></div><div class="lx-corner br"></div>
+                    <div class="lx-rec" id="lxRec"><span class="rec-dot"></span><span id="lxRecText">待机</span></div>
+                    <div class="lx-timer" id="lxTimer">00:00</div>
+                    <div class="lx-action-hint" id="lxActionHint"></div>
+                  </div>
+                </div>
+                <div class="lx-controls">
+                  <button class="btn btn-ghost" id="btnLxCamera" type="button"><svg class="ico"><use href="#i-camera"/></svg><span>启用摄像头</span></button>
+                  <button class="btn btn-primary" id="btnLxStart" type="button"><svg class="ico"><use href="#i-play"/></svg><span>开始核验</span></button>
+                  <button class="btn btn-ghost" id="btnLxReset" type="button"><svg class="ico"><use href="#i-stop"/></svg><span>重置</span></button>
+                </div>
+                <div class="lx-stage-foot">
+                  <span><code>GET /api/health</code> · <code>POST /api/liveness/challenge</code></span>
+                  <span id="lxBaseLabel">—</span>
+                </div>
+              </article>
+
+              <aside class="card lx-flow-card">
+                <div class="card-hd">
+                  <div class="card-title">
+                    <span class="card-eyebrow">FLOW</span>
+                    <h3>核验流程</h3>
+                  </div>
+                  <span class="badge badge-neutral" id="lxFlowBadge">未开始</span>
+                </div>
+
+                <ol class="lx-steps">
+                  <li id="lxStepHealth" data-step="health"><span class="lx-step-idx">1</span><div><strong>连接与探活</strong><small>GET /api/health</small></div><span class="lx-step-state">待开始</span></li>
+                  <li id="lxStepChallenge" data-step="challenge"><span class="lx-step-idx">2</span><div><strong>领取挑战</strong><small>POST /api/liveness/challenge</small></div><span class="lx-step-state">待开始</span></li>
+                  <li id="lxStepActions" data-step="actions"><span class="lx-step-idx">3</span><div><strong>三个动作段</strong><small>边录边检 · 失败可重做</small></div><span class="lx-step-state">待开始</span></li>
+                  <li id="lxStepFinal" data-step="final"><span class="lx-step-idx">4</span><div><strong>收尾判定</strong><small>POST /api/liveness · finalize</small></div><span class="lx-step-state">待开始</span></li>
+                </ol>
+
+                <div class="lx-challenge" id="lxChallenge" hidden>
+                  <div class="lx-challenge-hd">
+                    <span>挑战 <code id="lxChallengeId">—</code></span>
+                    <span id="lxChallengeMeta">3 段</span>
+                  </div>
+                  <ol class="lx-actions" id="lxActions"></ol>
+                  <div class="lx-flash-note">
+                    <svg class="ico ico-sm"><use href="#i-info"/></svg>
+                    <span><code>flash_pattern</code> 由服务端下发（红/绿/蓝随机顺序）；动作全部完成后会整屏闪三次并抓帧，不再固定为 <code>[]</code>。</span>
+                  </div>
+                </div>
+
+                <div class="lx-guidance" id="lxGuidance" hidden>
+                  <div class="lx-guidance-hd"><svg class="ico"><use href="#i-alert"/></svg><strong>引导重做</strong><span class="badge badge-warning" id="lxCodeBadge">2103</span></div>
+                  <p id="lxGuidanceText">未检测到动作，请按提示重做本段。</p>
+                  <button class="btn btn-sm btn-warning" id="btnLxRetry" type="button">重做本段</button>
+                </div>
+
+                <div class="lx-result" id="lxResult" hidden>
+                  <div class="lx-result-hd">
+                    <span class="lx-result-icon" id="lxResultIcon"><svg class="ico"><use href="#i-info"/></svg></span>
+                    <div><strong id="lxResultTitle">未核验</strong><small id="lxResultSub">尚未进行活体核验</small></div>
+                    <span class="badge badge-neutral" id="lxResultBadge">—</span>
+                  </div>
+                  <dl class="kv-list two-col" id="lxResultKv"></dl>
+                  <p class="lx-result-note">活体核验是一次性动作核验，不在实时监控环路上运行；本次由实时监测的高危判定（<code>level=high</code> / <code>gated</code>）触发。2D 单帧模式不防翻拍，不能作为防伪证据。</p>
+                </div>
+
+                <div class="lx-mock-tools" id="lxMockTools">
+                  <span>联调工具</span>
+                  <button class="link-btn" id="btnLxMockGuidance" type="button">模拟一次 2103 引导</button>
+                  <button class="link-btn" id="btnLxMockFail" type="button">模拟失败结果</button>
+                </div>
+              </aside>
+            </div>
+
+            <div class="lx-notes">
+              <div class="note-card"><svg class="ico"><use href="#i-info"/></svg><p><b>动作按服务端下发执行。</b> 挑战可能包含 <code>blink / mouth / turn_left / turn_right</code>；页面不再丢弃眨眼段。是否给结论只由服务端判定，页面不自行放行。</p></div>
+              <div class="note-card"><svg class="ico"><use href="#i-info"/></svg><p><b>最后会闪三次。</b> 动作段完成后，整个窗口先黑 0.9 秒，再按服务端下发的顺序整屏纯红/绿/蓝各 0.8 秒；摄像头拍人脸反光。请保持正脸不要动——没检测到炫瞳反光会判未通过并允许重试。</p></div>
+              <div class="note-card"><svg class="ico"><use href="#i-info"/></svg><p><b>失败是引导，不是异常。</b> 分段失败返回 <b>HTTP 200 + code=2103</b>，显示引导并允许重做，不弹网络错误。</p></div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- ============================ 历史回看 ============================ -->
+      <section class="view" id="view-history" hidden>
+        <div class="view-head">
+          <div class="view-head-copy">
+            <div class="eyebrow"><span class="eyebrow-line"></span>ARCHIVE / SESSION SUMMARIES</div>
+            <h2 class="view-title">历史回看</h2>
+            <p class="view-sub">来自 <code>/api/sessions.recent</code> 的最近 10 个已结束会话 · 仅统计量，不含逐帧分数</p>
+          </div>
+          <div class="view-tools">
+            <button class="btn btn-ghost btn-sm" id="btnHistoryRefresh" type="button">
+              <svg class="ico ico-sm"><use href="#i-refresh"/></svg><span>刷新</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="summary-grid" id="historySummary">
+          <article class="summary-card"><span class="summary-k">近期会话</span><strong id="hsCount">0</strong><small>recent / 最多 10 条</small></article>
+          <article class="summary-card"><span class="summary-k">平均时长</span><strong id="hsDuration">——</strong><small>duration_s</small></article>
+          <article class="summary-card"><span class="summary-k">平均帧率</span><strong id="hsFps">——</strong><small>face_fps</small></article>
+          <article class="summary-card" title="2 档（明显磨皮 / 降噪）的帧占比。1 档轻糊是本链路常态（DPI 缩放 + 一次 JPEG），所以不单独当指标。"><span class="summary-k">重糊帧占比</span><strong id="hsDegraded">——</strong><small>heavy_ratio</small></article>
+        </div>
+
+        <article class="card table-card">
+          <div class="card-hd">
+            <div class="card-title">
+              <span class="card-eyebrow">RECENT SESSIONS</span>
+              <h3>会话统计</h3>
+            </div>
+            <span class="card-meta">点击任意行查看完整字段</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="historyTable">
+              <thead>
+                <tr>
+                  <th>会话</th>
+                  <th>时长</th>
+                  <th>人脸帧率</th>
+                  <th>有效 / 丢弃</th>
+                  <th>延迟 P50 / P95</th>
+                  <th>入带宽</th>
+                  <th title="每场：2 档（明显磨皮 / 降噪）帧 / 该场总帧">重糊占比</th>
+                  <th>契约错误</th>
+                  <th>复核</th>
+                  <th aria-label="打开"></th>
+                </tr>
+              </thead>
+              <tbody id="historyBody"></tbody>
+            </table>
+            <div class="table-empty" id="historyEmpty">
+              <svg class="ico ico-lg"><use href="#i-history"/></svg>
+              <strong>暂无已结束会话</strong>
+              <p>采集端结束一次会话后，统计会出现在这里。</p>
+            </div>
+          </div>
+          <div class="table-foot">
+            <span>只显示服务端保留的最近 10 个会话；逐帧曲线需实时流，历史页不伪造曲线。</span>
+          </div>
+        </article>
+
+        <div class="note-card">
+          <svg class="ico"><use href="#i-info"/></svg>
+          <p><b>为什么历史页没有曲线？</b> <code>/api/sessions</code> 只提供聚合统计，逐帧 <code>p_fake</code> 与 <code>fused</code> 只存在于实时流 <code>/ws/view</code>。按接口文档要求，页面不会用统计量拼一条假曲线。</p>
+        </div>
+      </section>
+
+      <!-- ============================ 系统信息 ============================ -->
+      <section class="view" id="view-system" hidden>
+        <div class="view-head">
+          <div class="view-head-copy">
+            <div class="eyebrow"><span class="eyebrow-line"></span>SYSTEM / CONTRACT</div>
+            <h2 class="view-title">系统信息</h2>
+            <p class="view-sub">这一屏的结论由谁产出、参数长什么样、接口是否可用</p>
+          </div>
+          <div class="view-tools">
+            <button class="btn btn-ghost btn-sm" id="btnSelfCheck" type="button">
+              <svg class="ico ico-sm"><use href="#i-refresh"/></svg><span>运行接口自检</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="system-grid">
+          <article class="card health-card">
+            <div class="card-hd">
+              <div class="card-title"><span class="card-eyebrow">HEALTHZ</span><h3>服务健康</h3></div>
+              <span class="badge badge-neutral" id="healthBadge">检测中</span>
+            </div>
+            <div class="health-hero">
+              <div class="health-ring" id="healthRing"><span id="healthRingText">—</span></div>
+              <div>
+                <strong id="healthTitle">正在探测 /healthz</strong>
+                <p id="healthSub">服务未响应，或页面跨源被浏览器拦截。</p>
+              </div>
+            </div>
+            <dl class="kv-list two-col">
+              <div><dt>协议版本 <code>version</code></dt><dd id="hVersion">——</dd></div>
+              <div><dt>运行时长 <code>uptime_s</code></dt><dd id="hUptime">——</dd></div>
+              <div><dt>活跃会话 <code>sessions</code></dt><dd id="hSessions">——</dd></div>
+              <div><dt>人脸后端</dt><dd id="hFace">——</dd></div>
+              <div><dt>复背后端</dt><dd id="hRecheck">——</dd></div>
+              <div><dt>音频复背后端</dt><dd id="hAudioRecheck">——</dd></div>
+            </dl>
+          </article>
+
+          <article class="card fusion-card">
+            <div class="card-hd">
+              <div class="card-title"><span class="card-eyebrow">FUSION</span><h3>融合参数</h3></div>
+              <span class="card-meta">页面只展示，不参与判定</span>
+            </div>
+            <div class="fusion-scale">
+              <div class="fusion-zone zone-low"><span>低区</span></div>
+              <div class="fusion-zone zone-grey"><span>灰区</span></div>
+              <div class="fusion-zone zone-high"><span>高区</span></div>
+              <i class="fusion-marker" id="fusionExit"><b>exit_p</b><span>—</span></i>
+              <i class="fusion-marker enter" id="fusionEnter"><b>enter_p</b><span>—</span></i>
+            </div>
+            <div class="fusion-params" id="fusionParams"></div>
+            <p class="fusion-explain" id="fusionExplain">融合参数加载后，这里会解释「为什么 0.78 还不报警」：没到 <code>enter_p</code>。</p>
+          </article>
+
+          <article class="card backends-card">
+            <div class="card-hd">
+              <div class="card-title"><span class="card-eyebrow">MODEL INFO</span><h3>后端与模型</h3></div>
+              <span class="badge badge-neutral" id="modelDemoBadge" hidden>demo_scores</span>
+            </div>
+            <div class="backend-grid" id="backendGrid"></div>
+          </article>
+
+          <article class="card selfcheck-card">
+            <div class="card-hd">
+              <div class="card-title"><span class="card-eyebrow">ENDPOINTS</span><h3>接口自检</h3></div>
+              <span class="card-meta" id="selfcheckMeta">尚未运行</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table selfcheck-table">
+                <thead><tr><th>接口</th><th>方法</th><th>契约</th><th>本次探测</th><th>延迟</th><th>说明</th></tr></thead>
+                <tbody id="selfcheckBody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="card contract-card">
+            <div class="card-hd">
+              <div class="card-title"><span class="card-eyebrow">CONTRACT</span><h3>前端遵守的数据契约</h3></div>
+              <span class="badge badge-safe">只读</span>
+            </div>
+            <ul class="contract-list">
+              <li><b><code>null</code> 不等于 0，也不等于真人。</b><span>未评估一律显示「——」；缺失字段表示这一帧没有这项证据。</span></li>
+              <li><b>判定只来自 <code>fused</code>。</b><span>页面不拿 <code>p_fake</code> 比阈值，不复现 EMA、命中计数与冷却。</span></li>
+              <li><b><code>seq</code> 跳号是正常丢弃策略。</b><span>不清空曲线、不重置告警状态；<code>seq_gap</code> 只在调试面板展示。</span></li>
+              <li><b>浏览器不连 <code>/ws/session</code>。</b><span>那是采集端的自定义二进制上行通道，页面只用 <code>/ws/view</code> 只读订阅。</span></li>
+              <li><b>活体不直连外部套件。</b><span>生产走服务端转发，API Key 不进入前端源码。</span></li>
+              <li><b><code>demo_scores=true</code> 必须全屏水印。</b><span>否则服务端自造的分数会被当成真实结论。</span></li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- ==================== 预留对接端口 · 检测统计数据 ====================
+           前端不内置任何统计数据，只保留可交互的挂载点与触发点：
+           · 数据容器  #statsMount        data-port-mount="stats"
+           · 刷新按钮  #statsRefreshBtn   data-port-action="stats.refresh"
+           · 时间范围  .seg-btn[data-range]  data-port-action="stats.range"
+           · 建议接口  GET /api/stats?range=3d|7d（路径与字段由后端确定）
+           接入方式：取数后把内容写入 #statsMount，并将该节点 data-filled 置为 "true"。
+      -->
+      <section class="view" id="view-stats" hidden data-port="stats">
+        <div class="view-head">
+          <div class="view-head-copy">
+            <div class="eyebrow"><span class="eyebrow-line"></span>STATISTICS / RESERVED PORT</div>
+            <h2 class="view-title">检测统计数据</h2>
+            <p class="view-sub">预留对接端口 · 页面不内置任何统计数据，指标与图表由后端接口返回后填充</p>
+          </div>
+          <div class="view-tools">
+            <div class="seg" role="group" aria-label="统计时间范围">
+              <button class="seg-btn is-active" type="button" data-range="3d" data-port-action="stats.range">近 3 天</button>
+              <button class="seg-btn" type="button" data-range="7d" data-port-action="stats.range">近 7 天</button>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="statsRefreshBtn" type="button" data-port-action="stats.refresh">
+              <svg class="ico ico-sm"><use href="#i-refresh"/></svg><span>刷新</span>
+            </button>
+          </div>
+        </div>
+
+        <article class="card port-card">
+          <div class="card-hd">
+            <div class="card-title">
+              <span class="card-eyebrow">STATISTICS PANEL</span>
+              <h3>统计面板</h3>
+            </div>
+            <div class="port-bar">
+              <span class="badge badge-neutral" id="statsPortBadge">未接入</span>
+            </div>
+          </div>
+          <div class="port-mount" id="statsMount" data-port-mount="stats" data-filled="false">
+            <div class="port-empty">
+              <svg class="ico"><use href="#i-wave"/></svg>
+              <strong>预留端口 · 等待后端统计数据</strong>
+              <p>此区域不内置任何图表或数字。接入后端后把结果写入 <code>#statsMount</code>，并将 <code>data-filled</code> 改为 <code>"true"</code>。</p>
+            </div>
+          </div>
+          <div class="port-foot">
+            <span class="mono">GET /api/stats · 待对接</span>
+            <span>时间范围与字段以后端契约为准</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 防骗知识库 · 防骗卫士（本地知识库 + 云端思考） ====================
+           数据：程序/kb/（227 张知识卡 + 52 条法规原文），
+           智能体：server/qa/agent.py（本地检索 → 云端思考 → 本地出处/相关搜索）。
+           · 对话容器  #qaLog     data-port-mount="qa"（首次成功返回后 data-filled="true"）
+           · 问题输入  #qaInput   data-port-input="qa.question"
+           · 发送按钮  #qaSendBtn data-port-action="qa.send"
+           · 清空按钮  #qaClearBtn data-port-action="qa.clear"
+      -->
+      <section class="view" id="view-qa" hidden data-port="qa">
+        <div class="view-head">
+          <div class="view-head-copy">
+            <div class="eyebrow"><span class="eyebrow-line"></span>ANTI-FRAUD AGENT / 防骗卫士</div>
+            <h2 class="view-title">防骗卫士 · 防骗知识问答</h2>
+            <p class="view-sub">先查本地知识库（215 张知识卡 + 12 张种子卡 + 4000 张扩展卡 + 52 条法规原文，共 4227 张），再由防骗卫士组织回答；每条回答都标注出处，并给出可一键填入的相关搜索。</p>
+          </div>
+          <div class="view-tools">
+            <span class="data-pill" data-state="off" id="qaDataPill"><span class="dot"></span><span id="qaDataText">连接中…</span></span>
+            <button class="link-btn" id="qaClearBtn" type="button" data-port-action="qa.clear">清空对话</button>
+          </div>
+        </div>
+
+        <div class="qa-grid">
+          <article class="card qa-card">
+            <div class="card-hd qa-card-hd">
+              <div class="card-title">
+                <span class="card-eyebrow">ANTI-FRAUD Q&amp;A · AGENT</span>
+                <div class="qa-agent-title">
+                  <span class="qa-ip qa-ip-sm" data-ip="1"></span>
+                  <h3>防骗卫士</h3>
+                  <span class="qa-agent-badge" id="qaModeBadge">本地检索</span>
+                </div>
+              </div>
+              <div class="port-bar">
+                <span class="badge badge-neutral" id="qaPortBadge">连接中</span>
+                <span class="badge badge-neutral mono" id="qaKbVersion">KB —</span>
+              </div>
+            </div>
+
+            <div class="qa-log" id="qaLog" data-port-mount="qa" data-filled="false" role="log" aria-live="polite">
+              <div class="qa-hero" id="qaHero">
+                <span class="qa-ip qa-ip-hero" data-ip="1"></span>
+                <strong>我是防骗卫士，专治「眼见为实」</strong>
+                <p>先查本地防骗知识库，再组织成人话回答。可以问得很具体，比如已经转账、视频里是老板让转账、0.73 分怎么读。</p>
+                <span class="qa-hero-tip">点下面的问题可一键填入输入框，按 Enter 发送</span>
+                <div class="qa-chips" id="qaSuggest"><span class="qa-chip qa-chip-loading">正在读取常问问题…</span></div>
+              </div>
+            </div>
+
+            <div class="port-ask qa-ask">
+              <textarea id="qaInput" class="port-input qa-input" rows="1" maxlength="500"
+                        placeholder="问防骗卫士一个防骗问题…（Enter 发送，Shift+Enter 换行）"
+                        aria-label="防骗问题" data-port-input="qa.question"></textarea>
+              <button class="btn btn-primary" id="qaSendBtn" type="button" data-port-action="qa.send">
+                <svg class="ico ico-sm"><use href="#i-chevron"/></svg><span>发送</span>
+              </button>
+            </div>
+            <div class="port-foot">
+              <span class="mono" id="qaPrivacy">本地检索 · 问题不出本机</span>
+              <span>回答只用于防骗参考，不构成法律意见</span>
+            </div>
+          </article>
+
+          <aside class="qa-side">
+            <article class="card qa-side-card">
+              <div class="card-hd">
+                <div class="card-title"><span class="card-eyebrow">KNOWLEDGE BASE</span><h3>知识库概览</h3></div>
+                <span class="badge badge-safe" id="qaSideState">本地</span>
+              </div>
+              <div class="qa-stats" id="qaStats">
+                <div class="qa-stat"><b>—</b><span>知识卡</span></div>
+                <div class="qa-stat"><b>—</b><span>法规原文</span></div>
+                <div class="qa-stat"><b>—</b><span>评测题</span></div>
+              </div>
+              <div class="qa-layers" id="qaLayers"></div>
+            </article>
+
+            <article class="card qa-side-card">
+              <div class="card-hd">
+                <div class="card-title"><span class="card-eyebrow">FREQUENT</span><h3>常问入口</h3></div>
+              </div>
+              <div class="qa-hot" id="qaHot"><span class="qa-chip qa-chip-loading">正在读取…</span></div>
+            </article>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-foot">
+      <div class="foot-left"><span class="dot dot-idle"></span><span>声影鉴真 SV02 · 只读监控前端</span></div>
+      <div class="foot-right">
+        <span>协议 <code>0.2</code></span>
+        <span>REST 无鉴权 · 仅监听本机回环</span>
+        <button class="link-btn" id="btnFootSettings" type="button">连接设置</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<!-- ============================ 演示水印 ============================ -->
+<div class="demo-watermark" id="demoWatermark" hidden aria-hidden="true">
+  <div class="demo-watermark-inner">
+    <span>演示数据</span><span>DEMO</span><span>本地模拟 · 非服务端结论</span><span>演示数据</span><span>DEMO</span>
+  </div>
+</div>
+
+<!-- ============================ 遮罩与抽屉 ============================ -->
+<div class="scrim" id="scrim" hidden></div>
+
+<aside class="drawer" id="settingsDrawer" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
+  <div class="drawer-hd">
+    <div><span class="card-eyebrow">CONNECTION</span><h2 id="settingsTitle">连接设置</h2></div>
+    <button class="icon-btn" data-close-drawer type="button" aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="drawer-body">
+    <div class="form-note">
+      <svg class="ico ico-sm"><use href="#i-info"/></svg>
+      <span>页面与 API 不同源时会被 CORS 拦截。推荐用本目录的 <code>python serve.py</code> 同源访问，或把基址留空走代理。</span>
+    </div>
+    <label class="field">
+      <span class="field-label">API 基址 <code>base</code></span>
+      <input type="text" id="cfgBase" placeholder="留空 = 与页面同源；或 http://127.0.0.1:8000" autocomplete="off" spellcheck="false">
+      <small>留空时先尝试同源 <code>/healthz</code>，失败再尝试 <code>127.0.0.1:8000</code>。</small>
+    </label>
+    <label class="field">
+      <span class="field-label">只读 token <code>?token=</code></span>
+      <input type="text" id="cfgToken" placeholder="dev-token" autocomplete="off" spellcheck="false">
+      <small>与采集端同一枚；只读通道也必须带，否则等于把结论暴露给任意本机进程。</small>
+    </label>
+    <label class="field">
+      <span class="field-label">只看某个会话 <code>sid</code>（可选）</span>
+      <input type="text" id="cfgSid" placeholder="留空 = 订阅全部会话" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="field-row">
+      <label class="field">
+        <span class="field-label">轮询间隔</span>
+        <select id="cfgPoll">
+          <option value="1000">1s</option>
+          <option value="2000">2s</option>
+          <option value="5000">5s</option>
+        </select>
+      </label>
+      <label class="field switch-field">
+        <span class="field-label">实时流 <code>/ws/view</code></span>
+        <span class="switch-row small">
+          <input type="checkbox" id="cfgWs">
+          <span class="switch"><i></i></span>
+          <span class="switch-text">自动连接</span>
+        </span>
+      </label>
+    </div>
+    <label class="switch-row panel-switch">
+      <span class="switch-label">演示数据<small>本地模拟，不请求服务端</small></span>
+      <input type="checkbox" id="cfgDemo">
+      <span class="switch" aria-hidden="true"><i></i></span>
+    </label>
+
+    <div class="form-divider"><span>活体核验（外部套件）</span></div>
+    <label class="field">
+      <span class="field-label">活体服务基址 <code>h5-realhuman</code></span>
+      <input type="text" id="cfgLxBase" placeholder="留空 = 同源后端 /api/liveness" autocomplete="off" spellcheck="false">
+      <small>生产环境应指向服务端转发地址，而不是外部套件本身。</small>
+    </label>
+    <label class="field">
+      <span class="field-label">X-API-Key（仅联调）</span>
+      <input type="password" id="cfgLxKey" placeholder="仅保存在本机 sessionStorage" autocomplete="off">
+      <small>不写入 localStorage，刷新页面后需重新输入。</small>
+    </label>
+    <div class="field-row">
+      <label class="field">
+        <span class="field-label">分段帧格式 <code>frames</code></span>
+        <select id="cfgLxFrames">
+          <option value="dataurl">JPEG dataURL</option>
+          <option value="base64">裸 base64</option>
+        </select>
+      </label>
+      <label class="field switch-field">
+        <span class="field-label">演示模式（不判定）</span>
+        <span class="switch-row small">
+          <input type="checkbox" id="cfgLxMock">
+          <span class="switch"><i></i></span>
+          <span class="switch-text">只演示流程，不出结论</span>
+        </span>
+      </label>
+    </div>
+
+    <div class="settings-test" id="settingsTest" hidden></div>
+  </div>
+  <div class="drawer-foot">
+    <button class="btn btn-ghost" id="btnResetCfg" type="button">恢复默认</button>
+    <div class="drawer-foot-right">
+      <button class="btn btn-ghost" id="btnTestCfg" type="button">测试连接</button>
+      <button class="btn btn-primary" id="btnSaveCfg" type="button">保存并重连</button>
+    </div>
+  </div>
+</aside>
+
+<aside class="drawer drawer-wide" id="debugDrawer" role="dialog" aria-modal="true" aria-labelledby="debugTitle" hidden>
+  <div class="drawer-hd">
+    <div><span class="card-eyebrow">DEBUG</span><h2 id="debugTitle">调试面板</h2></div>
+    <button class="icon-btn" data-close-drawer type="button" aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="drawer-tabs" role="tablist">
+    <button class="tab is-active" data-debug-tab="frame" role="tab">当前帧</button>
+    <button class="tab" data-debug-tab="session" role="tab">会话摘要</button>
+    <button class="tab" data-debug-tab="model" role="tab">模型信息</button>
+    <button class="tab" data-debug-tab="health" role="tab">healthz</button>
+    <button class="tab" data-debug-tab="wslog" role="tab">WS 日志</button>
+  </div>
+  <div class="drawer-body debug-body">
+    <div class="debug-pane is-active" data-pane="frame">
+      <div class="debug-meta" id="debugFrameMeta">尚未收到帧</div>
+      <pre class="json-view" id="debugFrame"></pre>
+    </div>
+    <div class="debug-pane" data-pane="session">
+      <div class="debug-meta" id="debugSessionMeta">未选择会话</div>
+      <pre class="json-view" id="debugSession"></pre>
+    </div>
+    <div class="debug-pane" data-pane="model">
+      <pre class="json-view" id="debugModel"></pre>
+    </div>
+    <div class="debug-pane" data-pane="health">
+      <pre class="json-view" id="debugHealth"></pre>
+    </div>
+    <div class="debug-pane" data-pane="wslog">
+      <pre class="json-view" id="debugWs"></pre>
+    </div>
+  </div>
+  <div class="drawer-foot">
+    <span class="debug-hint"><code>seq_gap</code> 只在这里显示，主界面不展示。</span>
+    <button class="btn btn-ghost btn-sm" id="btnCopyDebug" type="button"><svg class="ico ico-sm"><use href="#i-copy"/></svg>复制当前页</button>
+  </div>
+</aside>
+
+<aside class="drawer" id="sessionDrawer" role="dialog" aria-modal="true" aria-labelledby="sessionTitle" hidden>
+  <div class="drawer-hd">
+    <div><span class="card-eyebrow">SESSION</span><h2 id="sessionTitle">会话详情</h2></div>
+    <button class="icon-btn" data-close-drawer type="button" aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="drawer-body" id="sessionDetail"></div>
+  <div class="drawer-foot">
+    <span class="mono" id="sessionFootSid">—</span>
+    <button class="btn btn-ghost btn-sm" id="btnCopySession" type="button"><svg class="ico ico-sm"><use href="#i-copy"/></svg>复制 JSON</button>
+  </div>
+</aside>
+
+<!-- ============================ 告警弹窗 ============================ -->
+<div class="modal" id="alertModal" role="dialog" aria-modal="true" aria-labelledby="alertTitle" hidden>
+  <div class="modal-scrim" data-close-modal></div>
+  <div class="modal-card alert-card">
+    <div class="alert-visual" aria-hidden="true">
+      <span class="alert-ring"></span>
+      <span class="alert-ring r2"></span>
+      <svg class="ico"><use href="#i-alert"/></svg>
+    </div>
+    <div class="alert-body">
+      <div class="alert-topline">
+        <span class="badge badge-danger">fused.state = gated</span>
+        <span class="mono" id="alertTime">—</span>
+      </div>
+      <h2 id="alertTitle">疑似 AI 合成</h2>
+      <p class="alert-confidence">模型置信 <b id="alertConfidence">——</b> <span>（fused.ema 平滑值）</span></p>
+      <dl class="alert-kv">
+        <div><dt>证据来源 <code>basis</code></dt><dd id="alertBasis">——</dd></div>
+        <div><dt>画面质量 <code>quality</code></dt><dd id="alertQuality">——</dd></div>
+        <div><dt>复核结论 <code>recheck</code></dt><dd id="alertRecheck">——</dd></div>
+      </dl>
+      <p class="alert-single" id="alertSingle" hidden>当前仅单模态判定，另一路证据缺失。</p>
+      <p class="alert-disclaimer">本结论仅基于当前画面质量，可被美颜/降噪削弱。请结合原始画面、语音与业务上下文复核，不要仅凭此结论采取行动；可先发起一次活体核验做二次确认。</p>
+      <div class="alert-actions">
+        <button class="btn btn-warning" id="btnAlertLiveness" type="button">发起活体核验</button>
+        <button class="btn btn-ghost" id="btnAlertDetail" type="button">查看本帧证据</button>
+        <button class="btn btn-primary" id="btnAlertClose" type="button">知道了</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<!-- 炫瞳闪光：全屏纯色，盖住整个窗口，最大化屏幕光反射；z-index 高于所有卡片 -->
+<div class="lx-flash" id="lxFlashOverlay" hidden></div>
+
+<script src="monitor-core.js"></script>
+<script>
+/* 会话框：首屏区域内吸顶；滚到下方页面（趋势图到达吸顶线或页面触底）时淡出，
+   避免在下方内容上残留半截卡片。仅在桌面端吸顶布局（position:sticky）下生效。 */
+(function () {
+  var card = document.querySelector('.sessions-card');
+  var chart = document.querySelector('.chart-card');
+  if (!card) return;
+  var raf = 0;
+  function sync() {
+    raf = 0;
+    if (!card.offsetParent || getComputedStyle(card).position !== 'sticky') {
+      card.classList.remove('is-parked');
+      return;
+    }
+    var lower = chart ? chart.getBoundingClientRect().top <= 74 : false;
+    var released = card.getBoundingClientRect().top < 73;
+    var atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+    card.classList.toggle('is-parked', lower || (released && atBottom && window.scrollY > 0));
+  }
+  function schedule() { if (!raf) raf = requestAnimationFrame(sync); }
+  window.addEventListener('scroll', schedule, { passive: true });
+  window.addEventListener('resize', schedule);
+  sync();
+})();
+</script>
+  <div class="app-plate" aria-hidden="true"></div>
+<div class="app-frame" aria-hidden="true"></div>
+<div class="winctrls" role="group" aria-label="窗口控制">
+  <button class="wbtn" data-win="min" title="最小化"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg></button>
+  <button class="wbtn" data-win="max" title="最大化"><svg viewBox="0 0 16 16" width="14" height="14"><rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1.6" stroke="currentColor" stroke-width="1.4" fill="none"/></svg></button>
+  <button class="wbtn" data-win="full" title="全屏"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M6 3H3v3M10 3h3v3M6 13H3v-3M10 13h3v-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg></button>
+  <span class="wsep"></span>
+  <button class="wbtn close" data-win="close" title="关闭"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+</div>
+<script>
+(function () {
+  var api = window.shellAPI;
+  var map = { min: 'minimize', max: 'toggleMax', full: 'fullscreen', close: 'close' };
+  document.querySelectorAll('[data-win]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var fn = map[b.getAttribute('data-win')];
+      if (api && typeof api[fn] === 'function') { api[fn](); return; }
+      if (b.getAttribute('data-win') === 'full') {
+        document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+      }
+    });
+  });
+})();
+</script>
+    <script src="capture-preview.js" defer></script>
+</body>
+</html>

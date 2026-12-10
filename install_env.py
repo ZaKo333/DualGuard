@@ -4,7 +4,7 @@ r"""DualGuard 环境安装 / 校验脚本。
 
 设计约束：
   1. .bat 里不能写中文路径字面量（cmd 按 OEM 码页解析字节，中文会被截断成 DIR_MISS），
-     所以 装Python环境.bat / 安装环境.bat 只做"找 python + 调本脚本"，中文输出交在这里。
+     所以 01-装Python环境.bat / 02-安装环境.bat 只做"找 python + 调本脚本"，中文输出交在这里。
   2. 本脚本幂等，而且**优先用本机已有的**：环境存在就复用，包已装就不再 pip。
   3. 只装依赖、只查文件，不动用户数据，不删任何东西。
 
@@ -31,10 +31,10 @@ for _s in (sys.stdout, sys.stderr):
         pass
 
 ROOT = Path(__file__).resolve().parent
-SRC = ROOT / "素材与源码"
-SUITE = ROOT / "鉴真模型2"
-FRONT = ROOT / "前端整合V3"
-WORKSPACE_MODELS = ROOT / "_对话与产物" / "模型"
+SRC = ROOT / "程序"
+SUITE = ROOT / "鉴真模型"
+FRONT = ROOT / "界面"
+WORKSPACE_MODELS = ROOT / "模型资源"
 LOCAL_CFG = SRC / "configs" / "backend.local.bat"
 VENV_ROOT = ROOT / ".venv"
 
@@ -306,7 +306,7 @@ def bootstrap() -> int:
         else:
             py = None
         if not py:
-            say(BAD, f"环境 {name} 建不出来 —— 先跑 装Python环境.bat")
+            say(BAD, f"环境 {name} 建不出来 —— 先跑 01-装Python环境.bat")
             return 2
         envs[name] = py
 
@@ -343,7 +343,7 @@ def check_artifacts() -> bool:
         (WORKSPACE_MODELS / "asr" / "vad" / "silero_vad.onnx", "Silero VAD 0.6MB", "缺了切不出句子"),
         (FRONT / "ui-shell" / "node_modules" / "electron" / "dist" / "electron.exe", "Electron 运行时", "缺了没有桌面窗口（可只跑 API）"),
         (FRONT / "ui-shell" / "web" / "index.html", "页面（壳直接加载这一份）", "缺了窗口一片白"),
-        (ROOT / "悬浮球_定版" / "01_源码" / "ball_ui.py", "悬浮球源码", "缺了没有桌宠球，其它功能不受影响"),
+        (ROOT / "桌宠" / "01_源码" / "ball_ui.py", "悬浮球源码", "缺了没有桌宠球，其它功能不受影响"),
     ]
     ok = True
     for path, label, note in checks:
@@ -367,7 +367,7 @@ def ensure_secrets() -> None:
         say(WARN, "secrets.sample.bat 也不在，跳过了")
         return
     shutil.copyfile(sample, real)
-    say(WARN, "已从模板生成 素材与源码\\secrets.bat —— 里面的 change-me 要换成真实 key，否则复核全 403")
+    say(WARN, "已从模板生成 程序\\secrets.bat —— 里面的 change-me 要换成真实 key，否则复核全 403")
 
 
 def check_secrets_values() -> bool:
@@ -375,7 +375,7 @@ def check_secrets_values() -> bool:
 
     2026-12-09 产品包通知里 2号 问的："要不要在环境自检里加一条
     secrets.bat 仍是 change-me → 红字提示？" —— 加，而且放在这里：
-    环境自检.bat 只是一个壳（有 DualGuard.exe 就交给它 --check，否则调本文件），
+    03-环境自检.bat 只是一个壳（有 DualGuard.exe 就交给它 --check，否则调本文件），
     所以校验逻辑写在 Python 里，两条入口都能看到同一句结论。
 
     占位值不是"配置不完整"这种软警告：留着 change-me 起来以后，复核会一路
