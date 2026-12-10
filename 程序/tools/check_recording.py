@@ -76,11 +76,14 @@ def probe(path: Path) -> bool:
                 duration = dur / ts
             elif t2 == "trak":
                 tracks.append(track_info(buf, s2, e2))
-                tk = buf[s2]
-                off = s2 + (84 if tk == 1 else 76)
-                w, h = struct.unpack(">II", buf[off:off + 8])
-                if w or h:
-                    wh = (round(w / 65536), round(h / 65536))
+                for t3, s3, e3 in boxes(buf, s2, e2):
+                    if t3 != "tkhd":
+                        continue
+                    # tkhd 的宽高永远是盒子最后 8 字节（16.16 定点）
+                    w, h = struct.unpack(">II", buf[e3 - 8:e3])
+                    if w or h:
+                        wh = (round(w / 65536), round(h / 65536))
+                    break
 
     video = next((x for x in tracks if x[0] == "vide"), None)
     audio = next((x for x in tracks if x[0] == "soun"), None)
