@@ -292,6 +292,126 @@ def open_console(ball) -> str:
             return f"打不开监控台：{exc}"
     return f"没找到监控台程序（{last}）" if last else "没找到监控台程序"
 
+# ---------------------------------------------------------------- 危险话术自动联动
+CAPTURE_API = os.environ.get("SHENYING_CAPTURE_API", "http://127.0.0.1:8770").rstrip("/")
+AUTO_CONSOLE = os.environ.get("SHENYING_BALL_AUTO_CONSOLE", "1").strip() != "0"
+AUTO_COOLDOWN_S = 60.0          # 同一次告警只联动一次，避免连珠炮抢焦点
+MEETING_TITLE_HINTS = ("腾讯会议", "wemeet", "WeMeet", "Meeting")
+MEETING_PROC_HINTS = ("wemeetapp", "wemeet")
+_auto_last = {"t": 0.0, "rx": None}
+
+
+def _http_json(url: str, data: dict | None = None, timeout: float = 4.0):
+    import json as _json
+    import urllib.error
+    import urllib.request
+    body = None
+    headers = {}
+    if data is not None:
+        body = _json.dumps(data, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=body, headers=headers,
+                                 method="POST" if data is not None else "GET")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return _json.loads(r.read().decode("utf-8", "replace"))
+
+
+def _capture_state() -> dict:
+    try:
+        return _http_json(CAPTURE_API + "/capture/state") or {}
+    except Exception:  # noqa: BLE001 - 采集口没起不是致命错误
+        return {}
+
+
+def _meeting_window() -> dict | None:
+    """在可抓窗口里找会议窗口：优先标题，再退进程名；排除自己的壳和球。"""
+    try:
+        data = _http_json(CAPTURE_API + "/capture/windows")
+    except Exception:  # noqa: BLE001
+        return None
+    wins = (data or {}).get("windows") or []
+    own = ("DualGuard", "声影鉴真", "底层", "ShenYingGuard", "DGBall", "python")
+    cand = []
+    for w in wins:
+        title = str(w.get("title") or "")
+        exe = str(w.get("exe") or "").lower()
+        if not w.get("hwnd") or not title:
+            continue
+        if any(t in title for t in own):
+            continue
+        # capture_host 自己会标 meeting（当前按 wemeetapp.exe 认），它比标题更准
+        hit = bool(w.get("meeting"))
+        if not hit:
+            hit = any(h.lower() in title.lower() for h in MEETING_TITLE_HINTS)
+        if not hit:
+            hit = any(p in exe for p in MEETING_PROC_HINTS)
+        if hit:
+            cand.append(w)
+    if not cand:
+        return None
+    # 会议窗口越大越像主画面（字段是 width/height，不是 w/h）
+    cand.sort(key=lambda w: int(w.get("width") or 0) * int(w.get("height") or 0), reverse=True)
+    return cand[0]
+
+
+def _auto_react_work(ball, ev: dict) -> None:
+    rule = str(ev.get("scam_rule") or "?")
+    text = str(ev.get("scam_text") or ev.get("text") or "")[:40]
+    print(f"[auto] 危险话术 rule={rule} 文本={text!r} → 唤起监控台", flush=True)
+    msg = open_console(ball)
+    print(f"[auto] {msg}", flush=True)
+
+    st = _capture_state()
+    if st.get("running"):
+        ball.toast(f"话术告警（{rule}）：监控台已在采集中")
+        print("[auto] 已经在采集，不再重复启动", flush=True)
+        return
+
+    win = _meeting_window()
+    if not win:
+        ball.toast(f"话术告警（{rule}）：{msg}；没找到会议窗口，请手动选")
+        print("[auto] 没找到会议窗口（可用 /capture/windows 核对）", flush=True)
+        return
+
+    label = str(win.get("title") or win.get("process") or f"hwnd={win.get('hwnd')}")
+    try:
+        r = _http_json(CAPTURE_API + "/capture/start",
+                       {"hwnd": int(win["hwnd"]), "title": label})
+    except Exception as exc:  # noqa: BLE001
+        ball.toast(f"话术告警（{rule}）：开始检测失败（{exc}）")
+        print(f"[auto] /capture/start 失败：{exc}", flush=True)
+        return
+    ok = bool((r or {}).get("ok"))
+    ball.toast(f"话术告警（{rule}）：已开始检测「{label}」" if ok
+               else f"话术告警（{rule}）：开始检测被拒（{r}）")
+    print(f"[auto] /capture/start -> {r}", flush=True)
+
+
+def _auto_react(ball, state: dict) -> None:
+    """只在「alert + danger 话术」时联动，且 60 秒内只联动一次。"""
+    if not AUTO_CONSOLE:
+        return
+    st = state or {}
+    if str(st.get("status") or "") != "alert":
+        return
+    ev = st.get("evidence") or {}
+    if str(ev.get("scam_level") or "").lower() != "danger":
+        return
+    # 同一条事件只联动一次：轮询是 0.7 秒一次，光靠冷却会一直打印/抖动
+    rx = st.get("received_at") or st.get("ts")
+    if rx and rx == _auto_last.get("rx"):
+        return
+    now = time.time()
+    if now - float(_auto_last.get("t") or 0.0) < AUTO_COOLDOWN_S:
+        print("[auto] 冷却中，跳过（60 秒内只联动一次）", flush=True)
+        _auto_last["rx"] = rx
+        return
+    _auto_last["t"] = now
+    _auto_last["rx"] = rx
+    threading.Thread(target=_auto_react_work, args=(ball, ev), daemon=True).start()
+
+
+
 POLL_S = 0.7          # 轮询间隔，与 Electron 版桌宠保持一致
 STALE_GUARD_S = 60.0  # 后端虽然给 30/60 秒 stale，这里再兜一层
 
@@ -1014,6 +1134,7 @@ def main(argv: list[str] | None = None) -> int:
             summon = bool(ui["hidden"])
         with pending_lock:
             pending.append((monitoring, risk, message, summon))
+        _auto_react(ball, state)
         try:
             layered.user32.PostMessageW(ball.ball.hwnd, WM_APP_APPLY, 0, 0)
         except Exception:

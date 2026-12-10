@@ -564,6 +564,31 @@ def ball_host_pids() -> list[int]:
         return []
 
 
+def ball_scale_from_settings(base: str, token: str, default: str = "0.875") -> str:
+    """读后端设置里的 ball_scale。
+
+    以前这里硬写 0.875：用户在设置页把球径改成 48 或 64 之后，每次启动都会被
+    球宿主判成"命令行与设置不一致"→ 换进程重启一次（日志里那行"换进程重启"）。
+    多花 2~3 秒，还让 [ok] 那行看起来像失败。读设置就没这问题。
+    """
+    import json as _json
+    import urllib.request
+    url = base.rstrip("/") + "/api/pet/settings"
+    try:
+        req = urllib.request.Request(url)
+        if token:
+            req.add_header("Authorization", "Bearer " + token)
+        with urllib.request.urlopen(req, timeout=3.0) as r:
+            obj = _json.loads(r.read().decode("utf-8"))
+        v = str((obj or {}).get("ball_scale") or "").strip()
+        if v in ("0.75", "0.875", "1.0"):
+            return v
+    except Exception:  # noqa: BLE001 - 读不到就用默认档，不要卡住启动
+        pass
+    return default
+
+
+
 def start_ball(c: dict, base: str) -> subprocess.Popen | None:
     """悬浮球宿主：轮询 `/api/pet/state`，按 status/level 换色。
 
@@ -577,7 +602,7 @@ def start_ball(c: dict, base: str) -> subprocess.Popen | None:
         c.get("PY_SY") or "python", str(script),
         "--api", base.rstrip("/"),
         "--token", c.get("SHENYING_TOKEN") or "",
-        "--scale", "0.875",           # 56px（5号 16:08 拍的默认档）
+        "--scale", ball_scale_from_settings(base, c.get("SHENYING_TOKEN") or ""),
     ]
     p = spawn("ball", cmd, SRC, {})
     # 球宿主在"设置里的球径 ≠ 命令行 --scale"时会**换进程重启**（_restart_with_scale），
