@@ -238,10 +238,29 @@ def ensure_conda_env(conda: Path, name: str) -> str | None:
         say(OK, f"conda 环境 {name} 已存在，直接用 → {py}")
         return py
     say(WARN, f"conda 环境 {name} 不存在，创建（python={PYVER}）")
-    r = subprocess.run([str(conda), "create", "-y", "-q", "-n", name, f"python={PYVER}"],
-                       text=True, errors="replace")
-    if r.returncode != 0:
+    # 先走 conda-forge：新版 conda 对 repo.anaconda.com 的渠道要求先接受 ToS，
+    # 非交互调用会直接报 CondaToSNonInteractiveError（2026-12-10 用户 U 盘拷到新机踩到）。
+    # conda-forge 没有这个限制，且包更全；失败再退回默认渠道并打印该跑哪三条命令。
+    attempts = [
+        ([str(conda), "create", "-y", "-q", "-n", name, f"python={PYVER}",
+          "--override-channels", "-c", "conda-forge"], "conda-forge"),
+        ([str(conda), "create", "-y", "-q", "-n", name, f"python={PYVER}"], "默认渠道"),
+    ]
+    for cmd, label in attempts:
+        r = subprocess.run(cmd, text=True, errors="replace")
+        if r.returncode == 0:
+            break
+        say(WARN, f"用 {label} 创建失败（exit={r.returncode}）")
+    else:
         say(BAD, f"conda create {name} 失败")
+        print("     常见原因：这台机器的 conda 还没接受 Anaconda 渠道条款。两条任选：")
+        print("       ① 接受条款后重跑本脚本：")
+        print("          conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main")
+        print("          conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r")
+        print("          conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/msys2")
+        print("       ② 或者直接用 conda-forge 手工建一次：")
+        print(f"          conda create -y -n {name} python={PYVER} --override-channels -c conda-forge")
+        print("     建好后再跑 01-装Python环境.bat，它会复用已有环境。")
         return None
     py = conda_env_python(conda, name)
     if py:
