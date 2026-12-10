@@ -713,6 +713,7 @@ class BlankWatch(threading.Thread):
         self.interval = interval
         self.stop_flag = threading.Event()
         self.warned = False
+        self.grab_fails = 0
 
     def run(self) -> None:
         import ctypes
@@ -735,6 +736,7 @@ class BlankWatch(threading.Thread):
                 im = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom)).convert("RGB")
                 if float(np.asarray(im).astype("int16").std()) >= 10.0:
                     self.warned = False
+                    self.grab_fails = 0
                     continue
                 print("[ball] 球没画面了，先强制重绘一次")
                 self.heal(hwnd)
@@ -755,9 +757,24 @@ class BlankWatch(threading.Thread):
                     self.warned = True
                     print("[ball][warn] 重建后仍然没有画面，请手动重启 ball_state_host")
             except Exception as exc:  # noqa: BLE001 - 自愈不该把主循环带走
+                # 抓不到屏幕（锁屏 / 保护窗口 / BitBlt 被拒）时**不能直接跳过**：
+                # 12-10 21:20 现场就是"球已经白了 + 日志只有这一行 warn + 一直白到手动重启"。
+                # 无法判断就盲救，按次数升级，间隔仍是 self.interval（20s）。
+                self.grab_fails += 1
+                try:
+                    if self.grab_fails >= 3:
+                        print(f"[ball] 抓不到画面×{self.grab_fails}，重建球")
+                        self.rebuild()
+                    else:
+                        print(f"[ball] 抓不到画面×{self.grab_fails}，盲救重绘一次")
+                        hwnd0 = int(self.hwnd_getter() or 0)
+                        if hwnd0:
+                            self.heal(hwnd0)
+                except Exception:  # noqa: BLE001 盲救失败也只记账
+                    pass
                 if not self.warned:
                     self.warned = True
-                    sys.stderr.write(f"[warn] 空白自愈跳过：{exc!r}\n")
+                    sys.stderr.write(f"[warn] 空白自愈抓不到画面，改盲救：{exc!r}\n")
                     sys.stderr.flush()
 
     def stop(self) -> None:

@@ -352,22 +352,25 @@ class MicCue(QWidget):
             ):
                 self._gate_last = gate_now
                 self._gate_pub_at = time.monotonic()
-                if gate_now != "in_meeting":
-                    d = {"status": "idle", "message": GATE_MESSAGE.get(gate_now, ""),
-                         "message_level": "info", "gate": gate_now,
-                         "evidence": {"gate": {"value": gate_now}}, "ts": time.time()}
+                # 任何门控态都推（12-10 修）：原来 in_meeting 跳过，进会后
+                # /api/pet/state 就永远停在初始快照，页面显示"会议状态未上报"，
+                # 看着像桌宠没连上。心跳带上 meeting 字段，静音也有话说。
+                d = {"status": "idle" if gate_now != "in_meeting" else "listening",
+                     "message": GATE_MESSAGE.get(gate_now, ""),
+                     "message_level": "info", "gate": gate_now,
+                     "evidence": {"gate": {"value": gate_now}}, "ts": time.time()}
+                try:
+                    self._enrich(d)
+                except Exception:  # noqa: BLE001
+                    pass
+                pub = getattr(self, "_pub", None)
+                # 门控心跳**不看 --quiet**：quiet 只是"别让换源事件顶掉告警"，
+                # 而门控态是唯一能把"在不在听"告诉页面的通道，静默了就没人知道了。
+                if pub is not None:
                     try:
-                        self._enrich(d)
-                    except Exception:  # noqa: BLE001
+                        pub.publish(d)
+                    except Exception:  # noqa: BLE001 推不出去不影响采集
                         pass
-                    pub = getattr(self, "_pub", None)
-                    # 门控心跳**不看 --quiet**：quiet 只是"别让换源事件顶掉告警"，
-                    # 而门控态是唯一能把"没在听"告诉页面的通道，静默了就没人知道了。
-                    if pub is not None:
-                        try:
-                            pub.publish(d)
-                        except Exception:  # noqa: BLE001 推不出去不影响采集
-                            pass
             # device_name 只有 stream() 打开设备后才有；留着给事件里的 audio_device 用
             got = getattr(vad, "device_name", "")
             if got:
