@@ -75,10 +75,11 @@ check(out.get("level") == "", "没有融合结论时 level 是空串，不是 lo
 check(out.get("reason") == "ok", "reason 被补齐")
 check(isinstance(out.get("counters"), dict), "counters 是对象")
 
-print("== counters 五个计数 ==")
+print("== counters 六个计数 ==")
 c = out["counters"]
-check(set(c) == {"face_frames", "no_result", "too_small", "patch_noface", "no_face_upstream"},
-      "counters 就是那五个键")
+check(set(c) == {"face_frames", "no_result", "too_small", "patch_noface",
+                 "no_face_upstream", "silent_skips"},
+      "counters 就是那六个键")
 check(c["no_face_upstream"] == 2, "no_face_upstream 取 recheck.no_face_2102（不含 tiny）")
 check(c["face_frames"] == 300 and c["no_result"] == 0, "计数取原值")
 

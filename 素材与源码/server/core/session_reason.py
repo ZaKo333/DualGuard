@@ -125,15 +125,23 @@ def counters_of(snap: dict) -> dict:
     （`RecheckStats.no_face_2102`，判据与 `recheck_dump.is_face_miss` 同源）；
     它和 `patch_noface` 是两回事：前者是**上游**在补丁里找不到脸，后者是**我们**
     判定头自检时找不到脸。两者都大涨才说明框选错了。
+
+    `silent_skips`（2026-12-09 19:40，2号 选 A 的第 2 条理由）：这一路有多少次音频
+    窗口因为"安静"被跳过。它是**会话量**——`make_audio_rechecker()` 每会话建一个复核器，
+    计数不跨会话累计。静音不算失败，这个数字不是错误计数；它的用途是让"没听见人说话"
+    在页面上有据可查（否则用户只看到 `error`，会以为引擎坏了）。
     """
     if not isinstance(snap, dict):
         snap = {}
     rc = snap.get("recheck")
     rc = rc if isinstance(rc, dict) else {}
+    ar = snap.get("audio_recheck")
+    ar = ar if isinstance(ar, dict) else {}
     return {
         "face_frames": _int(snap.get("face_frames")),
         "no_result": _int(snap.get("faces_no_result")),
         "too_small": _int(snap.get("small_face_frames")),
         "patch_noface": _int(snap.get("gen_gate_noface")),
         "no_face_upstream": _int(rc.get("no_face_2102")),
+        "silent_skips": _int(ar.get("silent_skips")),
     }

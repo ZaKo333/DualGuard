@@ -764,6 +764,8 @@ def _record_session_close(ses, sid: str) -> None:
             # 补丁短边 <200px 时报"未检测到人脸"属正常（这块里塞不下脸），
             # 只有 >=200px 还报 2102 才值得怀疑框错位/朝向/侧脸。
             "no_face_upstream_tiny": int((snap.get("recheck") or {}).get("no_face_2102_tiny") or 0),
+            # 2026-12-09 19:40：安静被跳过的音频窗口数（会话量，来自本会话的复核器）。
+            "silent_skips": int(((snap.get("audio_recheck") or {}).get("silent_skips")) or 0),
             # 2号 18:02 决定：账本**不**套 `counters` 对象，保持平铺（一行一条，能按列过滤）。
             # 他以为四个计数早都平铺了，实际只有 `face_frames`/`gen_gate_noface` 在，
             # 另外两个从来没落过盘 —— 补齐它们，平铺才真的成立：
@@ -986,6 +988,7 @@ async def stats_sessions(limit: int = Query(default=10, ge=1, le=100)) -> dict:
             # 2号 18:02：2102 的两种成因分开看 —— tiny 是 no_face_upstream 的子集，
             # 「total - tiny」才是"补丁够大、上游仍认不出脸"的那部分。
             "no_face_upstream_tiny": r.get("no_face_upstream_tiny"),
+            "silent_skips": r.get("silent_skips"),
             # 2号 18:02：账本保持平铺，不套 counters。这两个是补上"从没落过盘"的那两个计数，
             # 有了它们，历史行也能算出"没结论率"和"脸太小率"，不用回读 live 快照。
             "faces_no_result": r.get("faces_no_result"),

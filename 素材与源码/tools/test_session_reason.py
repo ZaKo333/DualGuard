@@ -76,15 +76,20 @@ check(reason_of({"face_frames": 10, "small_face_frames": 6,
                  "gen_calls": 9, "gen_gate_noface": 9}) == "face_too_small",
       "人脸过小排在补丁无脸之前")
 
-# --- 3. counters（五个键，第五个是 4号 17:34 按 2号 18:05 契约补的 no_face_upstream） ---
+# --- 3. counters（六个键：no_face_upstream 是 4号 17:34 按 2号 18:05 契约补的，
+#        silent_skips 是 12-10 按 2号 19:33「每会话一个 AudioRechecker」补的）---
 c = counters_of({"face_frames": 53, "faces_no_result": 53,
                  "small_face_frames": 0, "gen_gate_noface": 5,
+                 "audio_recheck": {"silent_skips": 4},
                  "recheck": {"runs": 6, "ok": 4, "invalid": 2, "no_face_2102": 2}})
 check(c == {"face_frames": 53, "no_result": 53, "too_small": 0, "patch_noface": 5,
-            "no_face_upstream": 2}, "counters 五个键", str(c))
+            "no_face_upstream": 2, "silent_skips": 4}, "counters 六个键", str(c))
 check(counters_of(None) == {"face_frames": 0, "no_result": 0, "too_small": 0,
-                            "patch_noface": 0, "no_face_upstream": 0},
+                            "patch_noface": 0, "no_face_upstream": 0,
+                            "silent_skips": 0},
       "counters 对 None 不抛")
+check(counters_of({"audio_recheck": {"silent_skips": 3}})["silent_skips"] == 3,
+      "audio_recheck.silent_skips 透出（页面能看见「静音被跳过」）")
 check(counters_of({"recheck": {"runs": 1}})["no_face_upstream"] == 0,
       "recheck 里没有 no_face_2102 时记 0（老快照/上游没给）")
 check(counters_of({"recheck": "坏数据"})["no_face_upstream"] == 0,
@@ -166,8 +171,9 @@ check('"small_face_frames": r.get("small_face_frames")' in hist_src,
 check('"no_face_upstream_tiny": r.get("no_face_upstream_tiny")' in hist_src,
       "/api/stats/sessions 透传 no_face_upstream_tiny")
 
-# 闸门文案必须带量纲（3号 12-10：lap_var 量在**原生补丁**上，缩到 224 之后差约 7 倍；
-# 不带量纲，下一个人拿 224 口径的数去比 120，会以为闸门坏了）。
+# 闸门文案必须带量纲（3号 12-10：lap_var 量在**原生补丁**上、`spsl.evidence` 口径，
+# 缩到 224 之后**低约 22%**，即 `120`(原生) ≈ `94`(224)；不带量纲，别人拿别的口径的
+# 数去比 120 就会得出"闸门坏了"的错结论）。
 gen_src = inspect.getsource(Session)
 check('lap_var(native)=' in gen_src, "闸门文案带 lap_var(native) 量纲")
 check('patch_px(native)=' in gen_src, "闸门文案带 patch_px(native) 量纲")
