@@ -69,6 +69,14 @@
     });
   }
 
+  // 当前选中项属于哪个分组（会议窗口 / 播放器窗口 / 其他窗口）
+  function pickedGroup() {
+    if (!sel) return '';
+    var o = sel.options[sel.selectedIndex];
+    var pg = o && o.parentNode;
+    return (pg && pg.tagName === 'OPTGROUP') ? pg.label : '';
+  }
+
   function setState(running, label, color) {
     // 把真实状态挂到 window 上：页面自己的「检测未启动」文案、以及别的脚本
     // 都靠它判断这条链在不在跑，避免再用正则去猜状态条的文字。
@@ -76,6 +84,16 @@
     window.__capLabel = label || '';
     if (!dot || !txt) return;
     dot.style.background = color;
+    // 没在采的时候补一句「默认抓谁」：没有会议窗口时默认会落到播放器上，
+    // 不写出来，演示时会以为在抓会议。
+    var g = pickedGroup();
+    if (!running && g && label === '采集未启动') {
+      label += ' · 默认抓' + g.replace(/窗口$/, '') + '（没有会议窗口）';
+      if (g === GROUPS[1]) { txt.style.color = '#b7791f'; } else { txt.style.color = ''; }
+      txt.textContent = label;
+      return;
+    }
+    txt.style.color = '';
     txt.textContent = label;
   }
 
@@ -95,23 +113,45 @@
     return exe.indexOf('overlay') >= 0 || exe.indexOf('nvidia share') >= 0 || t.indexOf('overlay') >= 0;
   }
 
+  // 2号 13:26 + 1号 12:50：窗口行现在带 kind = meeting | media | other
+  // （不变量 meeting === (kind === 'meeting')）。分组只用它，**不按 exe 猜**。
+  // 手动框选/手动开始永远优先于这里的默认选中，所以默认值只影响"懒得选"的情况。
+  var GROUPS = ['会议窗口', '播放器窗口', '其他窗口'];
+  function groupOf(w) {
+    if (w.meeting) return 0;                      // meeting 字段才是准的，kind 只是辅助
+    if (String(w.kind || '').toLowerCase() === 'media') return 1;
+    return 2;
+  }
+
   function loadWindows() {
     return call('/capture/windows').then(function (d) {
       var keep = sel.value;
       sel.innerHTML = '';
+      // 组内排序：覆盖层最后，其余按面积从大到小
       var wins = (d.windows || []).slice().sort(function (a, b) {
-        var ra = (a.meeting ? 0 : 1) + (isOverlay(a) ? 2 : 0);
-        var rb = (b.meeting ? 0 : 1) + (isOverlay(b) ? 2 : 0);
-        if (ra !== rb) return ra - rb;
+        var ga = groupOf(a), gb = groupOf(b);
+        if (ga !== gb) return ga - gb;
+        var oa = isOverlay(a) ? 1 : 0, ob = isOverlay(b) ? 1 : 0;
+        if (oa !== ob) return oa - ob;
         return ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0));
       });
+      var curGroup = -1, host = sel;
       wins.forEach(function (w) {
+        var g = groupOf(w);
+        if (g !== curGroup) {
+          curGroup = g;
+          host = document.createElement('optgroup');
+          host.label = GROUPS[g];
+          sel.appendChild(host);
+        }
         var o = document.createElement('option');
         o.value = w.hwnd;
-        o.textContent = (w.meeting ? '★ ' : '') + (w.title || '(无标题)') + '  ·  ' + w.exe +
+        o.textContent = (w.meeting ? '★ ' : '') +
+                        (g === 1 ? '▶ ' : '') +   // 分组已经写了「播放器窗口」，这里只用符号，免得重复
+                        (w.title || '(无标题)') + '  ·  ' + w.exe +
                         '  ·  ' + w.width + 'x' + w.height +
                         (isOverlay(w) ? '  ⚠ 覆盖层，抓不到画面' : '');
-        sel.appendChild(o);
+        host.appendChild(o);
       });
       if (keep) sel.value = keep;
       if (!sel.options.length) {
@@ -119,6 +159,16 @@
         o2.value = '';
         o2.textContent = '没有可抓的窗口（目标窗口别最小化）';
         sel.appendChild(o2);
+      }
+      // 没有会议窗口时默认会落到播放器窗口上——必须让人一眼看出来抓的是谁，
+      // 否则演示时会以为在抓会议，实际抓的是播放器（0 人脸）。
+      var picked = sel.options[sel.selectedIndex];
+      var pg = picked && picked.parentNode && picked.parentNode.tagName === 'OPTGROUP'
+        ? picked.parentNode.label : '';
+      sel.title = picked ? picked.textContent : '';
+      if (txt && !sel.disabled && pg) {
+        txt.textContent = '采集未启动 · 默认抓' + pg.replace(/窗口$/, '') + '（没有会议窗口）';
+        txt.style.color = pg === GROUPS[1] ? '#b7791f' : '';
       }
       return d;
     });
