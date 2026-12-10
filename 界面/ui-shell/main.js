@@ -15,6 +15,38 @@ const WEB_INDEX = path.join(__dirname, 'web', 'index.html');
 const DEV_URL = process.env.SHENYING_URL || '';
 let win = null;
 
+// 只允许一个客户端实例：第二次启动（双击 08-启动监控台.bat、或点悬浮球"打开监控台"）
+// 不再开第二个窗口，而是把已有窗口叫到前台。
+const hadLock = app.requestSingleInstanceLock();
+if (!hadLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
+}
+
+// 关掉客户端 = 收拾整套后台（桌宠 / 悬浮球 / 采集口 / 服务端 / 上游）。
+// 只有真正持有实例锁的那个进程才做，避免"第二个实例退出"把服务端带走。
+let stoppingBackend = false;
+function stopBackend() {
+  if (!hadLock || stoppingBackend) return;
+  stoppingBackend = true;
+  try {
+    const { spawn } = require('child_process');
+    const script = path.join(__dirname, '..', '..', '程序', 'tools', 'stop_all.py');
+    const py = process.env.SHENYING_PY || 'python';
+    const child = spawn(py, [script, '--quiet'], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+    console.log('[shell] 已请求收尾：', script);
+  } catch (e) {
+    console.log('[shell] 收尾失败：', e && e.message);
+  }
+}
+
 function roundRectShape(w, h, radius) {
   const r = Math.max(0, Math.min(radius, Math.floor(Math.min(w, h) / 2)));
   const rects = [];
@@ -192,6 +224,7 @@ function installDisplayMediaHandler() {
 }
 
 app.whenReady().then(() => {
+  if (!hadLock) return;        // 第二个实例：交给已有窗口，自己直接退出
   installDisplayMediaHandler();
   createWindow();
   // 渲染进程的 console 默认只进 DevTools，排"画面接不上"这类问题时看不见。
@@ -232,6 +265,7 @@ ipcMain.on('win:fullscreen', () => { if (!win) return; win.setFullScreen(!win.is
 ipcMain.on('win:close', () => win && win.close());
 
 app.on('window-all-closed', () => app.quit());
+app.on('before-quit', stopBackend);
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 
 /* ---- 边缘拖拽改变窗口大小 ---- */
