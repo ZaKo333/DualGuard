@@ -125,7 +125,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep-upstream", action="store_true", help="保留 :20091 上游引擎")
     ap.add_argument("--quiet", action="store_true", help="只在出错时说话")
     ap.add_argument("--dry-run", action="store_true", help="只报告，不杀")
+    ap.add_argument("--delay", type=float, default=0.0,
+                    help="动手前先等这么多秒（客户端点 X 时用它等壳自己退干净，"
+                         "否则杀子进程会把还在收尾的壳一起带崩）")
     args = ap.parse_args(argv)
+
+    if args.delay > 0:
+        time.sleep(args.delay)
 
     say = (lambda m: None) if args.quiet else log
     jobs: list[tuple[str, list[int]]] = [

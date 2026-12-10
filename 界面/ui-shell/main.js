@@ -42,7 +42,7 @@ function stopBackend() {
     const { spawn } = require('child_process');
     const script = path.join(__dirname, '..', '..', '程序', 'tools', 'stop_all.py');
     const py = process.env.SHENYING_PY || 'python';
-    const child = spawn(py, [script, '--quiet'], { detached: true, stdio: 'ignore', windowsHide: true });
+    const child = spawn(py, [script, '--quiet', '--delay', '3'], { detached: true, stdio: 'ignore', windowsHide: true });
     child.unref();
     console.log('[shell] 已请求收尾：', script);
   } catch (e) {
