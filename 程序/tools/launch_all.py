@@ -848,7 +848,15 @@ def _console_guard(attach: bool = False) -> None:
         console = None
     log = None
     try:
-        f = ROOT / "out" / "launcher_console.log"
+        # 注意：_console_guard() 在 main() 之前跑，此时 ROOT/SRC 还没算出来（旧版用 ROOT
+        # 直接 NameError，异常被吞掉 → 一个字的输出都没有）。这里按 exe/文件位置自己算。
+        if getattr(sys, "frozen", False):
+            base = Path(sys.executable).resolve().parent
+        else:
+            base = Path(__file__).resolve().parents[1]
+        f = base / "程序" / "out" / "launcher_console.log"
+        if not (base / "程序").exists():
+            f = base / "out" / "launcher_console.log"
         f.parent.mkdir(parents=True, exist_ok=True)
         log = open(f, "a", encoding="utf-8", errors="replace", buffering=1)
     except Exception:  # noqa: BLE001
