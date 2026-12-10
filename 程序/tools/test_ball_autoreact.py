@@ -28,7 +28,7 @@ class FakeBall:
         self.toasts.append(str(text))
 
 
-SHELL = {"hwnd": 133720, "title": "底层 · DualGuard", "exe": "electron.exe",
+SHELL = {"hwnd": 133720, "title": "DualGuard 声影鉴真 · 监控台", "exe": "electron.exe",
          "width": 1586, "height": 992, "kind": "other", "meeting": False}
 BALL = {"hwnd": 265570, "title": "DGBall", "exe": "python.exe",
         "width": 52, "height": 52, "kind": "other", "meeting": False}
