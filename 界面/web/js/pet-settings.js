@@ -521,6 +521,26 @@
       .then(function () { render(); });
   }
 
+  // 客户端窗口 t+1.2 秒就出来了，服务端要到 t+8~10 秒才 LISTEN。
+  // 早先这几秒的失败会被页面记住（离线/读不到授权），用户得自己点刷新。
+  // 这里自己退避重试，连上就停。
+  var retryTimer = 0;
+  var retryLeft = 0;
+  function retryUntilLive(maxTries) {
+    retryLeft = maxTries || 40;
+    if (retryTimer) return;
+    retryTimer = setInterval(function () {
+      var ok = S.stateState === 'live' && S.settingsState === 'live' && S.consentState === 'live';
+      if (ok || retryLeft <= 0) {
+        clearInterval(retryTimer);
+        retryTimer = 0;
+        return;
+      }
+      retryLeft = retryLeft - 1;
+      loadAll();
+    }, 2000);
+  }
+
   // ---------------- 写 ----------------
   function save() {
     if (S.busy) return;
@@ -647,7 +667,7 @@
       var act = t.getAttribute('data-pet');
       if (act === 'save') save();
       else if (act === 'reset') { S.draft = Object.assign({}, S.settings || DEFAULTS); render(); }
-      else if (act === 'refresh') loadAll();
+      else if (act === 'refresh') { loadAll(); retryUntilLive(40); }
       else if (act === 'health') { S.healthState = 'loading'; render(); loadHealth().then(render); }
       else if (act === 'show') fire('idle', '我在', 'info', 'petActNote');
       else if (act === 'speak') fire('educate', '这段声音是合成的，先别转账', 'warn', 'petActNote');
@@ -697,6 +717,7 @@
     S.draft = Object.assign({}, DEFAULTS);
     render();
     loadAll();
+    retryUntilLive(40);
     setInterval(function () {
       if (hotSpot() || !onScreen()) return;
       loadState().then(render);

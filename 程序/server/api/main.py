@@ -30,7 +30,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 
 import yaml
-from fastapi import Body, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -298,12 +298,37 @@ if os.getenv("SHENYING_CORS", "1") != "0":
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origin_regex=r"^http://(127\.0\.0\.1|localhost):\d+$",
+        allow_origin_regex=r"^(http://(127\.0\.0\.1|localhost):\d+|null)$",
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["*"],
         max_age=600,
     )
+
+    # file:// 加载的壳（Electron）访问 127.0.0.1 属于 Chromium 的「私有网络请求」（PNA）：
+    # 预检会带 Access-Control-Request-Private-Network: true，响应必须回
+    # Access-Control-Allow-Private-Network: true，否则渲染进程直接 Failed to fetch。
+    # 症状：首页统计能出来（简单请求不预检），桌宠页全「离线」（带 X-API-Key 触发预检）。
+    # 注意 Starlette 的 CORSMiddleware 见到 PNA 预检头会直接 400，所以这一支要在
+    # CORS 之前自己应答（本中间件比 add_middleware 的更新，处于更外层）。
+    @app.middleware("http")
+    async def _pna(request, call_next):
+        wants_pna = request.headers.get("access-control-request-private-network", "").lower() == "true"
+        if wants_pna and request.method == "OPTIONS":
+            origin = request.headers.get("origin", "") or "null"
+            resp = Response(status_code=204)
+            resp.headers["Access-Control-Allow-Origin"] = origin
+            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+            asked = request.headers.get("access-control-request-headers")
+            if asked:
+                resp.headers["Access-Control-Allow-Headers"] = asked
+            resp.headers["Access-Control-Allow-Private-Network"] = "true"
+            resp.headers["Access-Control-Max-Age"] = "600"
+            return resp
+        resp = await call_next(request)
+        if wants_pna:
+            resp.headers["Access-Control-Allow-Private-Network"] = "true"
+        return resp
 
 LIVE: dict[str, Session] = {}
 RECENT: list[dict] = []
