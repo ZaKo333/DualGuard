@@ -198,6 +198,21 @@ def cfg() -> dict:
               "SINGLE_UPSTREAM"):
         if os.environ.get(k):
             v[k] = os.environ[k]
+
+    # 产品包自带上游套件：backend.bat 里的 SUITE 是开发机的 junction（C:\rh-suite2），
+    # 换台机器根本没有这个路径，也不一定能往 C:\ 根目录建链接。这里先就地兜底：
+    # SUITE 走不通、而包里 鉴真模型\... 有 app.py，就直接指过去（不再依赖 junction）。
+    suite_now = v.get("SUITE") or ""
+    if suite_now:
+        try:
+            suite_ok = (Path(suite_now) / "rh-ai-detector" / "app.py").is_file()
+        except OSError:
+            suite_ok = False
+        if not suite_ok:
+            tgt = _suite_target()
+            if (tgt / "rh-ai-detector" / "app.py").is_file():
+                print(f"[suite] backend.bat 的 SUITE 走不通（{suite_now}）→ 直接用包内的 {tgt}")
+                v["SUITE"] = str(tgt)
     return v
 
 

@@ -67,6 +67,7 @@ $excludeDirs = @(
 # 这些文件不进产品包
 $excludeFiles = @(
     '*.log', '*.pid', '_merge.py', 'DualGuard.exe', '.gitignore',
+    '*.bak', '*.bak_*',   # 改文件时留的备份（1号/2号 手工备份），不进发行版
     'backend.local.bat'   # 本机解释器路径，跟机器走；包内靠 运行环境\ 或首次 --bootstrap 生成
 
 )
@@ -218,6 +219,10 @@ foreach ($dstRel in @('程序\out', '程序\dist\ShenYingServer\out')) {
 Write-Host "[收尾] 测试夹具已随包（程序\out + 程序\dist\ShenYingServer\out）"
 
 # 文件级的排除项同理：/XF 只跳过，包里的旧副本要显式删掉
+Get-ChildItem $Destination -Force -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like '*.bak' -or $_.Name -like '*.bak_*' } |
+    ForEach-Object { Remove-Item $_.FullName -Force; Write-Host ("[收尾] 已删产品包里的备份文件 {0}" -f $_.Name) }
+
 foreach ($rel in @('.gitignore', '_merge.py')) {
     $path = Join-Path $Destination $rel
     if (Test-Path $path) {
