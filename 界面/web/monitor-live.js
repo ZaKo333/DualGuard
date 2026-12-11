@@ -515,8 +515,13 @@ function ledgerToRecent(it) {
 
 async function refreshSessions() {
   if (cfg.demo) return;
+  // 2026-12-11：/api/sessions 在采集高潮期实测要 3.9–9.9 秒，而这条轮询每 2 秒一枪。
+  // 不挡一把就会叠成一串在飞的请求（越慢越叠），所以：上一枪没回来就跳过这一枪；
+  // 超时从 8 秒放宽到 12 秒、只打一枪（失败靠 2 秒轮询自己再来，不在这里重试）。
+  if (S.sessBusy) return;
+  S.sessBusy = true;
   try {
-    const { data } = await getJSONRetry('/api/sessions', 8000, 2);
+    const { data } = await getJSONRetry('/api/sessions', 12000, 1);
     const live = Array.isArray(data?.live) ? data.live : [];
     let recent = Array.isArray(data?.recent) ? data.recent : [];
     if (!recent.length) {
@@ -541,6 +546,8 @@ async function refreshSessions() {
       clearTimeout(S.sessTimer);
       S.sessTimer = setTimeout(() => { refreshSessions(); }, 2000);
     }
+  } finally {
+    S.sessBusy = false;
   }
   renderSessions();
   renderStatus();
