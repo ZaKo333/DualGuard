@@ -233,7 +233,7 @@ def build_services(args: argparse.Namespace) -> tuple[list[Svc], dict[str, str]]
 
     det = suite / "rh-ai-detector"
     if port_open(port_face):
-        say(f"上游已占用 {port_face}，跳过（先 06-停止服务.bat 再启动可换配置）", "warn")
+        say(f"上游已占用 {port_face}，跳过（先 04-停止服务.bat 再启动可换配置）", "warn")
     elif not py_rhai:
         say("找不到 rhai 环境的 python（secrets.bat 缺 PY_RHAI，默认路径也不在），上游无法启动", "err")
     elif not (det / "app.py").exists():
@@ -410,7 +410,7 @@ def main() -> int:
                     say(f"{s.name} 已退出（code={s.proc.returncode if s.proc else '?'}）"
                         f"，日志：{s.logfile}", "err")
             if svcs and len(reported) == len(svcs):
-                say("全部服务都已退出，本窗口结束。重新启动请再运行 05-启动服务.bat", "warn")
+                say("全部服务都已退出，本窗口结束。重新启动请再运行 03-启动服务.bat", "warn")
                 break
             time.sleep(2.0)
     except KeyboardInterrupt:

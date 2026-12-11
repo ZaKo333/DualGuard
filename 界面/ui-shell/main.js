@@ -15,7 +15,7 @@ const WEB_INDEX = path.join(__dirname, 'web', 'index.html');
 const DEV_URL = process.env.SHENYING_URL || '';
 let win = null;
 
-// 只允许一个客户端实例：第二次启动（双击 08-启动监控台.bat、或点悬浮球"打开监控台"）
+// 只允许一个客户端实例：第二次启动（双击 06-启动监控台.bat、或点悬浮球"打开监控台"）
 // 不再开第二个窗口，而是把已有窗口叫到前台。
 const hadLock = app.requestSingleInstanceLock();
 if (!hadLock) {

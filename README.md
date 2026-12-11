@@ -72,27 +72,20 @@ REST 端点：`GET /healthz`（免鉴权）、`GET /api/sessions`、`GET /api/mo
 
 ## 安装
 
-前置：Windows 10/11，已安装 conda（Miniconda 或 Anaconda），磁盘可用 ≥ 8GB，内存 ≥ 8GB。GPU 非必需。
+前置：Windows 10/11，磁盘可用 ≥ 6GB，内存 ≥ 8GB，GPU 非必需。
+
+**包里自带 Python 运行环境**（`运行环境\python311`，约 751MB / 1.1 万文件），不需要装 Python、conda 或任何依赖：
 
 ```
-第 1 步  双击 01-装Python环境.bat（= 02-安装环境.bat，找 Python + 建环境 + 只补缺的包）
-第 2 步  双击 04-一键启动.bat
+第 1 步  双击 02-一键启动.bat（等价于直接双击 DualGuard.exe）
+第 2 步  （可选）双击 01-环境自检.bat 看模型、上游与端口是否齐
 ```
 
-`02-安装环境.bat`（实现为 `tools\setup.ps1`）依次完成：
+`DualGuard.exe` 就是启动器（PyInstaller 打包的 `程序\tools\launch_all.py`）：客户端窗口约 1.2 秒出现 → 上游鉴真引擎 :20091 冷启动加载 2.4GB 权重 → 服务端 :8000（约 8~10 秒）→ 采集口 :8770 → 桌宠 → 悬浮球。首屏会出现一条蓝色的「服务正在启动」，连上后自动消失。
 
-1. 创建 conda 环境 `shenying`（服务端）与 `rhai`（上游），已存在则跳过
-2. 将两个解释器路径写入 `secrets.bat`（`PY_SY` / `PY_RHAI`）
-3. 缺 `secrets.bat` 时从 `secrets.sample.bat` 生成，`change-me` 替换为随机值
-4. 缺 `鉴真模型/` 时下载最新 Release 的 `suite.7z.001` + `client-exe.zip`，校验 SHA256 后解压
-5. 运行 `tools\backends.py use v21` 生成 `configs\backend.bat`
-6. 运行 `check_env.py` 自检
+手工分步：`01-环境自检.bat` / `03-启动服务.bat` / `05-查看状态.bat` / `04-停止服务.bat` / `06-启动监控台.bat`。
 
-可选参数：`-SkipEnv`（不动环境）、`-SkipModels`（不下载权重）、`-SuiteRoot <路径>`（用现成套件，建 junction 省空间）、`-NoSelfCheck`。
-
-`04-一键启动.bat`：起上游 + 服务端，轮询 8000 就绪（上限 120 秒），再拉起客户端。上游冷启动加载 2.4GB 权重约 60–90 秒。
-
-手工分步：`03-环境自检.bat` / `05-启动服务.bat` / `07-查看状态.bat` / `06-停止服务.bat`。
+只有在 `运行环境\` 被误删时才需要兜底：`python 程序\tools\install_env.py --bootstrap`（本机需有 Python 3.10+，它会重建环境或退回 conda / venv）。缺 `鉴真模型\` 时用 `tools\setup.ps1 -SkipEnv` 下载套件；随包环境该装哪些包见 `程序\requirements-bundle.txt`。
 
 演示模式（无上游套件时）：`set SHENYING_FACE_BACKEND=plugin` + `set SHENYING_FACE_PLUGIN=server.core.face.mock:analyze`，分数为哈希假值，界面标「演示数据」水印。
 

@@ -286,7 +286,7 @@ def apply(ids: list[str], want_off: bool) -> int:
         k = knobs[i]
         act = (k["off"] if want_off else k["on"])()
         print(f"  {'关' if want_off else '开'}  {i}: {act}")
-    print("\n改完要重启服务端（06-停止服务.bat → 05-启动服务.bat）才生效。")
+    print("\n改完要重启服务端（04-停止服务.bat → 03-启动服务.bat）才生效。")
     return 0
 
 

@@ -7,7 +7,7 @@ svc_host.py，剩下的都在那个窗口里"，这段定位逻辑客户端和�
 1. 服务端端口已经有人监听 → 直接认为在跑，不再起第二份（重复起会抢端口/吃显存）；
 2. 从可执行文件/本文件往上找 `tools\\svc_host.py`，最多退 4 级——
    exe 在 `程序\\dist\\ShenYingGuard\\` 下，退两级就到 `程序`；
-3. exe 被搬到别处（找不到 svc_host.py）→ 返回一句人话，让用户先跑 05-启动服务.bat。
+3. exe 被搬到别处（找不到 svc_host.py）→ 返回一句人话，让用户先跑 03-启动服务.bat。
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def ensure_services(log=print) -> tuple[bool, str]:
     """确保服务在跑。返回 (ok, 说明)。ok=True 表示"要么已在跑、要么已拉起"。"""
     repo = find_repo()
     if repo is None:
-        msg = "找不到 tools\\svc_host.py：exe 被移出项目目录了，请先双击 05-启动服务.bat"
+        msg = "找不到 tools\\svc_host.py：exe 被移出项目目录了，请先双击 03-启动服务.bat"
         log(msg)
         return False, msg
 
@@ -78,7 +78,7 @@ def ensure_services(log=print) -> tuple[bool, str]:
     secrets = _read_bat(repo / "secrets.bat")
     py_sy = secrets.get("PY_SY") or secrets.get("PY") or ""
     if not py_sy or not Path(py_sy).exists():
-        msg = "secrets.bat 里没有可用的 PY_SY，无法自动起服务；请先双击 05-启动服务.bat"
+        msg = "secrets.bat 里没有可用的 PY_SY，无法自动起服务；请先双击 03-启动服务.bat"
         log(msg)
         return False, msg
 

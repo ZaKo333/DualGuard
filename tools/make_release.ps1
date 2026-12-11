@@ -424,7 +424,7 @@ powershell -ExecutionPolicy Bypass -File install_from_release.ps1 -Workspace "D:
    set SHENYING_FACE_PLUGIN=server.core.face.mock:analyze
    ````
    界面能跑，分数是哈希假值。
-3. 双击 `03-环境自检.bat`，等到 0 个致命项再开会。
+3. 双击 `01-环境自检.bat`，等到 0 个致命项再开会。
 
 ## 分卷注意事项
 

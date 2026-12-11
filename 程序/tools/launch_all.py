@@ -150,6 +150,19 @@ def read_bat_vars(path: Path) -> dict:
     return out
 
 
+def bundled_python() -> "Path | None":
+    """随包交付的解释器：<包根>\\运行环境\\python311\\python.exe。
+
+    产品包里没有这条目录以外的依赖，也没有 conda，所以它一旦存在就用它。
+    源码树里没有 运行环境\\，返回 None，仍按 backend.local.bat 走。
+    """
+    for base in (ROOT, SRC.parent, SRC):
+        exe = base / "运行环境" / "python311" / "python.exe"
+        if exe.is_file():
+            return exe
+    return None
+
+
 def cfg() -> dict:
     """合并 backend.bat + backend.local.bat + secrets.bat + 环境变量（后者优先）。
 
@@ -160,6 +173,15 @@ def cfg() -> dict:
     v = read_bat_vars(BACKEND_BAT)
     v.update(read_bat_vars(LOCAL_BAT))
     v.update(read_bat_vars(SECRETS_BAT))
+
+    # 随包解释器优先级最高（产品包里 运行环境\python311 一定跟包走）：
+    # backend.local.bat 是**本机**路径，从开发机同步过去就会指到别人的 conda，
+    # 换机器必错。这里显式压过它；环境变量（下面那轮）仍然最强，方便临时覆盖。
+    bundled = bundled_python()
+    if bundled:
+        v["PY_SY"] = str(bundled)
+        v["PY_RHAI"] = str(bundled)
+
     home = Path(os.environ.get("USERPROFILE") or Path.home())
     defaults = {
         "PORT_OURS": "8000",

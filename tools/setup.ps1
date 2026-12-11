@@ -327,9 +327,9 @@ if (-not $NoSelfCheck) {
 
 # ---------------------------------------------------------------- 7. 收尾
 Say '下一步' 'step'
-Write-Host '   双击 04-一键启动.bat     （起服务 + 起客户端）' -ForegroundColor White
-Write-Host '   双击 07-查看状态.bat     （看端口/日志）' -ForegroundColor White
-Write-Host '   双击 06-停止服务.bat     （全部停掉）' -ForegroundColor White
+Write-Host '   双击 02-一键启动.bat     （起服务 + 起客户端）' -ForegroundColor White
+Write-Host '   双击 05-查看状态.bat     （看端口/日志）' -ForegroundColor White
+Write-Host '   双击 04-停止服务.bat     （全部停掉）' -ForegroundColor White
 Write-Host ''
 Write-Host '   首次在会议里用：客户端界面里先点"同意"，再共享屏幕/开会议。' -ForegroundColor DarkGray
 Write-Host '   secrets.bat 里是本地随机 key，只在你自己机器内部用；别提交到 git。' -ForegroundColor DarkGray

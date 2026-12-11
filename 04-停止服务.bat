@@ -5,7 +5,7 @@ rem 本 bat 必须和 程序\ 放同一层。%~dp0 是它自己的目录，拷到别处就找不到
 rem start_all.bat——旧版会静默 exit 0，看着像"停了但其实没停"（2026-12-01 踩过）。
 if not exist "%~dp0程序\start_all.bat" (
   echo [错误] 找不到 "%~dp0程序\start_all.bat"
-  echo        请把 停止服务.bat 放在项目根目录（与 程序 同级）再运行。
+  echo        请把 04-停止服务.bat 放在项目根目录（与 程序 同级）再运行。
   pause
   exit /b 1
 )
@@ -20,7 +20,7 @@ for %%P in (8000 20091 20092 20090) do (
   )
 )
 if defined LEFT (
-  echo [建议] 用 查看状态.bat 复查，或 taskkill /PID ^<pid^> /F 强制停止
+  echo [建议] 用 05-查看状态.bat 复查，或 taskkill /PID ^<pid^> /F 强制停止
 ) else (
   echo [完成] 8000 / 20091 / 20092 / 20090 均已释放
 )

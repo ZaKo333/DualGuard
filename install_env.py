@@ -4,7 +4,7 @@ r"""DualGuard 环境安装 / 校验脚本。
 
 设计约束：
   1. .bat 里不能写中文路径字面量（cmd 按 OEM 码页解析字节，中文会被截断成 DIR_MISS），
-     所以 01-装Python环境.bat / 02-安装环境.bat 只做"找 python + 调本脚本"，中文输出交在这里。
+     包里已经带了运行环境（运行环境\python311）时 bootstrap() 会直接跳过；只有该目录被删掉才需要本脚本重建，中文输出都交在这里。
   2. 本脚本幂等，而且**优先用本机已有的**：环境存在就复用，包已装就不再 pip。
   3. 只装依赖、只查文件，不动用户数据，不删任何东西。
 
@@ -260,7 +260,7 @@ def ensure_conda_env(conda: Path, name: str) -> str | None:
         print("          conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/msys2")
         print("       ② 或者直接用 conda-forge 手工建一次：")
         print(f"          conda create -y -n {name} python={PYVER} --override-channels -c conda-forge")
-        print("     建好后再跑 01-装Python环境.bat，它会复用已有环境。")
+        print("     建好后再跑 程序\\tools\\launch_all.py，它会复用已有环境。")
         return None
     py = conda_env_python(conda, name)
     if py:
@@ -313,7 +313,7 @@ def bootstrap() -> int:
         rel = r"%~dp0..\..\运行环境\python311\python.exe"
         write_local_cfg(rel, rel)
         print("[2/2] 跳过装依赖：自带环境已装好")
-        print("\n下一步：双击 04-一键启动.bat 或包根 DualGuard.exe")
+        print("\n下一步：双击 02-一键启动.bat 或包根 DualGuard.exe")
         return 0
     print("[1/2] 找 Python 运行时（有就复用，没有才建）")
     conda = detect_conda()
@@ -343,7 +343,7 @@ def bootstrap() -> int:
         else:
             py = None
         if not py:
-            say(BAD, f"环境 {name} 建不出来 —— 先跑 01-装Python环境.bat")
+            say(BAD, f"环境 {name} 建不出来 —— 先装 Python 3.10+ 再重跑本脚本")
             return 2
         envs[name] = py
 
@@ -412,7 +412,7 @@ def check_secrets_values() -> bool:
 
     2026-12-09 产品包通知里 2号 问的："要不要在环境自检里加一条
     secrets.bat 仍是 change-me → 红字提示？" —— 加，而且放在这里：
-    03-环境自检.bat 只是一个壳（有 DualGuard.exe 就交给它 --check，否则调本文件），
+    01-环境自检.bat 只是一个壳（有 DualGuard.exe 就交给它 --check，否则调本文件），
     所以校验逻辑写在 Python 里，两条入口都能看到同一句结论。
 
     占位值不是"配置不完整"这种软警告：留着 change-me 起来以后，复核会一路

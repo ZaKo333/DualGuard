@@ -123,7 +123,7 @@ def _find_shell_window() -> int:
     """枚举顶层窗口，找已开着的监控台壳。找不到返回 0。
 
     三重条件才认：窗口可见 + 标题像监控台 + 归属进程是 electron/ShenYingGuard。
-    只看标题会误命中 `05-启动服务.bat` 的 cmd 控制台（标题同样带"声影鉴真"）。
+    只看标题会误命中 `03-启动服务.bat` 的 cmd 控制台（标题同样带"声影鉴真"）。
     """
     try:
         import ctypes

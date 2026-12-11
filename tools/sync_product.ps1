@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     把开发目录同步成"产品包"镜像（只留能演示、能装机的东西）。
 
@@ -66,7 +66,9 @@ $excludeDirs = @(
 
 # 这些文件不进产品包
 $excludeFiles = @(
-    '*.log', '*.pid', '_merge.py', 'DualGuard.exe', '.gitignore'
+    '*.log', '*.pid', '_merge.py', 'DualGuard.exe', '.gitignore',
+    'backend.local.bat'   # 本机解释器路径，跟机器走；包内靠 运行环境\ 或首次 --bootstrap 生成
+
 )
 
 if (-not (Test-Path $Source)) { throw "源目录不存在：$Source" }
@@ -76,7 +78,9 @@ if (-not $Apply) {
     Write-Host "目标：$Destination"
 }
 
-$xd = $excludeDirs | ForEach-Object { Join-Path $Source $_ }
+# 源侧与目标侧都要给：/XD 只按给出的绝对路径跳过，给源侧的路径对发布包里
+# 独有的目录（如 运行环境）不成立 —— 2026-12-10 就是这样把随包解释器删空的。
+$xd = $excludeDirs | ForEach-Object { Join-Path $Source $_; Join-Path $Destination $_ }
 $xf = $excludeFiles
 
 $roboArgs = @(
@@ -130,6 +134,14 @@ if (Test-Path $stale) {
     Write-Host ("[收尾] 已删产品包里的旧采集端 dist\ShenYingGuard（{0} MB）" -f $mb)
 } else {
     Write-Host "[收尾] 产品包里没有 dist\ShenYingGuard（正常）"
+}
+
+# backend.local.bat 写的是**开发机**的解释器路径（conda 的绝对路径），换机器必错。
+# 包里靠 运行环境\python311（launch_all.bundled_python() 优先），所以这份不该跟包走。
+$localBat = Join-Path $Destination '程序\configs\backend.local.bat'
+if (Test-Path $localBat) {
+    Remove-Item $localBat -Force
+    Write-Host "[收尾] 已删产品包里的 程序\configs\backend.local.bat（本机路径，包内用 运行环境）"
 }
 
 # 同样道理：这些在新排除表里，但产品包里已有的不会自己消失（robocopy /XD 只跳过不删）。
@@ -208,8 +220,9 @@ $sizeGB = (Get-ChildItem $Destination -Recurse -File -Force -ErrorAction Silentl
 Write-Host ("产品包体积：{0:N2} GB" -f $sizeGB)
 foreach ($probe in @(
     'DualGuard.exe',
-    '01-装Python环境.bat',
+    '02-一键启动.bat',
     '使用说明.txt',
+    '运行环境\python311\python.exe',
     '程序\dist\ShenYingServer\ShenYingServer.exe',
     '程序\models\yunet.onnx',
     '界面\ui-shell\web\index.html',

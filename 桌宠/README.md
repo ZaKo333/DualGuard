@@ -40,7 +40,7 @@
 > 它自己会起 `uvicorn gui_backend:app --port 8000`，与本项目后端抢端口，双击会让整套服务起不来。
 >
 > 本项目里桌宠是**源码进程**：`程序\tools\mic_cue.py`（采集 + 判级）+ `程序\tools\ball_state_host.py`（悬浮球宿主），
-> 由 `04-一键启动.bat` / `程序\tools\launch_all.py` 拉起；球的外观与交互来自本目录 `01_源码\` 的
+> 由 `02-一键启动.bat` / `程序\tools\launch_all.py` 拉起；球的外观与交互来自本目录 `01_源码\` 的
 > `ball_ui.py` / `glass.py` / `layered.py`。
 
 ---

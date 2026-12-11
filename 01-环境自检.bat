@@ -17,7 +17,9 @@ if exist "%~dp0DualGuard.exe" (
 )
 
 set "PYEXE="
-if defined PY_SY if exist "%PY_SY%" set "PYEXE=%PY_SY%"
+rem bundled runtime first (file is saved as GBK: cmd decodes lines with chcp 936)
+if exist "%~dp0运行环境\python311\python.exe" set "PYEXE=%~dp0运行环境\python311\python.exe"
+if not defined PYEXE if defined PY_SY if exist "%PY_SY%" set "PYEXE=%PY_SY%"
 if not defined PYEXE if defined PY if exist "%PY%" set "PYEXE=%PY%"
 set "CAND=%USERPROFILE%\.conda\envs\shenying\python.exe"
 if not defined PYEXE if exist "%CAND%" set "PYEXE=%CAND%"
@@ -30,7 +32,7 @@ if defined PYEXE (
   if errorlevel 1 set "RC=1"
 ) else (
   echo [WARN] python not found; skipped dependency check.
-  echo        run the install launcher first.
+  echo        build the bundled runtime, or run this where Python 3.10+ exists.
 )
 
 echo.
