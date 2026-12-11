@@ -35,7 +35,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 OUT = ROOT / "out"
-LOG_OURS = OUT / "svc_ours.log"
+# 服务端日志有两个来源：`svc_host.py`（03-启动服务）写 svc_ours.log，
+# `DualGuard.exe`（02-一键启动）写 launcher_server.log。只认前者会假红（第四轮 P1-3）。
+SERVER_LOGS = [OUT / "svc_ours.log", OUT / "launcher_server.log"]
+
+
+def server_log() -> Path:
+    """挑存在且最新的那个；都没有就返回第一个（调用方 tail() 会得到空串）。"""
+    have = [p for p in SERVER_LOGS if p.exists()]
+    return max(have, key=lambda p: p.stat().st_mtime) if have else SERVER_LOGS[0]
 CAPTURE_URL = "http://127.0.0.1:8770"
 
 results: list[tuple[bool, str, str]] = []
@@ -106,17 +114,50 @@ def ensure_services(py: str) -> bool:
     return check(False, "服务自启", "等了 120 秒仍未就绪，看 out\\svc_*.log")
 
 
+def _window_exists(needle: str) -> bool:
+    """EnumWindows 找标题里含 needle 的可见窗口（P1-3：不能只看 Popen 返回）。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        hit = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        def _cb(hwnd, _):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            if needle.lower() in (buf.value or "").lower():
+                hit.append(buf.value)
+                return False
+            return True
+
+        user32.EnumWindows(_cb, 0)
+        return bool(hit)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def ensure_target(title: str) -> str:
-    """保证有一个可抓的采集源；返回实际用的标题关键词。"""
+    """保证有一个可抓的采集源；返回实际用的标题关键词（空串 = 没造出来）。"""
     if not title.upper().startswith("SY-SMOKE"):
         return title
     py = sys.executable
     subprocess.Popen([py, str(ROOT / "tools" / "make_face_window.py"),
                       "--seconds", "300", "--title", "SY-SMOKE-靶子"],
                      cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(4)
-    check(True, "合成靶子窗已启动", "SY-SMOKE-靶子")
-    return "SY-SMOKE"
+    for _ in range(20):          # 最多等 10 秒，Tk 在冷启动时偶尔要 3~4 秒
+        if _window_exists("SY-SMOKE-靶子"):
+            check(True, "合成靶子窗已启动（窗口已出现）", "SY-SMOKE-靶子")
+            return "SY-SMOKE"
+        time.sleep(0.5)
+    check(False, "合成靶子窗起不来", "make_face_window.py 没出窗口（看上面 Tk 的报错）")
+    return ""
 
 
 def tail(path: Path, n: int = 400) -> str:
@@ -157,6 +198,7 @@ def main() -> int:
     ap.add_argument("--with-audio", action="store_true")
     args = ap.parse_args()
 
+    t_start = time.time()
     py = sys.executable
     token = read_secret("SHENYING_TOKEN")
     if not check(bool(token), "读到访问令牌", "secrets.bat: SHENYING_TOKEN"):
@@ -180,6 +222,9 @@ def main() -> int:
           f"audio_ai={fusion.get('audio_ai_threshold')}")
 
     title = ensure_target(args.title)
+    if not title:
+        print("[SKIP] 靶子窗没起来，本次冒烟跳过采集判定（先修 Tk / 或换 --title 指真窗口）")
+        return 2
     if not check(port_listening(8770), "采集口 :8770 在监听",
                  "没起就先跑 02-一键启动.bat / 03-启动服务.bat"):
         return 2
@@ -204,7 +249,7 @@ def main() -> int:
     check(frames_sent() > 0, "采集端在发帧", f"发帧 {frames_sent()}")
 
     # 判定"链路通了"看**服务端日志**：客户端 UI 的那几行写在窗口里、不进 log 文件。
-    ours = tail(LOG_OURS, 40000)
+    ours = tail(server_log(), 40000)
     spsl = re.findall(r"\[spsl\][^\n]+", ours)
     check(bool(spsl), "服务端在跑人脸复核（有 [spsl] 输出）",
           (spsl[-1][:80] if spsl else "—"))
@@ -234,7 +279,7 @@ def main() -> int:
     ok = sum(1 for r in results if r[0])
     print("\n" + "=" * 60)
     print(f"{'本地链路打通' if ok == len(results) else '有环节没通'}　{ok}/{len(results)} 通过　"
-          f"用时 {time.time() - (start.get('started') or time.time()):.0f}s")
+          f"用时 {time.time() - t_start:.0f}s")
     for good, name, detail in results:
         if not good:
             print(f"  [FAIL] {name} —— {detail}")

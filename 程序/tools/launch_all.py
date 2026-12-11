@@ -521,6 +521,78 @@ def start_server(c: dict, wait: float) -> subprocess.Popen | None:
     return p
 
 
+# 壳是不是"还没让用户看见就退了"（单实例让位 / 启动失败）。
+# 2026-12-11 第三、四轮：这种情况下 finally 把刚起的服务全 terminate，
+# 用户看到的是"双击了一下，什么都没发生"。
+SHELL_QUICK_EXIT = False
+SHELL_QUICK_EXIT_S = 6.0
+
+
+def _proc_image(pid: int) -> str:
+    """pid 的可执行文件路径（取不到返回空串）。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, int(pid))       # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ""
+        try:
+            n = wintypes.DWORD(1024)
+            buf = ctypes.create_unicode_buffer(1024)
+            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+                return buf.value or ""
+            return ""
+        finally:
+            k32.CloseHandle(h)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _existing_shell_pid() -> int | None:
+    """已经有一个 DualGuard 窗口时返回它的 pid。
+
+    壳用 `requestSingleInstanceLock()`（`界面/ui-shell/main.js:20`），第二个实例会立刻退出。
+    与其起一个必死的壳、再被当成"用户关窗"，不如先看有没有现成的。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        found: list[int] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        def _cb(hwnd, _lparam):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            title = (buf.value or "").strip()
+            if not (title == "DualGuard" or title.startswith("DualGuard ")):
+                return True
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if not pid.value:
+                return True
+            # 只看 electron：02-一键启动.bat 里 `title DualGuard` 会让 cmd/终端窗口也叫这个名，
+            # 早先按标题判会把启动器自己的控制台当成"已有壳"（12-11 第四轮现场踩到）。
+            if not _proc_image(int(pid.value)).lower().endswith("electron.exe"):
+                return True
+            found.append(int(pid.value))
+            return False
+            return True
+
+        user32.EnumWindows(_cb, 0)
+        return found[0] if found else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def start_shell(c: dict, base: str, hold: bool) -> subprocess.Popen | None:
     """桌面壳：Electron 打开本地 web/index.html，接口地址经 SHENYING_API 传给页面。
 
@@ -534,7 +606,15 @@ def start_shell(c: dict, base: str, hold: bool) -> subprocess.Popen | None:
     if not electron.exists():
         print(f"[FAIL] Electron 不在：{electron}（先在 ui-shell 里 npm install）")
         return None
+    existing = _existing_shell_pid()
+    if existing:
+        # 已经有一个壳在跑：照常起一次 electron，第一个实例收到 second-instance 后会把
+        # 窗口提到前台并弹通知，第二个自己秒退（12-11 第四、五轮）。
+        # 秒退会被 _note_quick_exit 认成"没让用户看见"，所以服务不会跟着收尾。
+        print(f"[tip] 客户端已经在运行（pid={existing}），这次只把它的窗口提到前台")
+
     env = {"SHENYING_API": base.rstrip("/")}
+    t0 = time.time()
     p = spawn("shell", [str(electron), "."], shell_dir, env)
     if hold:
         print("[hold] 等壳退出（关掉窗口即收尾；Ctrl+C 也可以）")
@@ -542,7 +622,17 @@ def start_shell(c: dict, base: str, hold: bool) -> subprocess.Popen | None:
             p.wait()
         except KeyboardInterrupt:
             pass
+        _note_quick_exit(time.time() - t0)
     return p
+
+
+def _note_quick_exit(lived: float) -> None:
+    """壳活得太短 = 没让用户看见就退了：不当成"关窗"，服务不收尾。"""
+    global SHELL_QUICK_EXIT
+    if lived < SHELL_QUICK_EXIT_S:
+        SHELL_QUICK_EXIT = True
+        print(f"[note] 客户端只存活 {lived:.1f}s 就退出了（多半是已有实例占着单实例锁）。")
+        print("[note] 后台服务保持运行，不会跟着退出；要看窗口点 06-启动监控台.bat。")
 
 
 def start_guarded(name: str, label: str, fn, c: dict, base: str) -> subprocess.Popen | None:
@@ -1218,14 +1308,16 @@ def main(argv: list[str] | None = None) -> int:
             start_shell(c, base, hold=True)
         elif shell_proc is not None:
             print("[ok] 客户端已起来；启动器在此守候，关掉客户端就一起退")
+            _shell_t0 = time.time()
             shell_proc.wait()
+            _note_quick_exit(time.time() - _shell_t0)
     except KeyboardInterrupt:
         print("\n[中断] 收尾中…")
     finally:
         # 2026-12-11（2号 报 P1-2）：`--no-shell` 原来跑到这里会把刚起的服务端 /
         # 上游 / 桌宠 / 球**全部 terminate** —— 它的本意是"只起进程，别开客户端窗口"，
         # 不是"起完就关"。`--only X` 同理（起一个就走，进程得留下）。
-        keep = _keep_children(args)
+        keep = _keep_children(args) or SHELL_QUICK_EXIT
         if keep and started:
             pids = ",".join(str(p.pid) for p in started if p.poll() is None)
             print(f"[keep] 已起的进程继续运行：pid={pids}")

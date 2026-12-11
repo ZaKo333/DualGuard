@@ -199,6 +199,7 @@ function createWindow() {
 // 想固定抓哪个窗口：set SHENYING_CAPTURE_TITLE=蒸汽机车的快速会议
 const CAPTURE_TITLE = process.env.SHENYING_CAPTURE_TITLE || '';
 let captureMode = process.env.SHENYING_CAPTURE_MODE || 'window';   // window | screen
+let lastPickKey = '';
 function installDisplayMediaHandler() {
   try {
     const { desktopCapturer, session, ipcMain } = require('electron');
@@ -230,7 +231,12 @@ function installDisplayMediaHandler() {
           sources.find((s) => s.id && s.id.startsWith('window:')) ||
           sources[0];
       }
-      console.log('[capture] pick', captureMode, pick && pick.id, pick && pick.name);
+      // 同一目标只打一次：窗口关掉后这个回调会被高频调用，日志会无限涨（第四轮 P1-5）
+      const key = captureMode + '|' + (pick && pick.id) + '|' + (pick && pick.name);
+      if (key !== lastPickKey) {
+        lastPickKey = key;
+        console.log('[capture] pick', captureMode, pick && pick.id, pick && pick.name);
+      }
       if (!pick) { callback({}); return; }
       callback({ video: pick });
     }, { useSystemPicker: false });

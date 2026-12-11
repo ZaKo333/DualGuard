@@ -13,7 +13,7 @@ call "%~dp0程序\start_all.bat" stop
 rem 停完自己复核：端口还占着就明确说出来，别让人以为停了
 ping -n 3 127.0.0.1 >nul
 set "LEFT="
-for %%P in (8000 20091 20092 20090) do (
+for %%P in (8000 20091 20092 20090 8770) do (
   for /f "tokens=5" %%B in ('netstat -ano ^| findstr /c:":%%P " ^| findstr /c:"LISTENING"') do (
     echo [警告] 端口 %%P 仍被 pid=%%B 占用
     set "LEFT=1"
@@ -22,7 +22,7 @@ for %%P in (8000 20091 20092 20090) do (
 if defined LEFT (
   echo [建议] 用 05-查看状态.bat 复查，或 taskkill /PID ^<pid^> /F 强制停止
 ) else (
-  echo [完成] 8000 / 20091 / 20092 / 20090 均已释放
+  echo [完成] 8000 / 20091 / 20092 / 20090 / 8770 均已释放
 )
 ping -n 3 127.0.0.1 >nul
 exit /b 0

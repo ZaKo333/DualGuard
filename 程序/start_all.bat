@@ -37,8 +37,12 @@ set "LOGDIR=%SRC%\out"
 
 rem  先读 secrets.bat：下面生成 backend.bat 时要用 PY_SY 选解释器
 if exist "%~dp0secrets.bat" call "%~dp0secrets.bat"
-rem  默认值用 %USERPROFILE% 而不是写死本机用户名：别人 clone 下来也能双击起来，
-rem  产品包没有 conda：PY_RHAI / PY_SY 都没定义时，用随包的 运行环境
+rem  语序（2026-12-11 第四轮 P1-2）：先认随包 运行环境\python311，再用 conda 默认值。
+rem  反过来写会把变量无条件设成 conda 路径，后面的 if not defined 兜底永远不成立，
+rem  产品包上就是 [FAIL] 找不到 Python 环境。
+if not defined PY_RHAI if exist "%~dp0..\运行环境\python311\python.exe" set "PY_RHAI=%~dp0..\运行环境\python311\python.exe"
+if not defined PY_SY   if exist "%~dp0..\运行环境\python311\python.exe" set "PY_SY=%~dp0..\运行环境\python311\python.exe"
+rem  没有随包环境（开发机）才退回 %USERPROFILE% 下的 conda 环境名
 if not defined PY_RHAI set "PY_RHAI=%USERPROFILE%\.conda\envs\rhai\python.exe"
 if not defined PY_SY   set "PY_SY=%USERPROFILE%\.conda\envs\shenying\python.exe"
 if not defined SHENYING_TOKEN set "SHENYING_TOKEN=dev-token"

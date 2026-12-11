@@ -322,7 +322,9 @@ class Capture:
         self.preview: dict = {}
         self.roi_norm: tuple | None = None
         # WGC 预览（拿被采窗口本身，而不是浏览器那套屏幕捕获）
-        self.tap: subprocess.Popen | None = None
+        self.tap: subprocess.Popen | None = None
+        self.err = ""                 # 采集为什么停的（窗口关了 / 采集端崩了）
+        self._watch_stop = False
 
     def set_preview(self, info: dict) -> None:
         with self.lock:
@@ -338,7 +340,8 @@ class Capture:
             d = {"running": alive, "hwnd": self.hwnd, "title": self.title,
                  "pid": (self.proc.pid if alive else 0),
                  "since_s": round(time.time() - self.started, 1) if alive else 0.0,
-                 "returncode": (None if alive or self.proc is None else self.proc.returncode)}
+                 "returncode": (None if alive or self.proc is None else self.proc.returncode),
+                 "error": self.err}
             d["roi_norm"] = list(self.roi_norm) if self.roi_norm else None
         tail = []
         if self.log_path and self.log_path.exists():
@@ -398,6 +401,42 @@ class Capture:
         except OSError:
             return None
 
+    @staticmethod
+    def _hwnd_alive(hwnd: int) -> bool:
+        try:
+            import ctypes
+            return bool(ctypes.windll.user32.IsWindow(int(hwnd)))
+        except Exception:  # noqa: BLE001
+            return True          # 查不了就当活着，宁可不停
+
+    def _watch_target(self, hwnd: int) -> None:
+        """目标窗口被关掉后自动停采集。
+
+        2026-12-11 第四轮 P2-3：关掉播放器后采集端仍 running、每 2 秒刷一条
+        「窗口已关闭」，`/capture/frame.jpg` 404，用户不知道要重新选窗。
+        """
+        misses = 0
+        while not self._watch_stop:
+            time.sleep(2.0)
+            if self._watch_stop:
+                return
+            p = self.proc
+            if p is None or p.poll() is not None:
+                return
+            if self._hwnd_alive(hwnd):
+                misses = 0
+                continue
+            misses += 1
+            if misses < 3:          # 连查 3 次（约 6 秒）都不在才算真关了
+                continue
+            self.err = "目标窗口已关闭（或被系统回收），采集已自动停止；请重新选窗口再开始"
+            _log(f"[watch] hwnd={hwnd} 已消失，自动停止采集")
+            try:
+                self.stop()
+            except Exception as e:       # noqa: BLE001
+                _log(f"[watch] 停止失败：{e!r}")
+            return
+
     def start(self, hwnd: int, title: str, roi_norm: tuple | None = None) -> dict:
         if self.running():
             return {"ok": False, "error": "已经在采了，先停再起", **self.state()}
@@ -426,14 +465,18 @@ class Capture:
             self.proc = subprocess.Popen(
                 cmd, cwd=str(SRC), env=env, stdout=fh, stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            self.hwnd, self.title, self.started = hwnd, title, time.time()
+            self.hwnd, self.title, self.started = hwnd, title, time.time()
+            self.err = ""
             pid = self.proc.pid
             self.job = _kill_on_close_job(self.proc)
         picked = {"hwnd": int(hwnd), "title": title,
                   "kind": self._kind_of(hwnd) or "other"}
         _log(f"采集启动 pid={pid} hwnd={hwnd} {title!r} kind={picked['kind']} log={self.log_path.name}")
         # 预览单独开一路 WGC：拿的就是这个窗口，和采集端看到的是同一块画面
-        self.start_tap(hwnd)
+        self.start_tap(hwnd)
+        self._watch_stop = False
+        threading.Thread(target=self._watch_target, args=(int(hwnd),),
+                         daemon=True, name="cap-watch").start()
         time.sleep(1.2)                      # 给它时间连上 WS，状态查询才有意义
         st = self.state()
         # 2号 16:45 坑 B：没带 hwnd 时到底挑了谁，页面上看不出来，排查多花半小时。
@@ -454,7 +497,8 @@ class Capture:
             pass
         return ""
 
-    def stop(self) -> dict:
+    def stop(self) -> dict:
+        self._watch_stop = True
         with self.lock:
             p = self.proc
         if p is None or p.poll() is not None:

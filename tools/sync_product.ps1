@@ -94,6 +94,7 @@ $roboArgs = @(
 
 if (-not $Apply) { $roboArgs += '/L' }
 
+
 Write-Host ""
 & robocopy @roboArgs | Select-String -Pattern '^\s*(New Dir|New File|EXTRA|Older|\*EXTRA|\s+Files :|\s+Bytes :|\s+Dirs :)' | ForEach-Object { $_.Line }
 $code = $LASTEXITCODE
@@ -294,6 +295,18 @@ if (Test-Path $copyWeb) {
 }
 
 # 落盘后核对体积与关键件
+# 包里 程序\out 的历史日志 + secrets.bat 的开发机路径（第四轮 P2-6 / P2-1）
+# 必须放在 robocopy 与 copy-web 之后：早于 robocopy 会被随后的覆盖冲掉（第一次就写早了）。
+# 日志里是开发机绝对路径（D:\设置\项目\...），排障的人会被带偏；smoke_local.py 也会读旧 svc_ours.log。
+$packPy = Join-Path $Destination '运行环境\python311\python.exe'
+$packClean = Join-Path $Destination '程序\tools\pack_clean.py'
+if ((Test-Path $packPy) -and (Test-Path $packClean)) {
+    Push-Location $Destination
+    try { & $packPy $packClean } finally { Pop-Location }
+} else {
+    Write-Host '[收尾][WARN] 缺 运行环境\python311 或 pack_clean.py，包里历史日志没清' -ForegroundColor Yellow
+}
+
 $sizeGB = (Get-ChildItem $Destination -Recurse -File -Force -ErrorAction SilentlyContinue |
            Measure-Object Length -Sum).Sum / 1GB
 Write-Host ("产品包体积：{0:N2} GB" -f $sizeGB)

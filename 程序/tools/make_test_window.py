@@ -16,7 +16,11 @@ import argparse
 import math
 import random
 import time
-import tkinter as tk
+from _tcl_ascii import ensure_tcl      # 中文路径下 Tcl 找不到 init.tcl（第四轮 P1-4）
+
+ensure_tcl()
+
+import tkinter as tk  # noqa: E402
 
 
 def main() -> int:

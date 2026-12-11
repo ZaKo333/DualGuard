@@ -113,6 +113,13 @@
     try { video.srcObject = null; } catch (e) {}
   }
 
+  // 目标窗口被关掉时，getDisplayMedia 会一直抛/轨道立刻 ended。原来每次都 setTimeout 重启，
+  // 于是日志无限涨（第四轮实测 5.8MB/h）。这里限次数，超了就停手并把话说明白。
+  var streamFails = 0;
+  function giveUpPreview() {
+    setEmpty(true, '预览目标窗口已关闭（或切走了），点「开始采集」重新选窗口');
+  }
+
   function startStream() {
     if (starting || stream || useTap) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return;
@@ -124,10 +131,14 @@
         stream = s;
         video.srcObject = s;
         video.play().catch(function () {});
+        streamFails = 0;
         setEmpty(false);
         s.getVideoTracks()[0].addEventListener('ended', function () {
           stream = null;
-          if (!useTap) setTimeout(startStream, 1200);
+          streamFails += 1;
+          if (useTap) return;
+          if (streamFails <= 2) { setTimeout(startStream, 1200); return; }
+          giveUpPreview();
         });
       })
       .catch(function (err) {
@@ -141,7 +152,11 @@
           setTimeout(startStream, 600);
           return;
         }
-        if (!useTap) setEmpty(true, '画面没接上（点「开始采集」后这里显示采集画面）');
+        streamFails += 1;
+        if (!useTap) {
+          if (streamFails > 3) { giveUpPreview(); return; }
+          setEmpty(true, '画面没接上（点「开始采集」后这里显示采集画面）');
+        }
       })
       .finally(function () { starting = false; });
   }
