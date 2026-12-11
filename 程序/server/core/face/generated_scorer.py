@@ -35,7 +35,7 @@ _OLD_FEAT = WS / "模型资源" / "gend_feat.onnx"
 _OLD_HEAD = WS / "鉴真基线测试" / "结果" / "验收" / "face_gen_head.npz"
 
 
-def _candidates(name: str, old: pathlib.Path) -> list[pathlib.Path]:
+def _candidates(name: str, old: pathlib.Path | None = None) -> list[pathlib.Path]:
     """模型候选路径，越"包内"越靠前。
 
     2026-12-11（2号 报 P1-1）：原来只有"环境变量 / 仓库历史位置"两条。现实里有
@@ -43,6 +43,12 @@ def _candidates(name: str, old: pathlib.Path) -> list[pathlib.Path]:
     `程序\models`）、以及**双击 exe 直接起**（既没有环境变量、ROOT 也不是仓库根，
     于是报 `generated_available:false / 缺特征模型`）。三种都列出来，顺序就是
     "越靠包内的越优先"，最后才是开发机兜底。
+
+    2026-12-11 17:40（发行包瘦身后实测）：包里的 `程序\models\face` 被
+    `sync_product.ps1` 删了、只剩 `dist\ShenYingServer\models\face`，于是**在包里
+    用源码模式跑**（`运行环境\python311 -m uvicorn …`，4号 的包内测试就是这条路）
+    会报缺模型。补两条 dist 候选：非冻结进程也认 exe 旁边那份，不用为了跑测试
+    再拷 1.1GB。`old=None` 时不加历史位置（给自检工具只查"包内位置"用）。
     """
     cands: list[pathlib.Path] = []
     root = (os.environ.get("SHENYING_MODELS") or "").strip()
@@ -54,7 +60,11 @@ def _candidates(name: str, old: pathlib.Path) -> list[pathlib.Path]:
         exe_dir = pathlib.Path(sys.executable).resolve().parent
         cands.append(exe_dir / "models" / "face" / name)
         cands.append(exe_dir / "模型资源" / name)
-    cands.append(old)  # 仓库历史位置（开发机兜底）
+    # 发行包瘦身布局：模型只留 dist 这一份（源码模式在包里跑时走这里）
+    cands.append(_PROG / "dist" / "ShenYingServer" / "models" / "face" / name)
+    cands.append(_PROG / "dist" / "ShenYingServer" / "模型资源" / name)
+    if old is not None:
+        cands.append(old)  # 仓库历史位置（开发机兜底）
     out: list[pathlib.Path] = []
     seen: set[str] = set()
     for c in cands:
@@ -65,7 +75,7 @@ def _candidates(name: str, old: pathlib.Path) -> list[pathlib.Path]:
     return out
 
 
-def _resolve(name: str, old: pathlib.Path) -> pathlib.Path:
+def _resolve(name: str, old: pathlib.Path | None = None) -> pathlib.Path:
     """取第一个真实存在的候选；都不存在时返回"最该在这儿"的那一个。
 
     `SHENYING_MODELS_STRICT=1` 时只认环境变量给的位置（打包验收用：包里少了模型

@@ -19,6 +19,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 OK, SKIP, FAIL = "PASS", "SKIP", "FAIL"
 rows: list[tuple[str, str, str]] = []
@@ -34,6 +35,30 @@ def get(base: str, path: str, token: str, timeout: float = 10.0):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def model_on_disk() -> tuple[bool, str]:
+    """按 generated_scorer 的候选顺序找 gend_feat.onnx，返回 (找到没, 说明)。
+
+    只回答"模型文件在不在盘上/在哪个候选位置"——不做 SHA 校验（1.1GB 太大）。
+    和 `/healthz` 的 generated_available 是两条信息：那条是"轴能不能用"，
+    这条是"文件没拷"/"落在旧位置"这种打包问题。
+    """
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from server.core.face.generated_scorer import _candidates  # noqa: PLC0415
+
+        cands = [Path(p) for p in _candidates("gend_feat.onnx", None)]
+    except Exception as exc:  # noqa: BLE001
+        return False, f"候选表取不到：{type(exc).__name__}: {exc}"
+    for p in cands:
+        if p.is_file():
+            try:
+                mb = p.stat().st_size / 1048576
+            except OSError:
+                mb = 0.0
+            return True, f"{p}（{mb:.0f}MB）"
+    return False, "候选都不存在：" + " | ".join(str(p) for p in cands[:3])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="http://127.0.0.1:8000")
@@ -47,6 +72,8 @@ def main() -> int:
         check("/healthz 200 & ok", h.get("ok") is True, f"ok={h.get('ok')}")
         check("generated 轴可用", h.get("generated_available") is True,
               str(h.get("generated_reason") or "")[:60])
+        _ok_model, _detail_model = model_on_disk()
+        check("生成模型文件在盘上（候选顺序）", _ok_model, _detail_model)
         up = h.get("uptime_s")
         check("uptime_s 可读（用来对身份）", isinstance(up, (int, float)), f"{up}s" if up is not None else "缺")
     except Exception as e:  # noqa: BLE001

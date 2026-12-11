@@ -168,8 +168,17 @@ def resolve_source(cfg: "MicConfig"):
         mic = _pick_mic(cfg.device)
         return mic, "麦克风"
     if src == "loopback":
-        mic = _pick_loopback(cfg.device)
-        return mic, "回环"
+        # 12-11：显式 loopback 打不开时不要直接抛——桌宠默认源已经是 loopback，
+        # 演示机只有耳机、或回环被会议软件独占时，抛出去就是"桌宠起不来"。
+        # 这里打一行 WARN 后退回 auto（auto 会再试一次回环，失败才落到麦克风），
+        # 不静默：日志有 WARN，界面上设备标签会变成「麦克风」。
+        try:
+            mic = _pick_loopback(cfg.device)
+            _ = mic.name                      # 触发一次属性，早点发现设备其实不可用
+            return mic, "回环"
+        except Exception as exc:  # noqa: BLE001
+            print(f"[mic] [WARN] 回环不可用（{exc}），--source loopback 退回 auto", flush=True)
+            src = "auto"
     # auto：先试回环，失败退回麦克风（回环在部分机器上会抛 RuntimeError）
     try:
         mic = _pick_loopback(cfg.device)
