@@ -3,6 +3,8 @@
 #   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
 # 其余：pip install -r requirements-server.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 fastapi>=0.115
+# TestClient（test_cors / test_free_get 用）需要 httpx；starlette>=1.10 不带它
+httpx>=0.27
 uvicorn[standard]>=0.32
 websockets>=13
 numpy>=2.0,<3

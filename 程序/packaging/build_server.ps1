@@ -44,10 +44,13 @@ Copy-Item (Join-Path $Root "configs\scam_semantic.yaml") (Join-Path $Dist "confi
     }
 
     if ($WithGeneratedModel) {
-        New-Item -ItemType Directory -Force -Path (Join-Path $Dist "模型资源") | Out-Null
+        # 2026-12-11（2号 P3-2）：落点从 模型资源\ 改成 models\face\，
+        # 对齐 generated_scorer 的 exe 旁候选（exe_dir/models/face），
+        # 发行包里只留这一份 1.16GB，不再 程序\models 与 dist 各带一份。
+        New-Item -ItemType Directory -Force -Path (Join-Path $Dist "models\face") | Out-Null
         New-Item -ItemType Directory -Force -Path (Join-Path $Dist "鉴真基线测试\结果\验收") | Out-Null
         Copy-Item (Join-Path $Proj "模型资源\gend_feat.onnx") `
-            (Join-Path $Dist "模型资源\gend_feat.onnx") -Force
+            (Join-Path $Dist "models\face\gend_feat.onnx") -Force
         Copy-Item (Join-Path $Proj "鉴真基线测试\结果\验收\face_gen_head.npz") `
             (Join-Path $Dist "鉴真基线测试\结果\验收\face_gen_head.npz") -Force
         Write-Host "[OK] generated-face model (1.16GB) bundled next to exe" -ForegroundColor Green

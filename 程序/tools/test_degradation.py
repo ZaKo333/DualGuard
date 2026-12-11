@@ -53,11 +53,13 @@ def main() -> int:
     check(g_heavy["grade"] == 2, "重高斯降噪判为档位 2",
           f"edge={g_heavy['edge_density']:.4f} hf={g_heavy['hf_ratio']:.4f}")
 
-    # --- 已知盲区：磨皮+锐化回补会被判成清晰；这条测试是"锁住现状"，
-    #     哪天换了判据把它修好，这里会红，提醒同步更新文档与 UI 文案。
+    # --- 已知盲区（P2-3）：磨皮+锐化回补会被判成清晰。原来写成 check(grade==0)
+    #     锁现状，等于把一个"已知 bug 没修"伪装成 PASS，测试报告看不到盲区还在。
+    #     改成 [SKIP]：不参与 PASS/FAIL 计数，run_tests 会把本脚本标为"跳过"；
+    #     盲区真修好（grade>=1）的那天由数据侧重新启用并改成真正断言。
     g_trap = dg.estimate(sharpen(beauty(face, 0.03)))
-    check(g_trap["grade"] == 0, "（已知盲区）磨皮+锐化仍判档位 0",
-          f"edge={g_trap['edge_density']:.4f} grade={g_trap['grade']}")
+    print(f"[SKIP] 已知盲区：磨皮+锐化仍判档位 0"
+          f"（edge={g_trap['edge_density']:.4f} grade={g_trap['grade']}，锁现状非回归）")
 
     # --- shrink：只收缩不翻转
     check(abs(dg.shrink(0.9, 0) - 0.9) < 1e-9, "档位 0 不动分数", f"{dg.shrink(0.9, 0)}")

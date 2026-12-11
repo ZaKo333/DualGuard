@@ -570,10 +570,15 @@ def start_pet(c: dict, base: str) -> subprocess.Popen | None:
     if not script.exists():
         print(f"[FAIL] 桌宠监听脚本不存在：{script}")
         return None
+    # 2026-12-11（2号 拍板）：产品默认 **loopback**。
+    # auto 会在回环静音 6 秒后自己切到麦克风 —— 演示幕 5A 是"外放合成音"，
+    # 一换源就把那段告警顶掉（1号 和我都撞过）。要真麦克风就显式
+    # `--source mic`，或用环境变量 SHENYING_PET_SOURCE 覆盖。
+    pet_source = (os.environ.get("SHENYING_PET_SOURCE") or "loopback").strip() or "loopback"
     cmd = [
         c.get("PY_SY") or "python", str(script),
         "--recheck",
-        "--source", "auto",          # 先回环（会议里对方的声音），不可用再退麦克风
+        "--source", pet_source,
         "--publish", base.rstrip("/"),
         "--i-consent",
         "--quiet",
@@ -711,7 +716,7 @@ def manual(c: dict) -> None:
     （无界面，网页里选窗口）
 
 [5] 桌宠监听        代码 {SERVICES['pet']['code']}
-    "{c.get('PY_SY')}" "{SRC}\\tools\\mic_cue.py" --recheck --source auto --publish http://127.0.0.1:{ours} --i-consent --quiet
+    "{c.get('PY_SY')}" "{SRC}\\tools\\mic_cue.py" --recheck --source loopback --publish http://127.0.0.1:{ours} --i-consent --quiet
     （--recheck 不带就只打关键词、不接鉴真；--quiet 藏探针窗只留托盘）
 
 [6] 悬浮球          代码 {SERVICES['ball']['code']}

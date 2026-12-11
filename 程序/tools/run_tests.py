@@ -42,10 +42,16 @@ DEFAULT_TIMEOUT_S = 120
 # 若以后又出现"确实是已知问题"的红，把条目加回来并写清原因，别直接放宽断言。
 KNOWN_RED: dict[str, str] = {}
 
-# 「跳过」约定：脚本自己判断"当前环境不适用"时打印一行 `SKIP <原因>` 并退出 0。
-# 以前这种脚本会被算成"绿"——看上去全绿，其实有一条根本没跑（test_liveness_flow
-# 就是这样跟着 v2.0 一起退场的）。现在单列，绿/跳过/红三栏分开。
-SKIP_RE = re.compile(r"^\s*SKIP\b[\s:：]*(.*)$", re.M)
+# 「跳过」约定：脚本自己判断"当前环境不适用"时打印一行 `SKIP <原因>` 或
+# `[SKIP] <原因>` 并退出 0。以前这种脚本会被算成"绿"——看上去全绿，其实有一条
+# 根本没跑（test_liveness_flow 就是这样跟着 v2.0 一起退场的）。现在单列，
+# 绿/跳过/红三栏分开。`[SKIP]` 带方括号的写法是 test_facecrop 用的，旧正则
+# 只在行首认 `SKIP`，`[SKIP]` 匹配不上，缺夹具的用例被当绿（P2-2）。
+SKIP_RE = re.compile(r"^\s*\[?\s*SKIP\b\s*\]?[\s:：]*(.*)$", re.M)
+
+# 缺夹具不是"环境不适用"，是打包/部署问题，要单独报、退出码非 0（P0-4）。
+# 匹配跳过原因里的"夹具 / fixture / face_ref / speech_*_16k"等字样。
+MISSING_FIXTURE_RE = re.compile(r"夹具|fixture|face_ref|speech_\w*16k", re.IGNORECASE)
 
 
 def discover(filters: list[str]) -> list[Path]:
@@ -119,13 +125,15 @@ def run_one(path: Path, timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
 
     # 只有"本身通过"的脚本才谈得上跳过；失败的脚本里出现 SKIP 字样不算
     skip_reason = ""
+    missing_fixture = False
     if ok:
         m = SKIP_RE.search(out)
         if m:
             skip_reason = (m.group(1) or "").strip()
+            missing_fixture = bool(MISSING_FIXTURE_RE.search(skip_reason))
 
     return {"name": path.stem, "ok": ok, "timeout": False, "skip": bool(skip_reason),
-            "skip_reason": skip_reason,
+            "skip_reason": skip_reason, "missing_fixture": missing_fixture,
             "note": "" if total is None else f"{ok_n}/{total}",
             "ms": dt, "tail": tail, "code": cp.returncode}
 
@@ -177,7 +185,7 @@ def main() -> int:
         r = run_one(f, timeout_s=args.timeout)
         results.append(r)
         if r["ok"] and r.get("skip"):
-            mark = "SKIP"
+            mark = "FIXT" if r.get("missing_fixture") else "SKIP"
         else:
             mark = "ok  " if r["ok"] else ("TIME" if r.get("timeout") else "FAIL")
         print(f"  [{mark}] {r['name']:<28} {r['note']:<9} {r['ms']:>7.0f}ms", flush=True)
@@ -189,6 +197,8 @@ def main() -> int:
 
     bad = [r for r in results if not r["ok"]]
     skipped = [r for r in results if r["ok"] and r.get("skip")]
+    missing = [r for r in skipped if r.get("missing_fixture")]
+    clean_skipped = [r for r in skipped if not r.get("missing_fixture")]
     known = [r for r in bad if r["name"] in KNOWN_RED]
     real_bad = [r for r in bad if r["name"] not in KNOWN_RED]
     passed = [r for r in results if r["ok"] and not r.get("skip")]
@@ -196,9 +206,12 @@ def main() -> int:
 
     print("\n" + "=" * 62)
     print(f"绿 {len(passed)} / 跳过 {len(skipped)} / 共 {len(results)}"
-          f"（失败 {len(bad)}：已知 {len(known)}，真红 {len(real_bad)}）")
-    for r in skipped:
+          f"（失败 {len(bad)}：已知 {len(known)}，真红 {len(real_bad)}"
+          f"，缺夹具 {len(missing)}）")
+    for r in clean_skipped:
         print(f"  [跳过]   {r['name']} —— {r['skip_reason']}")
+    for r in missing:
+        print(f"  [缺夹具] {r['name']} —— {r['skip_reason']}（打包/环境问题，不算通过）")
     for r in known:
         print(f"  [已知红] {r['name']} —— {KNOWN_RED[r['name']]}")
     for r in real_bad:
@@ -207,7 +220,7 @@ def main() -> int:
               + ("   ← 它卡住了，不是断言失败；单独跑一遍看卡在哪" if r.get("timeout") else ""))
     print(f"  最慢三个： " + "、".join(f"{r['name']} {r['ms'] / 1000:.1f}s" for r in slow))
     print("=" * 62)
-    return 0 if not real_bad else 1
+    return 0 if not real_bad and not missing else 1
 
 
 if __name__ == "__main__":

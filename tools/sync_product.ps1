@@ -168,6 +168,48 @@ foreach ($rel in @('界面\desktop-pet', '界面\ui-shell\dist',
     }
 }
 
+# 模型瘦身（2号 P3-2，2026-12-11）：gend_feat.onnx 1.16GB 以前在包里带两份
+#   程序\models\face\gend_feat.onnx        —— 源码布局（launcher 的 SHENYING_MODELS 指向这）
+#   程序\dist\ShenYingServer\模型资源\... —— build_server 旧落点
+# 现在 build_server 的落点改成 dist\ShenYingServer\models\face\（对齐 generated_scorer
+# 的 exe 旁候选），包里**只留这一份**。下面把另两处删掉，省 2.3GB。
+# 只在"保留的那份确实存在"时才删，避免 build 没跑就 sync 把模型删空。
+$keepFeat = Join-Path $Destination '程序\dist\ShenYingServer\models\face\gend_feat.onnx'
+if (Test-Path $keepFeat) {
+    foreach ($rel in @('程序\models\face\gend_feat.onnx',
+                       '程序\dist\ShenYingServer\模型资源\gend_feat.onnx')) {
+        $dup = Join-Path $Destination $rel
+        if (Test-Path $dup) {
+            $mb = [math]::Round((Get-Item $dup).Length / 1MB, 1)
+            Remove-Item $dup -Force
+            Write-Host ("[收尾] 模型瘦身：已删重复的 {0}（{1} MB）" -f $rel, $mb)
+        }
+    }
+} else {
+    Write-Host "[WARN] 没找到 程序\dist\ShenYingServer\models\face\gend_feat.onnx —— 先跑程序\packaging\build_server.ps1 -WithGeneratedModel，本次不动模型" -ForegroundColor Yellow
+}
+
+# 测试夹具随包（P0-4）：程序\out 被 /XD 排除（运行日志不该进包），但 run_tests 的
+# 三个夹具（face_ref.png / speech_real_16k.wav / speech_fake_16k.wav）在别人机器上
+# 不存在会导致 9 个测试连带红/静默跳。run_tests ROOT=程序、读的是 程序\out，所以
+# 删掉 程序\out 之后单独把三个夹具放回 程序\out；另在 dist\ShenYingServer\out 放一份
+# （服务端目录自包含，2号 指定的位置）。以后加夹具在 $fixtureFiles 里追加即可。
+$fixtureSrc = Join-Path $Source '程序\out'
+$fixtureFiles = @('face_ref.png', 'speech_real_16k.wav', 'speech_fake_16k.wav')
+foreach ($dstRel in @('程序\out', '程序\dist\ShenYingServer\out')) {
+    $dstDir = Join-Path $Destination $dstRel
+    New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
+    foreach ($f in $fixtureFiles) {
+        $src = Join-Path $fixtureSrc $f
+        if (Test-Path $src) {
+            Copy-Item -LiteralPath $src -Destination (Join-Path $dstDir $f) -Force
+        } else {
+            Write-Host "[收尾][WARN] 缺测试夹具 {0}（包内测试会缺夹具）" -f $src -ForegroundColor Yellow
+        }
+    }
+}
+Write-Host "[收尾] 测试夹具已随包（程序\out + 程序\dist\ShenYingServer\out）"
+
 # 文件级的排除项同理：/XF 只跳过，包里的旧副本要显式删掉
 foreach ($rel in @('.gitignore', '_merge.py')) {
     $path = Join-Path $Destination $rel
