@@ -160,7 +160,12 @@ foreach ($rel in @('界面\desktop-pet', '界面\ui-shell\dist',
                    # 2026-12-10 改名：发行包里的旧名字必须清掉，否则新旧两套并存
                    '素材与源码', '前端整合V3', '悬浮球_定版', '鉴真模型2', '_对话与产物',
                    # 2026-12-11：程序 下面那个 _对话与产物 早就空了，发行版不需要
-                   '程序\_对话与产物')) {
+                   '程序\_对话与产物',
+                   # 2026-12-11：与产品无关的空壳/工具配置，发行版不要
+                   '界面\.joycode',
+                   '鉴真模型\RealHuman-Detection-Suite-v2.1\RealHuman-Detection-Suite\h5-realhuman\data',
+                   '鉴真模型\RealHuman-Detection-Suite-v2.1\RealHuman-Detection-Suite\rh-ai-detector\data',
+                   '鉴真模型\RealHuman-Detection-Suite-v2.1\RealHuman-Detection-Suite\rh-ai-detector\voice\tests')) {
     $path = Join-Path $Destination $rel
     if (Test-Path $path) {
         $mb = [math]::Round((Get-ChildItem $path -Recurse -File -Force -ErrorAction SilentlyContinue |
