@@ -96,11 +96,31 @@ def _kind(title: str, exe: str, width: int, height: int) -> str:
 _KIND_RANK = {"meeting": 0, "media": 1, "other": 2}
 
 
+# 会议软件会挂一堆「看得见但没画面」的内部窗：腾讯会议的 XNNWndCls_ / Wemeet_Msg_Window、
+# 1x1 的 GDI+ 崩溃处理器、242x36 的小浮条。它们会被 EnumWindows 认成 visible，
+# 抢在真会议窗前面，WGC 一转 GraphicsCaptureItem 就抛
+# `Failed to convert item to GraphicsCaptureItem`（12-11 现场踩到）。
+JUNK_TITLE_PREFIX = ("xnnwndcls", "wemeet_msg_window", "default ime",
+                     "msctfime", "gdi+ window")
+MIN_ANY_AREA = 320 * 180       # 比这还小的基本是浮条/1x1 探针，采了也没画面
+
+
+def _junk_title(title: str) -> bool:
+    t = (title or "").strip().lower()
+    if not t:
+        return True
+    if t.startswith(JUNK_TITLE_PREFIX):
+        return True
+    return len(t) == 36 and t.count("-") == 4      # GUID 命名的内部窗
+
+
 def list_windows() -> list[dict]:
     from tools.probe_windows import enum_windows
 
     wins = [w for w in enum_windows()
-            if getattr(w, "cls", "") not in SKIP_CLS and (w.title or "").strip()]
+            if getattr(w, "cls", "") not in SKIP_CLS and (w.title or "").strip()
+            and not _junk_title(w.title)
+            and int(w.width) * int(w.height) >= MIN_ANY_AREA]
     rows = [{"hwnd": int(w.hwnd), "title": (w.title or "")[:80], "exe": w.exe,
              "width": int(w.width), "height": int(w.height),
              "kind": _kind(w.title, w.exe, w.width, w.height)} for w in wins]
@@ -268,10 +288,12 @@ class Capture:
         """
         self.stop_tap()
         out = OUT / "tap.jpg"
-        cmd = [_python(), "-m", "tools.frame_tap", "--hwnd", str(hwnd), "--out", str(out)]
+        cmd = [_python(), "-u", "-m", "tools.frame_tap", "--hwnd", str(hwnd), "--out", str(out)]
         env = dict(os.environ)
         env["PYTHONPATH"] = str(SRC) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         env["PYTHONIOENCODING"] = "utf-8"
+        # 不加 -u / PYTHONUNBUFFERED 时 print 会攒着，启动首屏那两条最关键的日志要等 40 秒才落盘
+        env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONUTF8"] = "1"
         env.pop("ELECTRON_RUN_AS_NODE", None)
         try:
@@ -319,7 +341,7 @@ class Capture:
             _log(f"换窗口 hwnd {self.hwnd}→{hwnd}，丢弃上一次的手动框选")
             roi_norm = None
         # 注意：--i-consent 是 ui.py 的参数，app.py（headless）不认；headless 没有界面也不需要弹窗
-        cmd = [_python(), "-m", "client.app", "--headless", "--hwnd", str(hwnd)]
+        cmd = [_python(), "-u", "-m", "client.app", "--headless", "--hwnd", str(hwnd)]
         if roi_norm:
             # 手动框选：归一化坐标（0~1）交给采集端，窗口缩放不会漂。
             cmd += ["--roi", ",".join(f"{float(v):.4f}" for v in roi_norm)]

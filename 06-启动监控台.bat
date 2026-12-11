@@ -11,7 +11,7 @@ if not exist "%~dp0DualGuard.exe" (
 )
 "%~dp0DualGuard.exe" --only shell
 if errorlevel 1 (
-  echo [FAIL] console did not start; run 03 (start the stack) then 05 (see ports).
+  echo [FAIL] console did not start; run 03 to start the stack, then 05 to see ports.
   pause
   exit /b 1
 )

@@ -38,7 +38,7 @@ set "LOGDIR=%SRC%\out"
 rem  先读 secrets.bat：下面生成 backend.bat 时要用 PY_SY 选解释器
 if exist "%~dp0secrets.bat" call "%~dp0secrets.bat"
 rem  默认值用 %USERPROFILE% 而不是写死本机用户名：别人 clone 下来也能双击起来，
-rem  只有 conda 装在非默认位置的人才需要改（或直接在 secrets.bat 里覆盖 PY_RHAI/PY_SY）。
+rem  产品包没有 conda：PY_RHAI / PY_SY 都没定义时，用随包的 运行环境
 if not defined PY_RHAI set "PY_RHAI=%USERPROFILE%\.conda\envs\rhai\python.exe"
 if not defined PY_SY   set "PY_SY=%USERPROFILE%\.conda\envs\shenying\python.exe"
 if not defined SHENYING_TOKEN set "SHENYING_TOKEN=dev-token"
@@ -79,6 +79,9 @@ if /i "%WITH_LIVENESS%"=="1" set /a UPSTREAM_NEED+=1
 if /i "%~1"=="stop"   goto :stop
 if /i "%~1"=="status" goto :status
 
+rem  产品包没有 conda：PY_RHAI / PY_SY 都没定义时，用随包的 运行环境
+if not defined PY_RHAI if exist "%~dp0..\运行环境\python311\python.exe" set "PY_RHAI=%~dp0..\运行环境\python311\python.exe"
+if not defined PY_SY   if exist "%~dp0..\运行环境\python311\python.exe" set "PY_SY=%~dp0..\运行环境\python311\python.exe"
 if not exist "%PY_RHAI%" goto :err_env
 if not exist "%PY_SY%"   goto :err_env
 if not exist "%SUITE%\rh-ai-detector\app.py" goto :err_suite
@@ -163,7 +166,7 @@ if not "%SINGLE_UPSTREAM%"=="1" (
 exit /b 0
 
 :status
-set "PORTS=%PORT_FACE% %PORT_LIVE% %PORT_OURS%"
+set "PORTS=%PORT_FACE% %PORT_LIVE% %PORT_OURS% 8770"
 if not "%PORT_VOICE%"=="%PORT_FACE%" set "PORTS=%PORT_FACE% %PORT_VOICE% %PORT_LIVE% %PORT_OURS%"
 echo.
 echo == 后端档案 %PROFILE_ID%  模式 %SINGLE_UPSTREAM% ==
@@ -179,7 +182,7 @@ echo.
 exit /b 0
 
 :stop
-set "PORTS=%PORT_FACE% %PORT_LIVE% %PORT_OURS%"
+set "PORTS=%PORT_FACE% %PORT_LIVE% %PORT_OURS% 8770"
 if not "%PORT_VOICE%"=="%PORT_FACE%" set "PORTS=%PORT_FACE% %PORT_VOICE% %PORT_LIVE% %PORT_OURS%"
 rem 2026-12-11（2号 报 P1-3）：原来只按端口关，漏了三样 —— 采集控制口 8770、
 rem 桌宠 mic_cue.py、悬浮球 ball_state_host（后两个不占端口，靠 out\*.pid 找），

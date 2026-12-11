@@ -34,3 +34,4 @@ uvicorn==0.56.0
 waitress==3.0.2
 websockets==17.4
 windows-capture==2.0.1
+httpx==0.28.1

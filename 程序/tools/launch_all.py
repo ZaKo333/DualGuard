@@ -911,6 +911,19 @@ def check(c: dict) -> int:
     if port_listening(up):
         key = c.get("SHENYING_RECHECK_KEY") or ""
         good, msg = http_ok(f"http://127.0.0.1:{up}/api/health", {"X-API-Key": key})
+        # 上游 200 只说明"活着"：它把人脸检测降级时会照样回 200（degraded=["front"]），
+        # 以前自检就打 OK，结果"人脸鉴真全挂"也显示全绿（12-11 三方测试踩过）。
+        if good:
+            try:
+                import json as _json
+                _h = _json.loads(msg[msg.index("{"):]) if "{" in msg else {}
+                _d = (_h.get("data") or {}).get("degraded") or []
+                _det = (((_h.get("data") or {}).get("models") or {}).get("front") or {}).get("detector")
+                if _d or (_det and _det != "yunet"):
+                    print(f"上游降级           : WARN degraded={_d or '(无)'} front.detector={_det or '?'}"
+                          f" —— 人脸检测没在用 YuNet，换脸会判不出来")
+            except Exception:
+                pass
         print(f"上游 /api/health   : {'OK' if good else 'FAIL'} {msg}")
         ok = ok and good
     return 0 if ok else 1
