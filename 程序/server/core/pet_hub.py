@@ -47,6 +47,10 @@ class PetHub:
         self._at: float = 0.0
         self._hist: deque[dict] = deque(maxlen=history)
         self._stale_s = stale_s
+        # 2026-12-11：桌宠页「召唤桌宠」发的事件带 act=summon。事件是一条覆盖一条的，
+        # 召唤刚发出去就会被桌宠下一次心跳冲掉，球那边 0.7 秒轮询根本看不见。
+        # 所以这里单独记一个只增不减的计数，state 里一直带着，球按"看到更大的值"才召回。
+        self._summon_seq = 0
         self._listeners: list[Callable[[dict], Any]] = []
 
     # ---- 写入 -------------------------------------------------------
@@ -72,6 +76,8 @@ class PetHub:
         else:
             rec["message_level"] = lvl          # 归一大小写/空白（"DANGER" → "danger"）
         rec["received_at"] = time.time()
+        if str(rec.get("act") or "").strip().lower() == "summon":
+            self._summon_seq += 1
         self._latest = rec
         self._at = rec["received_at"]
         self._hist.append(rec)
@@ -93,6 +99,7 @@ class PetHub:
                     "evidence": {}, "age_s": None, "stale": True, "history": 0}
         age = max(0.0, now - self._at)
         out = dict(self._latest)
+        out["summon_seq"] = self._summon_seq
         out["age_s"] = round(age, 1)
         out["stale"] = age > self._stale_s
         out["history"] = len(self._hist)

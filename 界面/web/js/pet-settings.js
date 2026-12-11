@@ -604,10 +604,14 @@
     });
   }
 
-  function fire(status, message, level, noteId) {
+  function fire(status, message, level, noteId, extra) {
     var note = noteId ? document.getElementById(noteId) : null;
     if (note) note.textContent = '发送中…';
-    req('POST', '/api/pet/event', { status: status, message: message, message_level: level }, true)
+    // 12-11：球被「隐藏悬浮球」藏起来后不再被普通事件顶出来，只有带 act=summon
+    // 的这一条才算"召唤"（服务端把 body 原样存进 state，球那边据此判断）
+    var body = { status: status, message: message, message_level: level };
+    if (extra) for (var k in extra) body[k] = extra[k];
+    req('POST', '/api/pet/event', body, true)
       .then(function (r) {
         if (note) note.textContent = r.ok ? '已送达 · 球会先亮再回落' : '失败：HTTP ' + r.status;
         return loadState();
@@ -703,7 +707,7 @@
       else if (act === 'reset') { S.draft = Object.assign({}, S.settings || DEFAULTS); render(); }
       else if (act === 'refresh') { loadAll(); retryUntilLive(40); }
       else if (act === 'health') { S.healthState = 'loading'; render(); loadHealth().then(render); }
-      else if (act === 'show') fire('idle', '我在', 'info', 'petActNote');
+      else if (act === 'show') fire('idle', '我在', 'info', 'petActNote', { act: 'summon' });
       else if (act === 'speak') fire('educate', '这段声音是合成的，先别转账', 'warn', 'petActNote');
       else if (act === 'grant') grant();
       else if (act === 'revoke') revoke();

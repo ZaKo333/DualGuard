@@ -705,11 +705,16 @@ class BlankWatch(threading.Thread):
     连续救不回来只打一次警告，别每 20 秒刷屏。
     """
 
-    def __init__(self, hwnd_getter, heal, rebuild, interval: float = BALL_HEAL_S):
+    def __init__(self, hwnd_getter, heal, rebuild, interval: float = BALL_HEAL_S,
+                 is_hidden=None):
         super().__init__(daemon=True)
         self.hwnd_getter = hwnd_getter
         self.heal = heal
         self.rebuild = rebuild
+        # 2026-12-11：用户点「隐藏悬浮球」后球过几秒又蹦出来，就是这里救回来的——
+        # 隐藏之后那块屏幕抓到的只是桌面壁纸（std 常常 <10），被判成"球白了"，
+        # 于是 ShowWindow 又把它显示出来。隐藏状态必须让自愈彻底闭嘴。
+        self.is_hidden = is_hidden
         self.interval = interval
         self.stop_flag = threading.Event()
         self.warned = False
@@ -726,6 +731,10 @@ class BlankWatch(threading.Thread):
             if self.stop_flag.is_set():
                 return
             try:
+                if self.is_hidden and self.is_hidden():
+                    self.warned = False
+                    self.grab_fails = 0
+                    continue
                 hwnd = int(self.hwnd_getter() or 0)
                 if not hwnd:
                     continue
@@ -872,7 +881,9 @@ def main(argv: list[str] | None = None) -> int:
             # 只能靠外部事件召回。记下位置与标记，等下一次事件或召唤把它捞回来。
             ui["pos"] = load_pos() or ball.center()
             ui["hidden"] = True
+            ui["hidden_at"] = time.monotonic()
             ball.hide()
+            print("[ball] 已隐藏（只有监控台「召唤桌宠」能把它叫回来；Ctrl+Alt+D 只负责打开监控台）", flush=True)
         elif aid == "toggle":
             # 本项目的"监测"由后端与会议检测决定，球侧只做视觉开关，避免与后端打架
             ball.set_monitoring(not ball.monitoring)
@@ -1197,7 +1208,17 @@ def main(argv: list[str] | None = None) -> int:
         summon = False
         if rx and rx != ui["last_rx"]:
             ui["last_rx"] = rx
-            summon = bool(ui["hidden"])
+            # 2026-12-11：用户点「隐藏悬浮球」之后 1 秒内被自动顶回来 —— 因为这里
+            # 原本是「隐藏时只要有新事件就召回」，而桌宠有 10 秒心跳 + 每次状态变化
+            # 都会推事件，等于藏不住。改成只有显式召唤才召回：桌宠页「召唤桌宠」按钮
+            # 发的 event 带 act=summon（服务端把 body 原样存进 state）。
+            st0 = state or {}
+            seq = int(st0.get("summon_seq") or 0)
+            if seq > int(ui.get("summon_seen") or 0):
+                ui["summon_seen"] = seq
+                summon = bool(ui["hidden"])
+            elif str(st0.get("act") or "").strip().lower() == "summon":
+                summon = bool(ui["hidden"])
         with pending_lock:
             pending.append((monitoring, risk, message, summon))
         _auto_react(ball, state)
@@ -1210,6 +1231,9 @@ def main(argv: list[str] | None = None) -> int:
     poller.start()
 
     def _heal(hwnd: int) -> None:
+        if ui.get("hidden"):
+            # 用户藏起来的球不救：救=重新显示，等于跟用户对着干
+            return
         u = layered.user32
         u.ShowWindow(hwnd, 1)                                  # SW_SHOWNORMAL
         u.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)  # TOPMOST|NOSIZE|NOSIZE2
@@ -1231,7 +1255,8 @@ def main(argv: list[str] | None = None) -> int:
             return
         layered.user32.PostMessageW(ball.ball.hwnd, WM_APP_REBUILD, 0, 0)
 
-    healer = BlankWatch(lambda: getattr(ball.ball, "hwnd", 0), _heal, _rebuild_ball)
+    healer = BlankWatch(lambda: getattr(ball.ball, "hwnd", 0), _heal, _rebuild_ball,
+                        is_hidden=lambda: bool(ui.get("hidden")))
     healer.start()
 
     print(f"[ball] 已启动：api={args.api}  ball_dir={ball_dir}")
