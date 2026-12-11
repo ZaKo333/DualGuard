@@ -2389,13 +2389,24 @@ function renderAudio(frame) {
       const ev = sub.evidence && typeof sub.evidence === 'object' ? sub.evidence : null;
       if (ev) {
         const st = String(ev.state || 'unknown');
-        const label = { vocoder_strong: '声码器痕迹强', vocoder_like: '有合成痕迹', clean_human: '像正常录音', unknown: '不可判' }[st] || st;
+        // 2号 2026-12-11 P2-1：静音 / 白噪声会被 classify() 判成 vocoder_like，
+        // 页面就会给一个「有合成痕迹」的结论——那是错的。音量低到这个程度时
+        // 只配说「声音太小，不予判断」。
+        // 判据优先用后端给的 ev.low_level（电平门落地后以它为准），
+        // 没有就退回本地电平：-60 dBFS 以下基本等于没声音。
+        const lvl = isNum(a.level_dbfs) ? Number(a.level_dbfs) : null;
+        const tooQuiet = ev.low_level === true || (lvl !== null && lvl < -60);
+        const label = tooQuiet
+          ? '声音太小，不予判断'
+          : ({ vocoder_strong: '声码器痕迹强', vocoder_like: '有合成痕迹', clean_human: '像正常录音', unknown: '不可判' }[st] || st);
         const f = ev.features || {};
-        const flat = isNum(f.flatness) ? ` · flat ${Number(f.flatness).toFixed(2)}` : '';
+        const flat = isNum(f.flatness) && !tooQuiet ? ` · flat ${Number(f.flatness).toFixed(2)}` : '';
         ar.append(badge(
           `音证 · ${label}${flat}`,
-          st === 'vocoder_strong' ? 'badge-danger' : st === 'vocoder_like' ? 'badge-warning' : 'badge-neutral',
-          (ev.reasons || []).join('；') || '音频证据轴',
+          tooQuiet ? 'badge-neutral' : st === 'vocoder_strong' ? 'badge-danger' : st === 'vocoder_like' ? 'badge-warning' : 'badge-neutral',
+          tooQuiet
+            ? `电平 ${lvl !== null ? lvl.toFixed(1) + ' dBFS' : '过低'}：低于判据下限，这一段的音色证据不参与判断（不是「像合成」）`
+            : ((ev.reasons || []).join('；') || '音频证据轴'),
         ));
       }
     }

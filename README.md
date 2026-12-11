@@ -94,13 +94,13 @@ REST 端点：`GET /healthz`（免鉴权）、`GET /api/sessions`、`GET /api/mo
 | 项 | 值 |
 |---|---|
 | 融合权重 | 人脸 0.7 : 音频 0.3 |
-| 告警门槛 | `enter_p` 0.70 / `exit_p` 0.50（服务端下发，界面不写死） |
+| 告警门槛 | `enter_p` 0.65 / `exit_p` 0.50（服务端下发，界面不写死） |
 | 音频轴 | `audio_ai_threshold` 1.01，等于关闭（tropa 会议域对真人给 0.90–0.99，不可用） |
 | 人脸档位 | `<90px` 不判 / `90–129px` 参考（不参与告警）/ `130–159px` small / `≥160px` ok |
-| 生成人脸轴 | 阈值 4.6（200–300px）/ 0.0（≥300px），只加不删、不进融合 |
+| 生成人脸轴 | 阈值 ≥ +4.30（200–300px）/ 0.0（≥300px），只加不删、不进融合 |
 | 尖峰抑制 | `p≥0.75` 且 30 秒内有真人结论且涨幅 ≥0.25 时本轮不投票 |
 | 静止判定 | 画面静止 ≥3 秒判「非实时」，压过分数 |
-| 复核节奏 | 视觉 8s / 音频 12s，批量异步 |
+| 复核节奏 | 视觉 6.0s / 音频 12.0s，批量异步 |
 | 首警延迟 | 18.58s（换脸，facecrop 修复后实测） |
 
 生成人脸轴 `state` 三值：`suspected` / `clear` / `not_supported`。该轴独立于换脸检测，换脸片恒为 `clear`（换脸不改「生成」特征）。
@@ -119,14 +119,30 @@ REST 端点：`GET /healthz`（免鉴权）、`GET /api/sessions`、`GET /api/mo
 
 | 指标 | 值 |
 |---|---|
-| 客户端采集 | 4fps（实测 7.66fps） |
+| 客户端采集 | 12fps（`capture.fps`；实测换脸片 10–11fps） |
 | 单帧编码 | ~14ms |
 | 人脸检测 | YuNet 6–7ms/帧 |
-| 视觉复核 | 8 帧/轮，p50 3.6–4.3s，timeout 8s |
+| 视觉复核 | 2 帧/轮（`window_frames`），p50 3.6–4.3s，timeout 12s |
 | 音频窗口 | 4.04s |
 
-调节项：`UPSTREAM_THREADS`（上游推理线程，默认 4）、`recheck.interval_s`（视觉复核间隔，默认 8）、`audio_recheck.interval_s`（默认 12）、`capture.detect_every`（ROI 检测抽帧，默认 3）。
+调节项：`UPSTREAM_THREADS`（上游推理线程，默认 4）、`recheck.interval_s`（视觉复核间隔，默认 6.0）、`audio_recheck.interval_s`（默认 12）、`capture.detect_every`（ROI 检测抽帧，默认 3）。
 
+## 常见问题
+
+**改了 `界面\web` 里的 css/js，壳里看不到变化。**
+页面是 `loadFile()` 载入的，Electron 会把它们缓存在 userData 里。构建脚本 `_qa\build-monitor-live.mjs` 会给 `index.html` 里所有本地资源打同一个版本戳（`?v=YYYYMMDD-HHmm`），`route-settings.js` 动态注入 `monitor-live.js` 时读同一个值。**改完跑一次构建**，然后重启壳（Ctrl+R 不够，`clearCache()` 只在 `app.whenReady()` 时执行一次）。
+
+**启动壳时报 `TypeError: Cannot read properties of undefined (reading 'commandLine')`。**
+这台机器的环境变量里带着 `ELECTRON_RUN_AS_NODE=1`（很多 Node 工具链会设），Electron 会把自己当成 node 跑，`app.commandLine` 就不存在了。启动前清掉：
+
+```powershell
+Remove-Item Env:ELECTRON_RUN_AS_NODE
+```
+
+`08-启动监控台.bat` 与 `程序\tools\start_shell.ps1` 已经帮你清了，手敲 `electron.exe .` 才会踩到。
+
+**页面显示「未接入 / Failed to fetch」，但服务端明明在跑。**
+三种常见原因：①服务端 :8000 还没起（冷启动约 8–10 秒，首屏那一枪必然被拒，页面每 2 秒自动重试最多 30 次）；②「连接设置」里存着带 query 的旧地址（`http://127.0.0.1:8000/?bg=desktop` 这种），新版 `route-settings.js` 启动时会洗掉 `?`/`#` 并回写，仍然不对就点「重新连接」；③页面是 `file://` 打开的，跨域由壳的 `webSecurity:false` 放行，直接用浏览器打开 `index.html` 会被 CORS 拦住。
 ## 已知限制
 
 - 阈值基于单人脸/单段音频的工程标定，未做跨数据集 EER 寻优。

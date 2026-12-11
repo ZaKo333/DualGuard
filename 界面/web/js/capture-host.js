@@ -19,6 +19,8 @@
 
   var mounted = false;
   var sel = null, dot = null, txt = null, timer = null;
+// 服务端最近一次 /capture/start 实际抓的是谁（picked:{hwnd,title,kind}）
+var lastPicked = null;
 
   function el(id) { return document.getElementById(id); }
 
@@ -58,8 +60,11 @@
       if (!hwnd) { setState(false, '先选一个窗口', '#d14343'); return; }
       txt.textContent = '正在启动采集…';
       call('/capture/start', { hwnd: hwnd }).then(function (d) {
-        if (d.ok) poll();
-        else setState(false, '启动失败：' + (d.error || d.hint || '未知'), '#d14343');
+        if (d.ok) {
+          // 服务端现在会回 picked:{hwnd,title,kind}。页面选的和它抓的不一致时，
+          // 说明有人抢先改了目标（自动联动/另一个页面），这时候必须说出来。
+          lastPicked = d.picked || null;          poll();
+        } else setState(false, '启动失败：' + (d.error || d.hint || '未知'), '#d14343');
       }).catch(function (e) { setState(false, '连不上 8770：' + e.message, '#d14343'); });
     });
 
@@ -84,6 +89,17 @@
     window.__capLabel = label || '';
     if (!dot || !txt) return;
     dot.style.background = color;
+    // 采集中：状态行本来就有「采集中 · <title>」，所以只在**和下拉选择不一致**时
+    // 补一句 —— 多半是自动联动或另一个页面抢先改了目标，这种"看着抓 A、其实抓 B"
+    // 最容易看错，必须用琥珀色点出来；一致就一个字都不多加。
+    if (running && lastPicked && lastPicked.title) {
+      var mine = parseInt(sel && sel.value, 10);
+      if (Number(lastPicked.hwnd) !== mine) {
+        txt.style.color = '#b7791f';
+        txt.textContent = label + ' · 服务端抓的是「' + lastPicked.title + '」，和你选的不一样';
+        return;
+      }
+    }
     // 没在采的时候补一句「默认抓谁」：没有会议窗口时默认会落到播放器上，
     // 不写出来，演示时会以为在抓会议。
     var g = pickedGroup();
