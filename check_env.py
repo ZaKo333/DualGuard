@@ -23,7 +23,31 @@ import sys
 from pathlib import Path
 
 WORKSPACE = Path(__file__).resolve().parent
-SUITE_DIRS = ("鉴真模型", "鉴真模型")
+def _suite_dirs() -> tuple[str, ...]:
+    """上游套件目录名。
+
+    2026-12-11（2号 报 P3-1）：原来是 `("鉴真模型", "鉴真模型")` 两个同名项，
+    等于只查一个目录、体检表里还会把同一套打印两遍。这里保留默认名，再把根目录
+    下**看起来像套件**的目录（名字含「鉴真」或「模型」、且真能找到权重）补进来，
+    解压成带版本后缀的目录时也能认。
+    """
+    names = ["鉴真模型"]
+    try:
+        children = sorted(p for p in WORKSPACE.iterdir() if p.is_dir())
+    except OSError:
+        return tuple(names)
+    for child in children:
+        if child.name in names or not ("鉴真" in child.name or "模型" in child.name):
+            continue
+        has_gend = next(iter(child.rglob("gend.onnx")), None) is not None
+        has_voice = next((p for p in child.rglob("model.onnx")
+                          if "voice" in str(p).lower()), None) is not None
+        if has_gend or has_voice:
+            names.append(child.name)
+    return tuple(names)
+
+
+SUITE_DIRS = _suite_dirs()
 RESULTS: list[dict] = []
 
 

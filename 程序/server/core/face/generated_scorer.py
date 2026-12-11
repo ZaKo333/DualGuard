@@ -20,36 +20,67 @@ from __future__ import annotations
 
 import os
 import pathlib
+import sys
 
 import cv2
 import numpy as np
 
 #: `程序\server\core\face\generated_scorer.py` → 仓库根
 WS = pathlib.Path(__file__).resolve().parents[4]
+_SELF = pathlib.Path(__file__).resolve()
+#: `程序\`（源码模式就是它；冻结版这里在 _MEIPASS 里，只当"包内兜底"看）
+_PROG = _SELF.parents[3]
 _OLD_FEAT = WS / "模型资源" / "gend_feat.onnx"
 #: 判定头由 `程序\tools\fit_head.py` 产出（13 KB，可入库）
 _OLD_HEAD = WS / "鉴真基线测试" / "结果" / "验收" / "face_gen_head.npz"
 
 
-def _resolve(name: str, old: pathlib.Path) -> pathlib.Path:
-    """模型文件路径：优先 `$SHENYING_MODELS\\face\\<name>`，其次历史位置。
+def _candidates(name: str, old: pathlib.Path) -> list[pathlib.Path]:
+    """模型候选路径，越"包内"越靠前。
 
-    为 48 号文档的"方案 B"（模型外置到 `models\\`）准备：launcher 用环境变量
-    把 `models\\` 指过去，进程照常启动。
-    两个位置都没有文件时返回候选路径本身——调用方按"文件不存在"报错，
-    **不在这里静默降级**（降级会让演示时以为"能用"，实际是"仅供参考"）。
+    2026-12-11（2号 报 P1-1）：原来只有"环境变量 / 仓库历史位置"两条。现实里有
+    三种布局：源码模式（`程序\models\face`）、launcher 拉起（环境变量指到
+    `程序\models`）、以及**双击 exe 直接起**（既没有环境变量、ROOT 也不是仓库根，
+    于是报 `generated_available:false / 缺特征模型`）。三种都列出来，顺序就是
+    "越靠包内的越优先"，最后才是开发机兜底。
+    """
+    cands: list[pathlib.Path] = []
+    root = (os.environ.get("SHENYING_MODELS") or "").strip()
+    if root:
+        cands.append(pathlib.Path(root) / "face" / name)
+    # 源码 / 包内布局（`prepare_models_dir.py` 拷到这里）
+    cands.append(_PROG / "models" / "face" / name)
+    if getattr(sys, "frozen", False):
+        exe_dir = pathlib.Path(sys.executable).resolve().parent
+        cands.append(exe_dir / "models" / "face" / name)
+        cands.append(exe_dir / "模型资源" / name)
+    cands.append(old)  # 仓库历史位置（开发机兜底）
+    out: list[pathlib.Path] = []
+    seen: set[str] = set()
+    for c in cands:
+        key = str(c).lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(c)
+    return out
+
+
+def _resolve(name: str, old: pathlib.Path) -> pathlib.Path:
+    """取第一个真实存在的候选；都不存在时返回"最该在这儿"的那一个。
+
+    `SHENYING_MODELS_STRICT=1` 时只认环境变量给的位置（打包验收用：包里少了模型
+    就必须红，不许悄悄用仓库那份）。找不到文件时**不在这里静默降级** —— 调用方
+    按"文件不存在"报错，免得演示时以为"能用"、实际是"仅供参考"。
     """
     root = (os.environ.get("SHENYING_MODELS") or "").strip()
-    if not root:
-        return old
-    cand = pathlib.Path(root) / "face" / name
-    if cand.is_file():
-        return cand
-    # 打包验收时打开：`SHENYING_MODELS_STRICT=1` 就绝不回退，
-    # 免得"包里少了模型、却悄悄用了仓库里的那份"这种假绿。
-    if (os.environ.get("SHENYING_MODELS_STRICT") or "").strip() not in ("", "0", "false"):
-        return cand
-    return old if old.is_file() else cand
+    strict = (os.environ.get("SHENYING_MODELS_STRICT") or "").strip() not in ("", "0", "false")
+    cands = _candidates(name, old)
+    if strict and root:
+        return cands[0]
+    for c in cands:
+        if c.is_file():
+            return c
+    return cands[0]
 
 
 FEAT_ONNX = _resolve("gend_feat.onnx", _OLD_FEAT)

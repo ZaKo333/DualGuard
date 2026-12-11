@@ -181,7 +181,24 @@ exit /b 0
 :stop
 set "PORTS=%PORT_FACE% %PORT_LIVE% %PORT_OURS%"
 if not "%PORT_VOICE%"=="%PORT_FACE%" set "PORTS=%PORT_FACE% %PORT_VOICE% %PORT_LIVE% %PORT_OURS%"
+rem 2026-12-11（2号 报 P1-3）：原来只按端口关，漏了三样 —— 采集控制口 8770、
+rem 桌宠 mic_cue.py、悬浮球 ball_state_host（后两个不占端口，靠 out\*.pid 找），
+rem 而且 capture_host 拉起的子采集进程会变孤儿。完整停法在 tools\stop_all.py 里
+rem （桌宠→球→采集口→服务端→上游，pid 文件 + 端口双保险），这里优先调它；
+rem 只有 python 找不到时才退回按端口关。
+set "PYSTOP="
+if exist "%PY_SY%" set "PYSTOP=%PY_SY%"
+if not defined PYSTOP if exist "%PY%" set "PYSTOP=%PY%"
+if not defined PYSTOP set "PYSTOP=python"
+if exist "%~dp0tools\stop_all.py" (
+  "%PYSTOP%" "%~dp0tools\stop_all.py" %2 %3 %4 %5
+  goto :stop_ports
+)
 echo == 按端口关停 ==
+:stop_ports
+rem --keep-upstream 时端口兜底只留「服务端 + 采集口」：上游 20091 要保留，
+rem 其余（20090/20092）也不该被顺手杀掉。
+if "%~2"=="--keep-upstream" (set "PORTS=%PORT_OURS% 8770") else (set "PORTS=%PORTS% 8770")
 for %%P in (%PORTS%) do (
   for /f "tokens=5" %%B in ('netstat -ano ^| findstr /c:":%%P " ^| findstr /c:"LISTENING"') do (
     echo    kill port %%P pid=%%B

@@ -821,7 +821,7 @@ def check(c: dict) -> int:
                        ("ASR tokens", r"sensevoice\tokens.txt"),
                        ("VAD silero", r"vad\silero_vad.onnx")):
         p = asr_dir / rel
-        size = f"{p.stat().st_size / 1024 / 1024:.1f}MB" if p.exists() else "--"
+        size = size_str(p.stat().st_size) if p.exists() else "--"
         if p.exists():
             print(f"{label:19s} : 有 {size}")
         else:
@@ -849,7 +849,7 @@ def check(c: dict) -> int:
     ]
     for label, p, why in models:
         if p.exists():
-            print(f"{label:19s} : 有 {p.stat().st_size / 1024 / 1024:.0f}MB")
+            print(f"{label:19s} : 有 {size_str(p.stat().st_size)}")
         else:
             print(f"{label:19s} : 缺 → {why}  ({p})")
             ok = False
@@ -926,7 +926,35 @@ def _console_guard(attach: bool = False) -> None:
         sys.stderr = tee
 
 
-def main() -> int:
+def size_str(n: int) -> str:
+    """文件大小显示：小于 1MB 用 KB（一位小数），否则 MB。
+
+    2026-12-11（2号 报 P3-3）：原来固定 `.0f}MB`，227KB 的 `models\yunet.onnx`
+    在体检里显示成「有 0MB」，看起来像文件坏了。
+    """
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f}KB"
+    return f"{n / 1024 / 1024:.1f}MB"
+
+
+def _keep_children(args) -> bool:
+    """启动器退出时要不要把已起的子进程留着（2号 2026-12-11 P1-2）。
+
+    单独抽成函数是为了能测：这段以前写在 `finally:` 里，只能靠"起一遍服务再看
+    进程还在不在"来验证，代价太高，于是漏了整整两个月的 `--no-shell`。
+
+    三种情况都该留：
+      · `--keep`          —— 明说要留；
+      · `--no-shell`      —— 本意是"只起进程，别开客户端窗口"，不是"起完就关"；
+      · `--only X`        —— 只起一个就走，那个进程得活着，否则这条命令毫无意义。
+    其余（默认起法、壳退出后自动收尾）才杀。
+    """
+    return bool(getattr(args, "keep", False)
+                or getattr(args, "no_shell", False)
+                or getattr(args, "only", None) is not None)
+
+
+def main(argv: list[str] | None = None) -> int:
     _console_guard(attach=any(a in ('--check', '--help', '-h', '--dry-run', '--version')
                               for a in sys.argv[1:]))
     # 被重定向到文件时（4号 录屏、演示排障都这么跑）print 默认块缓冲，
@@ -1068,7 +1096,14 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\n[中断] 收尾中…")
     finally:
-        if not args.keep:
+        # 2026-12-11（2号 报 P1-2）：`--no-shell` 原来跑到这里会把刚起的服务端 /
+        # 上游 / 桌宠 / 球**全部 terminate** —— 它的本意是"只起进程，别开客户端窗口"，
+        # 不是"起完就关"。`--only X` 同理（起一个就走，进程得留下）。
+        keep = _keep_children(args)
+        if keep and started:
+            pids = ",".join(str(p.pid) for p in started if p.poll() is None)
+            print(f"[keep] 已起的进程继续运行：pid={pids}")
+        elif not args.keep:
             for p in started:
                 if p.poll() is None:
                     print(f"[stop] pid={p.pid}")
