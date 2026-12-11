@@ -584,8 +584,7 @@ def _existing_shell_pid() -> int | None:
             if not _proc_image(int(pid.value)).lower().endswith("electron.exe"):
                 return True
             found.append(int(pid.value))
-            return False
-            return True
+            return False        # 找到第一个就停；多余的那个 return 2026-12-11 已删（不可达）
 
         user32.EnumWindows(_cb, 0)
         return found[0] if found else None
