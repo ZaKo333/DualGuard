@@ -65,6 +65,11 @@ def main() -> int:
                                                 "200:4.3,300:0.0"))
     args = ap.parse_args()
 
+    if not Path(args.csv).exists():
+        print(f"[SKIP] 素材清单不在本机：{args.csv}")
+        print("       它属于开发树的 鉴真基线测试\\结果\\验收\\，产品包里没有；要跑请用 --csv 指定。")
+        return 2
+
     bands = _parse_thr_bands(args.bands)
     generated_head.autoload("enforce")
     det = FaceDet(score_thr=0.6)

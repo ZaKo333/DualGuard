@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import re
 import subprocess
 import time
@@ -20,7 +21,7 @@ import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-PY = r"C:\Users\ZAKO3333\.conda\envs\shenying\python.exe"
+PY = sys.executable          # 12-11：不再写死开发机 conda 路径
 EXE = ROOT / "dist" / "ShenYingGuard" / "ShenYingGuard.exe"
 LOG = ROOT / "out" / "svc_ours.log"
 MODELS = ROOT.parent / "模型资源"
@@ -99,12 +100,16 @@ def run_case(name: str, img: Path) -> dict:
 
 
 def main() -> int:
+    if not EXE.exists():
+        print("[SKIP] 本脚本驱动的是已退役的 PySide6 客户端，产品包里没有它。")
+        print("       现在的采集链路请用 smoke_local.py（走 :8770）。")
+        return 2
     print("T2 演示素材链路验证（真机）")
     print("=" * 78)
     results = []
     for name, img, exp_score, exp_thr, exp_state in CASES:
         if not img.exists():
-            print(f"[FAIL] 找不到 {img}")
+            print(f"[SKIP] 素材不在本机：{img}")
             return 1
         kill_clients()
         time.sleep(2)

@@ -940,11 +940,30 @@ def _console_guard(attach: bool = False) -> None:
     """
     import ctypes
     console = None
+    # 1) 被 bat/cmd 直接跑：挂父控制台（只在 --check 这类要看输出时做）
     try:
         if attach and ctypes.windll.kernel32.AttachConsole(0xFFFFFFFF):  # ATTACH_PARENT_PROCESS
             console = open("CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1)
     except Exception:  # noqa: BLE001
         console = None
+    # 2) 被重定向：`cmd /c "DualGuard.exe --check > check.log"` 时 GUI 版没有控制台，
+    #    Python 的 sys.stdout 是 None，但命令行给的 stdout 句柄其实一直在。
+    #    这里把它接回来（三方测试 P1-7：不然任何 CI/管道都拿不到输出）。
+    if console is None:
+        try:
+            k32 = ctypes.windll.kernel32
+            STD_OUTPUT_HANDLE = -11
+            h = k32.GetStdHandle(STD_OUTPUT_HANDLE)
+            invalid = h in (0, -1) or h == ctypes.c_void_p(-1).value
+            if not invalid:
+                ftype = k32.GetFileType(h)
+                if ftype in (1, 3):          # FILE_TYPE_DISK / FILE_TYPE_PIPE
+                    import msvcrt
+                    fd = msvcrt.open_osfhandle(int(h), 0)
+                    console = open(fd, "w", encoding="utf-8", errors="replace",
+                                   buffering=1, closefd=False)
+        except Exception:  # noqa: BLE001
+            console = None
     log = None
     try:
         # 注意：_console_guard() 在 main() 之前跑，此时 ROOT/SRC 还没算出来（旧版用 ROOT
@@ -957,6 +976,15 @@ def _console_guard(attach: bool = False) -> None:
         if not (base / "程序").exists():
             f = base / "out" / "launcher_console.log"
         f.parent.mkdir(parents=True, exist_ok=True)
+        # 轮转：三方测试 P2-4 —— 原来只追加，跑久了会无限长。
+        try:
+            if f.exists() and f.stat().st_size > 2 * 1024 * 1024:
+                old = f.with_suffix(".log.1")
+                if old.exists():
+                    old.unlink()
+                f.rename(old)
+        except OSError:
+            pass
         log = open(f, "a", encoding="utf-8", errors="replace", buffering=1)
     except Exception:  # noqa: BLE001
         log = None
@@ -1051,6 +1079,29 @@ def main(argv: list[str] | None = None) -> int:
 
     ours = int(c.get("PORT_OURS") or 8000)
     base = f"http://127.0.0.1:{ours}/?bg=desktop"
+
+    # 三方测试 P1-8：整套已经在跑时再双击，原来悄无声息地退出，用户以为点了没反应。
+    # 这里明确说一句，并把已有的客户端窗口提到前台（壳自己是单实例，会自己聚焦）。
+    try:
+        # 判"已经在跑"看的是 上游 + 服务端 + 采集口(:8770)。
+        # 别用 PORT_LIVE —— 那是 h5 活体口(20090)，正常启动根本不起，会导致这条捷径永不命中，
+        # 于是第二个启动器照常起一遍、退出时还把第一个实例的服务全停了（12-11 实测）。
+        _up = [int(c.get(k) or d) for k, d in
+               (("PORT_FACE", 20091), ("PORT_OURS", 8000), ("CAPTURE", 8770))]
+        if all(port_listening(p) for p in _up):
+            print("=" * 78)
+            print("DualGuard 已经在运行了（:{} 都在 LISTEN），这一份不再重复启动。".format(
+                " / :".join(str(p) for p in _up)))
+            print("        要重启就点 04-停止服务.bat，或者关掉客户端窗口让它自己退干净。")
+            print("=" * 78)
+            if not args.no_shell and not args.no_client and args.only is None:
+                try:
+                    start_shell(c, base, hold=True)      # 壳是单实例：会把已有窗口提到前台
+                except Exception:  # noqa: BLE001
+                    pass
+            return 0
+    except Exception:  # noqa: BLE001
+        pass
     api_base = f"http://127.0.0.1:{ours}"
     started: list[subprocess.Popen] = []
 

@@ -258,7 +258,7 @@ def main() -> int:
     args = ap.parse_args()
 
     if not EXE.exists():
-        print(f"[FAIL] 找不到客户端 {EXE}")
+        print("[SKIP] 旧客户端（dist\\ShenYingGuard）已退役，产品包里没有它；界面是 Electron 壳，链路自检请跑 demo_ready.py / smoke_local.py")
         return 2
     rows = picked_rows()
     if args.only:

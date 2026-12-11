@@ -254,6 +254,15 @@ def build_services(args: argparse.Namespace) -> tuple[list[Svc], dict[str, str]]
             "svc_genD.log",
         ))
 
+    # 采集控制口 :8770 —— 页面「开始采集」靠它。原来 03-启动服务 只起上游+服务端，
+    # 用户按 README 走「03 然后用浏览器看页面」，点开始采集必然 404（12-11 现场）。
+    port_cap = int(backend.get("PORT_CAPTURE", "8770"))
+    if not port_open(port_cap):
+        svcs.append(Svc(
+            "采集控制口（:8770）", "cap", ROOT, [py_sy, str(ROOT / "tools" / "capture_host.py")],
+            {**common}, "capture_host.log",
+        ))
+
     if args.with_liveness and not port_open(port_live) and (suite / "h5-realhuman" / "app.py").exists():
         svcs.append(Svc(
             "活体 h5-realhuman", "live", suite / "h5-realhuman", [py_rhai, "app.py"],
@@ -374,7 +383,10 @@ def main() -> int:
     enable_ansi()
     set_console_title()
     if not acquire_lock():
-        return 0
+        # 这里以前直接 return 0：用户双击 03 看到窗口一闪就没了，什么提示都没留下
+        say("本窗口不启动任何服务。若确认没有别的服务窗口在跑，删掉 程序\\out\\.svc_host.pid 再试，", "warn")
+        say("或者先跑 04-停止服务.bat 清干净。", "warn")
+        return 2
     svcs, cfg = build_services(args)
     say(f"后端档案 {cfg['profile']} · 上游 {cfg['port_face']} · 服务端 {cfg['port_ours']}"
         + (f" · 活体 {cfg['port_live']}" if args.with_liveness else ""), "host")

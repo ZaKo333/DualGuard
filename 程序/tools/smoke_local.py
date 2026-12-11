@@ -3,12 +3,13 @@
 
 不测准确率（那是 baseline_run 的事），只测**流程**：
 
-  服务起来了吗 → 上游可用吗 → 客户端连上了吗 → 帧在传吗
-  → 复核出结论了吗 → 频域/眨眼这些证据字段在吗
+  服务起来了吗 → 上游可用吗 → 采集出帧了吗 → 复核出结论了吗 → 证据字段在吗
 
-为什么要有它：这套东西有 3 个进程、2 套端口、1 个 exe、若干配置档案，
-"跑通了"这三个字每次都要人工点一遍太贵，而且很容易漏掉某一环
-（比如服务端没重启、档案切了但端口还是旧的）。这个脚本把那些检查写死。
+为什么要有它：这套东西有 3 个进程、3 套端口、1 个壳、若干配置档案，
+"跑通了"这三个字每次都要人工点一遍太贵，而且很容易漏掉某一环。
+
+12-11 改：客户端早就是 Electron 壳了，采集走 `程序\\tools\\capture_host.py`（:8770），
+本脚本不再去找已退役的 `dist\\ShenYingGuard\\ShenYingGuard.exe`（三方测试 P1-6）。
 
 用法：
   python tools\\smoke_local.py                 # 标准冒烟（用合成靶子窗当采集源）
@@ -35,9 +36,7 @@ if str(ROOT) not in sys.path:
 
 OUT = ROOT / "out"
 LOG_OURS = OUT / "svc_ours.log"
-LOG_UP = OUT / "svc_genD.log"
-CLIENT_LOG = Path.home() / "AppData" / "Local" / "ShenYingGuard" / "client.log"
-EXE = ROOT / "dist" / "ShenYingGuard" / "ShenYingGuard.exe"
+CAPTURE_URL = "http://127.0.0.1:8770"
 
 results: list[tuple[bool, str, str]] = []
 
@@ -62,6 +61,18 @@ def http_json(path: str, token: str, timeout: float = 5.0) -> dict | None:
     req = urllib.request.Request(f"http://127.0.0.1:8000{path}")
     req.add_header("Authorization", f"Bearer {token}")
     req.add_header("X-API-Key", token)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError):
+        return None
+
+
+def cap_json(path: str, body: dict | None = None, timeout: float = 10.0) -> dict | None:
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(CAPTURE_URL + path, data=data)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
@@ -96,8 +107,8 @@ def ensure_services(py: str) -> bool:
 
 
 def ensure_target(title: str) -> str:
-    """保证有一个可抓的采集源；返回实际用的 --title 关键词。"""
-    if not title.startswith("SY-SMOKE"):
+    """保证有一个可抓的采集源；返回实际用的标题关键词。"""
+    if not title.upper().startswith("SY-SMOKE"):
         return title
     py = sys.executable
     subprocess.Popen([py, str(ROOT / "tools" / "make_face_window.py"),
@@ -113,6 +124,30 @@ def tail(path: Path, n: int = 400) -> str:
         return ""
     with path.open("r", encoding="utf-8", errors="replace") as f:
         return "".join(f.readlines()[-n:])
+
+
+def pick_window(title: str) -> dict | None:
+    """按标题关键词挑一个窗口；挑不到就退成 meeting → 第一个。"""
+    data = cap_json("/capture/windows") or {}
+    wins = data.get("windows") or []
+    if not wins:
+        return None
+    key = (title or "").lower()
+    if key and key not in ("sy-smoke",):
+        for w in wins:
+            if key in str(w.get("title") or "").lower():
+                return w
+    for w in wins:
+        if w.get("kind") == "meeting":
+            return w
+    return wins[0]
+
+
+def frames_sent() -> int:
+    st = cap_json("/capture/state") or {}
+    lines = " ".join(st.get("log_tail") or [])
+    m = re.findall(r"发帧 (\d+)", lines)
+    return max((int(x) for x in m), default=0)
 
 
 def main() -> int:
@@ -145,15 +180,16 @@ def main() -> int:
           f"audio_ai={fusion.get('audio_ai_threshold')}")
 
     title = ensure_target(args.title)
-    if not EXE.exists():
-        check(False, "找到客户端 exe", str(EXE))
+    if not check(port_listening(8770), "采集口 :8770 在监听",
+                 "没起就先跑 02-一键启动.bat / 03-启动服务.bat"):
         return 2
-    subprocess.run(["taskkill", "/F", "/IM", "ShenYingGuard.exe"],
-                   capture_output=True, text=True)
-    mark = len(tail(LOG_OURS, 20000))
-    t0 = time.time()
-    subprocess.Popen([str(EXE), "--title", title, "--i-consent", "--autostart"])
-    print(f"[..] 客户端已启动，采集 {args.seconds} 秒…")
+    win = pick_window(title)
+    if not check(bool(win), "找到可采集的窗口", json.dumps(win or {}, ensure_ascii=False)[:80]):
+        return 2
+    start = cap_json("/capture/start", {"hwnd": int(win["hwnd"])}) or {}
+    check(bool(start.get("ok")), "采集已启动",
+          f"{win.get('kind')} {str(win.get('title'))[:24]} hwnd={win.get('hwnd')}")
+    print(f"[..] 采集 {args.seconds} 秒…")
     if args.with_audio:
         wav = OUT / "speech_real_16k.wav"
         if wav.exists():
@@ -165,16 +201,14 @@ def main() -> int:
             check(False, "找音频夹具", str(wav))
     time.sleep(max(8, args.seconds))
 
-    # 判定"链路通了"看**服务端日志**：客户端 UI 的那几行写在窗口里、不进 log 文件，
-    # 之前照客户端日志查"会话/复核结论"全是空，是查错了地方。
-    ours = tail(LOG_OURS, 40000)[mark:]
+    check(frames_sent() > 0, "采集端在发帧", f"发帧 {frames_sent()}")
+
+    # 判定"链路通了"看**服务端日志**：客户端 UI 的那几行写在窗口里、不进 log 文件。
+    ours = tail(LOG_OURS, 40000)
     spsl = re.findall(r"\[spsl\][^\n]+", ours)
     check(bool(spsl), "服务端在跑人脸复核（有 [spsl] 输出）",
           (spsl[-1][:80] if spsl else "—"))
 
-    # "复核出结论了吗"以 `/api/sessions` 的计数为准：会话统计里
-    # `recheck.runs/ok` 才是真的跑过一轮；日志里那句"复核结论"是客户端
-    # 打在**窗口日志窗格**里的，不进 client.log，照它查永远是空。
     sess = http_json("/api/sessions", token) or {}
     live = sess.get("live") or []
     check(bool(live), "有活跃会话", (live[0].get("sid") if live else "—"))
@@ -187,8 +221,6 @@ def main() -> int:
               f"{s0.get('face_frames')} 帧 / {s0.get('face_fps')} fps / {s0.get('kbps_in')} kbps")
         check(int(s0.get("contract_errors") or 0) == 0, "契约零错误",
               f"errors={s0.get('contract_errors')}")
-    # 音频：日志里 `[audio]` 只在上游真跑了一次之后才出现；静音时它本来就不该跑，
-    # 所以只在 `--with-audio` 下要求出现。
     audios = re.findall(r"\[audio\][^\n]+", ours)
     if args.with_audio:
         check(bool(audios), "音频复核有输出（--with-audio）",
@@ -197,10 +229,12 @@ def main() -> int:
         check(True, "音频链路（未播放音频，跳过判定）",
               (audios[-1][:50] if audios else "本次无音频"))
 
+    cap_json("/capture/stop", {})
+
     ok = sum(1 for r in results if r[0])
     print("\n" + "=" * 60)
     print(f"{'本地链路打通' if ok == len(results) else '有环节没通'}　{ok}/{len(results)} 通过　"
-          f"用时 {time.time() - t0:.0f}s")
+          f"用时 {time.time() - (start.get('started') or time.time()):.0f}s")
     for good, name, detail in results:
         if not good:
             print(f"  [FAIL] {name} —— {detail}")

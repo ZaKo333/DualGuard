@@ -32,16 +32,16 @@ DEMO_DIR = ROOT / "演示素材"
 
 
 def _suite_dir() -> Path:
-    """上游套件位置：先看 C:\\rh-suite2（开发机 junction），再退回包内 鉴真模型。"""
-    link = Path(r"C:\rh-suite2")
-    if (link / "rh-ai-detector" / "app.py").is_file():
-        return link
-    base = ROOT / "鉴真模型"
-    if base.is_dir():
-        for p in base.glob("*/*/rh-ai-detector/app.py"):
-            return p.parent.parent
-    return link
+    """上游套件位置：**先用启动器实际会用的那份**（包内 鉴真模型）。
 
+    只有包内那份不在（开发机）才退到 C:\\rh-suite2 这个 ASCII junction。
+    三方测试 P1-5：原来先看 junction，体检 PASS 但上游实际用中文路径那份，
+    两边不是同一个目录 → 演示前自检假通过。
+    """
+    inner = ROOT.parent / "鉴真模型" / "RealHuman-Detection-Suite-v2.1" / "RealHuman-Detection-Suite"
+    if inner.exists():
+        return inner
+    return Path(r"C:\rh-suite2")
 
 def _demo_file(name: str, *dev_parts: str) -> Path:
     """发行包里素材集中在 演示素材\\，开发树里散在 鉴真基线测试/_qa（2026-12-11）。"""

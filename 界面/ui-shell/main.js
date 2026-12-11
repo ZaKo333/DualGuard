@@ -26,6 +26,17 @@ if (!hadLock) {
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
+    // 三方测试 P1-8：再点一次启动器「什么都没发生」很吓人，给一句明确的提示。
+    try {
+      const { Notification } = require('electron');
+      if (Notification.isSupported()) {
+        new Notification({
+          title: 'DualGuard 已经在运行了',
+          body: '已把现有窗口切到前台，没有重复启动第二份。',
+          silent: true,
+        }).show();
+      }
+    } catch { /* 通知失败不影响切窗口 */ }
   });
 }
 

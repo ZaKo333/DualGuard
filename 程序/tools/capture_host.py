@@ -114,6 +114,75 @@ def _junk_title(title: str) -> bool:
     return len(t) == 36 and t.count("-") == 4      # GUID 命名的内部窗
 
 
+def _kill_on_close_job(proc) -> "int | None":
+    """把采集子进程放进「跟着宿主一起死」的 Job Object。
+
+    三方测试 P1-3：硬杀 capture_host（崩溃 / 任务管理器结束进程）后，
+    它起的 `python -m client.app` 会变成孤儿继续往服务端推流，会话里一直有新音频。
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE 让宿主进程一没，句柄自动关闭，子进程被系统一起收掉。
+    """
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _Basic(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class _Io(ctypes.Structure):
+            _fields_ = [("ReadOperationCount", ctypes.c_uint64),
+                        ("WriteOperationCount", ctypes.c_uint64),
+                        ("OtherOperationCount", ctypes.c_uint64),
+                        ("ReadTransferCount", ctypes.c_uint64),
+                        ("WriteTransferCount", ctypes.c_uint64),
+                        ("OtherTransferCount", ctypes.c_uint64)]
+
+        class _Ext(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", _Basic),
+                        ("IoInfo", _Io),
+                        ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        info = _Ext()
+        info.BasicLimitInformation.LimitFlags = 0x2000      # KILL_ON_JOB_CLOSE
+        if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            k32.CloseHandle(job)
+            return None
+        if not k32.AssignProcessToJobObject(job, wintypes.HANDLE(int(proc._handle))):
+            k32.CloseHandle(job)
+            return None
+        return job
+    except Exception:            # 任务对象只是兜底，建不出来也要能正常采集
+        return None
+
+
+def _close_job(job) -> None:
+    if not job:
+        return
+    try:
+        import ctypes
+        ctypes.windll.kernel32.CloseHandle(job)
+    except Exception:            # noqa: BLE001
+        pass
+
+
 def list_windows() -> list[dict]:
     from tools.probe_windows import enum_windows
 
@@ -244,6 +313,7 @@ class Capture:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.proc: subprocess.Popen | None = None
+        self.job = None
         self.hwnd = 0
         self.title = ""
         self.started = 0.0
@@ -358,6 +428,7 @@ class Capture:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self.hwnd, self.title, self.started = hwnd, title, time.time()
             pid = self.proc.pid
+            self.job = _kill_on_close_job(self.proc)
         picked = {"hwnd": int(hwnd), "title": title,
                   "kind": self._kind_of(hwnd) or "other"}
         _log(f"采集启动 pid={pid} hwnd={hwnd} {title!r} kind={picked['kind']} log={self.log_path.name}")
@@ -398,6 +469,8 @@ class Capture:
         except subprocess.TimeoutExpired:
             p.kill()
         self.stop_tap()
+        _close_job(self.job)
+        self.job = None
         _log("采集已停")
         return {"ok": True, **self.state()}
 

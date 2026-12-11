@@ -167,7 +167,7 @@ exit /b 0
 
 :status
 set "PORTS=%PORT_FACE% %PORT_LIVE% %PORT_OURS% 8770"
-if not "%PORT_VOICE%"=="%PORT_FACE%" set "PORTS=%PORT_FACE% %PORT_VOICE% %PORT_LIVE% %PORT_OURS%"
+if not "%PORT_VOICE%"=="%PORT_FACE%" set "PORTS=%PORT_FACE% %PORT_VOICE% %PORT_LIVE% %PORT_OURS% 8770"
 echo.
 echo == 后端档案 %PROFILE_ID%  模式 %SINGLE_UPSTREAM% ==
 for %%P in (%PORTS%) do (
@@ -183,7 +183,7 @@ exit /b 0
 
 :stop
 set "PORTS=%PORT_FACE% %PORT_LIVE% %PORT_OURS% 8770"
-if not "%PORT_VOICE%"=="%PORT_FACE%" set "PORTS=%PORT_FACE% %PORT_VOICE% %PORT_LIVE% %PORT_OURS%"
+if not "%PORT_VOICE%"=="%PORT_FACE%" set "PORTS=%PORT_FACE% %PORT_VOICE% %PORT_LIVE% %PORT_OURS% 8770"
 rem 2026-12-11（2号 报 P1-3）：原来只按端口关，漏了三样 —— 采集控制口 8770、
 rem 桌宠 mic_cue.py、悬浮球 ball_state_host（后两个不占端口，靠 out\*.pid 找），
 rem 而且 capture_host 拉起的子采集进程会变孤儿。完整停法在 tools\stop_all.py 里

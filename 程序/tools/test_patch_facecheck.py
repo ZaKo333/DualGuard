@@ -51,7 +51,7 @@ def main() -> int:
     ramp = np.tile(np.linspace(0, 255, 320, dtype=np.uint8), (320, 1))
     grad = np.dstack([ramp, ramp, ramp])  # 三通道灰度渐变（BGR 同值）
 
-    # 真人补丁：用仓库里的夹具（out/face_ref.png 是 320 宽的真人头像）
+    # 真人补丁：用仓库里的夹具（out/face_ref.png 实际是 190x555 的竖版半身照）
     face_path = ROOT / "out" / "face_ref.png"
     has_face_sample = None
     if face_path.exists():
