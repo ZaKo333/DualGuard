@@ -213,6 +213,14 @@ def cfg() -> dict:
             if (tgt / "rh-ai-detector" / "app.py").is_file():
                 print(f"[suite] backend.bat 的 SUITE 走不通（{suite_now}）→ 直接用包内的 {tgt}")
                 v["SUITE"] = str(tgt)
+    if bundled:
+        # 产品包一律用包里那份套件：开发机的 C:\rh-suite2 指向源码树，
+        # 让交付包借道它 == 队友拿到的是"我这台机器的代码"，不是包里那份。
+        tgt = _suite_target()
+        if (tgt / "rh-ai-detector" / "app.py").is_file():
+            if os.path.normcase(str(tgt)) != os.path.normcase(str(suite_now or "")):
+                print(f"[suite] 产品包模式：SUITE 用包内那份 {tgt}")
+            v["SUITE"] = str(tgt)
     return v
 
 

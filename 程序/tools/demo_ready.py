@@ -28,7 +28,31 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "程序"
-TARGET_VIDEO = ROOT / "鉴真基线测试" / "视频" / "AI视频" / "AI视频" / "A_换女生" / "AF_p02_to_p01.mp4"
+DEMO_DIR = ROOT / "演示素材"
+
+
+def _suite_dir() -> Path:
+    """上游套件位置：先看 C:\\rh-suite2（开发机 junction），再退回包内 鉴真模型。"""
+    link = Path(r"C:\rh-suite2")
+    if (link / "rh-ai-detector" / "app.py").is_file():
+        return link
+    base = ROOT / "鉴真模型"
+    if base.is_dir():
+        for p in base.glob("*/*/rh-ai-detector/app.py"):
+            return p.parent.parent
+    return link
+
+
+def _demo_file(name: str, *dev_parts: str) -> Path:
+    """发行包里素材集中在 演示素材\\，开发树里散在 鉴真基线测试/_qa（2026-12-11）。"""
+    p = DEMO_DIR / name
+    if p.is_file():
+        return p
+    return ROOT.joinpath(*dev_parts)
+
+
+TARGET_VIDEO = _demo_file("AF_p02_to_p01.mp4",
+                          "鉴真基线测试", "视频", "AI视频", "AI视频", "A_换女生", "AF_p02_to_p01.mp4")
 
 PASS, WARN, FAIL, SKIP = "PASS", "WARN", "FAIL", "SKIP"
 RESULTS: list[tuple[str, str, str, str]] = []   # (级别, 检查项, 实测, 说明)
@@ -210,17 +234,17 @@ def check_target() -> None:
 # 5b. 演示音频（幕3/幕5 全靠它，放录音跑回环；见 54 号剧本）
 # ---------------------------------------------------------------------------
 DEMO_AUDIO = [
-    ("演示音频·合成声", ROOT / "_qa" / "demo" / "合成声-领导转账.wav", "python tools\\make_demo_audio.py 可重生成"),
-    ("演示音频·真人正常", ROOT / "_qa" / "demo" / "真人-正常.wav",
+    ("演示音频·合成声", _demo_file("合成声-领导转账.wav", "_qa", "demo", "合成声-领导转账.wav"), "python tools\\make_demo_audio.py 可重生成"),
+    ("演示音频·真人正常", _demo_file("真人-正常.wav", "_qa", "demo", "真人-正常.wav"),
      "幕3 要它（真人视频没音轨、换脸视频有但台词是诈骗）：4号 录一句正常办公对话；"
      "没有就砍幕3（省 70 秒），别拿 L0/B 的诈骗音频顶"),
-    ("演示音频·真人话术", ROOT / "_qa" / "demo" / "真人话术.wav",
+    ("演示音频·真人话术", _demo_file("真人话术.wav", "_qa", "demo", "真人话术.wav"),
      "幕5B 可选：没有就用 _qa\\demo\\真人-诈骗原声-26s.wav（已有，见下一行）"),
 ]
 
 # 幕5B 的现成退路：从基线真人原声里剪出的 22 秒（「冒充公检法」那句在开头），实测 10 秒出结论。
-SCAM_REAL_AUDIO = ROOT / "_qa" / "demo" / "真人-诈骗原声-26s.wav"
-SCAM_REAL_AUDIO_FALLBACK = ROOT / "_qa" / "demo" / "真人-诈骗原声.wav"
+SCAM_REAL_AUDIO = _demo_file("真人-诈骗原声-26s.wav", "_qa", "demo", "真人-诈骗原声-26s.wav")
+SCAM_REAL_AUDIO_FALLBACK = _demo_file("真人-诈骗原声.wav", "_qa", "demo", "真人-诈骗原声.wav")
 
 
 def check_demo_audio() -> None:
@@ -232,7 +256,7 @@ def check_demo_audio() -> None:
             add(WARN, name, "缺", hint)
 
     # 幕5B 只要有一条真人诈话术就够：4号 录的优先，没有就用基线原声。
-    recorded = ROOT / "_qa" / "demo" / "真人话术.wav"
+    recorded = _demo_file("真人话术.wav", "_qa", "demo", "真人话术.wav")
     if recorded.is_file() and recorded.stat().st_size > 20_000:
         add(PASS, "幕5B 素材", "4号 录的真人话术.wav", "")
     elif SCAM_REAL_AUDIO.is_file():
@@ -331,12 +355,12 @@ def check_upstream_link() -> None:
     自己 `secrets.token_hex(32)` 生成一把新 key 写进 `.env`，我们的请求全部 403，
     界面上表现成「复核一直没结论」，跟算法不认几乎分不开。
     """
-    link = Path(r"C:\rh-suite2")
+    link = _suite_dir()
     app = link / "rh-ai-detector" / "app.py"
     if app.is_file():
-        add(PASS, "上游套件链接", "C:\\rh-suite2 OK", "")
+        add(PASS, "上游套件链接", str(link), "")
     else:
-        add(FAIL, "上游套件链接", "C:\\rh-suite2 走不通", "跑 tools\\launch_all.py 会自动重建链接")
+        add(FAIL, "上游套件链接", f"{link} 走不通", "跑 tools\\launch_all.py 会自动重建链接，包内会用 鉴真模型 那份")
         return
     key_secret = _bat_value(SRC / "secrets.bat", "SHENYING_RECHECK_KEY")
     key_env = _dotenv_value(link / "rh-ai-detector" / ".env", "RHAI_API_KEY")

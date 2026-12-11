@@ -242,6 +242,29 @@ foreach ($rel in @('程序\dist\DualGuard.exe', '程序\dist\ShenYingServer\Shen
     }
 }
 
+# 演示素材（2026-12-11）：让拿到包的测试同学开箱就能演一遍。
+#   素材源在开发树的测试集 / _qa 里，不进 git；缺哪个就 WARN，不影响主流程。
+$demoDst = Join-Path $Destination '演示素材'
+New-Item -ItemType Directory -Force -Path $demoDst | Out-Null
+$demoMap = [ordered]@{
+    'AF_p02_to_p01.mp4'   = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\A_换女生\AF_p02_to_p01.mp4'
+    '合成声-领导转账.wav'  = Join-Path $Source '_qa\demo\合成声-领导转账.wav'
+    '真人-正常.wav'        = Join-Path $Source '_qa\demo\真人-正常.wav'
+    '真人话术.wav'         = Join-Path $Source '_qa\demo\真人话术.wav'
+    '真人-诈骗原声-26s.wav' = Join-Path $Source '_qa\demo\真人-诈骗原声-26s.wav'
+}
+foreach ($k in $demoMap.Keys) {
+    $srcFile = $demoMap[$k]
+    if (Test-Path $srcFile) {
+        Copy-Item $srcFile (Join-Path $demoDst $k) -Force
+    } else {
+        Write-Host ("[演示素材][WARN] 缺 {0}（{1}）" -f $k, $srcFile) -ForegroundColor Yellow
+    }
+}
+Write-Host ("[收尾] 演示素材已随包（{0} 个文件，{1} MB）" -f `
+    (Get-ChildItem $demoDst -File | Measure-Object).Count, `
+    [math]::Round((Get-ChildItem $demoDst -File | Measure-Object Length -Sum).Sum / 1MB, 1))
+
 # 启动器不进 robocopy（$excludeFiles 里排了 *DualGuard.exe*），但它恰恰是用户双击的那个：
 # 不显式拷过去，包里就会留上一版的旧启动器——2026-12-10 踩过（包根 exe 还是改名前的
 # 13:48 版本，它还按 `素材与源码` 找同级目录，于是 --check 满屏"模型缺"）。
