@@ -634,6 +634,15 @@ def _note_quick_exit(lived: float) -> None:
         print("[note] 后台服务保持运行，不会跟着退出；要看窗口点 06-启动监控台.bat。")
 
 
+def cmdline_of(pid: int) -> str:
+    """取某个进程的完整命令行（查不到返回空串）。"""
+    ps = ("Get-CimInstance Win32_Process -Filter \"ProcessId={0}\" | "
+          "Select-Object -ExpandProperty CommandLine").format(int(pid))
+    r = _run(["powershell", "-NoProfile", "-Command", ps], capture_output=True,
+             text=True, timeout=25, encoding="utf-8", errors="replace")
+    return (r.stdout or "").strip()
+
+
 def start_guarded(name: str, label: str, fn, c: dict, base: str) -> subprocess.Popen | None:
     """没有端口的子进程（采集口/桌宠/球）用 pid 文件去重。
 
@@ -643,8 +652,25 @@ def start_guarded(name: str, label: str, fn, c: dict, base: str) -> subprocess.P
     """
     pid = running_pid(name)
     if pid:
-        print(f"[skip] {label}已在跑 pid={pid}（上一轮留下的；要换新的先把它关掉）")
-        return None
+        if name == "pet":
+            want = bool(os.environ.get("SHENYING_PET_NO_GATE"))
+            cmd = cmdline_of(pid)
+            has = "--no-meeting-gate" in cmd
+            if cmd and has != want:
+                print(f"[fix] {label}pid={pid} 的门控参数和这次不一致"
+                      f"（{'带' if has else '不带'} --no-meeting-gate），先停掉再起")
+                try:
+                    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                                   capture_output=True, timeout=20)
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(1.5)
+            else:
+                print(f"[skip] {label}已在跑 pid={pid}（门控参数一致；要换新的先关掉）")
+                return None
+        else:
+            print(f"[skip] {label}已在跑 pid={pid}（上一轮留下的；要换新的先把它关掉）")
+            return None
     proc = fn(c, base)
     remember_pid(name, proc)
     return proc

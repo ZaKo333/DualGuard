@@ -37,7 +37,8 @@ def clean_out(dry: bool) -> int:
         if not p.is_file():
             continue
         n = p.name.lower()
-        if p.suffix.lower() in (".log", ".pid") or n == "tap.jpg" or n.startswith("launcher_"):
+        if (p.suffix.lower() in (".log", ".pid") or n == "tap.jpg"
+                or n.startswith("launcher_") or n.startswith("roi_case_")):
             junk.append(p)
     if not junk:
         print("[ok] 程序\\out 没有历史日志")
@@ -78,7 +79,7 @@ def clean_secrets(dry: bool) -> int:
         if s.startswith("set ") and any(k in s for k in ('"py=', '"py_sy=', '"py_rhai=')):
             hit += 1
             nl = "\r\n" if line.endswith("\r\n") else "\n"
-            keep.append(f"rem [pack] {line.strip()}{nl}")
+            keep.append("rem [pack] 这一行是开发机 python 路径，打包时已丢弃，请用 运行环境\\python311" + nl)
         else:
             keep.append(line)
     if not hit:
