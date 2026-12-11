@@ -407,6 +407,13 @@ def main() -> int:
                 "声影鉴真服务端", "ours", ROOT, [cfg["py_sy"], "-m", "uvicorn", "server.api.main:app",
                                               "--host", "127.0.0.1", "--port", cfg["port_ours"], "--log-level", "warning"],
                 {"SHENYING_TOKEN": cfg["token"], "SHENYING_FACE_BACKEND": "recheck",
+                 # 发行包瘦身布局：模型的整脸生成特征只保留 dist 下那一份（省 1.13GB）。
+                 # 03 用源码模式起服务端时，直接把 SHENYING_MODELS 指过去，
+                 # 不必依赖代码里那一串候选——4号 在包内实测过 generated_available=False（12-11）。
+                 **({"SHENYING_MODELS": str(ROOT / "dist" / "ShenYingServer" / "models")}
+                    if (not os.environ.get("SHENYING_MODELS")
+                        and not (ROOT / "models").exists()
+                        and (ROOT / "dist" / "ShenYingServer" / "models").exists()) else {}),
                  "SHENYING_RECHECK_URL": f"http://127.0.0.1:{cfg['port_face']}", "SHENYING_RECHECK_KEY": cfg["key"],
                  "SHENYING_AUDIO_RECHECK_URL": f"http://127.0.0.1:{cfg['port_voice']}", "SHENYING_AUDIO_RECHECK_KEY": cfg["akey"]},
                 "svc_ours.log",
