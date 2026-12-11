@@ -1009,7 +1009,7 @@ def main(argv: list[str] | None = None) -> int:
         with pending_lock:
             items = pending[:]
             pending.clear()
-        for monitoring, risk, message, summon in items:
+        for monitoring, risk, message, summon, rx, speak in items:
             if summon and ui["hidden"]:
                 # 先 show 再改状态：否则 set_risk/trigger_alert 打在隐藏窗口上，召回后是旧颜色
                 try:
@@ -1030,7 +1030,17 @@ def main(argv: list[str] | None = None) -> int:
                 if risk == "high":
                     ball.trigger_alert(6.0)
                 last["risk"] = risk
-            if message and message != last["message"]:
+            if speak:
+                # 手工播报：不看 message 有没有变，看到新序号就弹
+                try:
+                    if args.own_toast:
+                        toast.show(str(speak)[:40], ball.center())
+                    else:
+                        ball.toast(str(speak)[:40])
+                except Exception as exc:  # noqa: BLE001
+                    sys.stderr.write(f"[warn] 播报失败：{exc!r}\n")
+                    sys.stderr.flush()
+            if message and (message, rx) != (last.get("message"), last.get("msg_rx")):
                 # 13:36 起气泡用交付包自带的 ball.toast()：
                 # 之前判它"不显示"，其实是被 WDA_EXCLUDEFROMCAPTURE 排除在截图外
                 # （见提交 597f473 与文档 36 §7.3 第 4 条）。用 set_qa_capture(True)
@@ -1045,6 +1055,7 @@ def main(argv: list[str] | None = None) -> int:
                     sys.stderr.write(f"[warn] 提示条失败：{exc!r}\n")
                     sys.stderr.flush()
                 last["message"] = message
+                last["msg_rx"] = rx
         # 状态改完强制重绘一帧：交付包的 worker 线程偶尔会停在旧帧上
         # （表现为"窗口还在、球不见了"），这里补一次同步重绘兜底。
         try:
@@ -1219,8 +1230,21 @@ def main(argv: list[str] | None = None) -> int:
                 summon = bool(ui["hidden"])
             elif str(st0.get("act") or "").strip().lower() == "summon":
                 summon = bool(ui["hidden"])
+        # 手工播报走单独的队列（state.speak / speak_seq）：普通事件消息会被
+        # 桌宠心跳冲掉，按 message 变化去弹气泡，十次有九次弹不出来。
+        speak = None
+        try:
+            seq = int((state or {}).get("speak_seq") or 0)
+            sp = (state or {}).get("speak") or {}
+            if seq > int(ui.get("speak_seen") or 0) and sp.get("text"):
+                ui["speak_seen"] = seq
+                speak = str(sp.get("text"))
+        except Exception:  # noqa: BLE001
+            speak = None
         with pending_lock:
-            pending.append((monitoring, risk, message, summon))
+            # 带上 rx：气泡去重按"事件"走，不按文本走。否则同一句话点第二次
+            # 「让它播报一句」就哑了（12-11 现场：按钮点了没反应）。
+            pending.append((monitoring, risk, message, summon, rx, speak))
         _auto_react(ball, state)
         try:
             layered.user32.PostMessageW(ball.ball.hwnd, WM_APP_APPLY, 0, 0)

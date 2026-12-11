@@ -708,7 +708,7 @@
       else if (act === 'refresh') { loadAll(); retryUntilLive(40); }
       else if (act === 'health') { S.healthState = 'loading'; render(); loadHealth().then(render); }
       else if (act === 'show') fire('idle', '我在', 'info', 'petActNote', { act: 'summon' });
-      else if (act === 'speak') fire('educate', '这段声音是合成的，先别转账', 'warn', 'petActNote');
+      else if (act === 'speak') fire('educate', '这段声音是合成的，先别转账', 'warn', 'petActNote', { act: 'speak' });
       else if (act === 'grant') grant();
       else if (act === 'revoke') revoke();
       else if (act === 'revoke-yes') revokeYes();

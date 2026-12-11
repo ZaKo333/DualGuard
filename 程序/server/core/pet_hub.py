@@ -51,6 +51,11 @@ class PetHub:
         # 召唤刚发出去就会被桌宠下一次心跳冲掉，球那边 0.7 秒轮询根本看不见。
         # 所以这里单独记一个只增不减的计数，state 里一直带着，球按"看到更大的值"才召回。
         self._summon_seq = 0
+        # 同理，桌宠页「让它播报一句」推的文本也活不过一次心跳：手工事件刚落库，
+        # 桌宠 1 秒内就把 state.message 换成"当前不在会议里…"，球 0.7 秒轮询看到
+        # 的已经不是那句话了。所以播报单独存一份带序号的待播队列。
+        self._speak_seq = 0
+        self._speak: dict | None = None
         self._listeners: list[Callable[[dict], Any]] = []
 
     # ---- 写入 -------------------------------------------------------
@@ -75,9 +80,23 @@ class PetHub:
             rec["level_fixed"] = f"非法 message_level: {lvl or '(空)'} → {fixed}"
         else:
             rec["message_level"] = lvl          # 归一大小写/空白（"DANGER" → "danger"）
+        # 桌宠页「召唤桌宠 / 让它播报一句」推的是手工事件，只带 status/message，
+        # 会把上一份里的会议状态、门控、音频设备一起冲掉 → 页面立刻变成"会议状态未上报"。
+        # 这几个字段是"环境描述"，手工事件没有新说法就沿用上一份。
+        if self._latest:
+            for k in ("meeting", "gate", "audio_source", "audio_device", "silent"):
+                if k not in rec and k in self._latest:
+                    rec[k] = self._latest[k]
         rec["received_at"] = time.time()
-        if str(rec.get("act") or "").strip().lower() == "summon":
+        act = str(rec.get("act") or "").strip().lower()
+        if act == "summon":
             self._summon_seq += 1
+        elif act == "speak":
+            self._speak_seq += 1
+            self._speak = {"text": str(rec.get("message") or "")[:60],
+                           "level": rec.get("message_level") or "info",
+                           "seq": self._speak_seq,
+                           "at": rec["received_at"]}
         self._latest = rec
         self._at = rec["received_at"]
         self._hist.append(rec)
@@ -100,6 +119,9 @@ class PetHub:
         age = max(0.0, now - self._at)
         out = dict(self._latest)
         out["summon_seq"] = self._summon_seq
+        out["speak_seq"] = self._speak_seq
+        if self._speak:
+            out["speak"] = dict(self._speak)
         out["age_s"] = round(age, 1)
         out["stale"] = age > self._stale_s
         out["history"] = len(self._hist)
