@@ -845,10 +845,32 @@ def check(c: dict) -> int:
         alt = suite / "RealHuman-Detection-Suite-v2.1" / "RealHuman-Detection-Suite" / "rh-ai-detector"
         if (alt / "models").exists():
             rh_dir = alt
+    # 2026-12-11（P3-2 模型瘦身）：发行包里 gend_feat.onnx 只留一份，落在
+    # `dist\ShenYingServer\models\face\`（= exe 旁候选，generated_scorer 的第 3 级）。
+    # 体检表原来只认 `程序\models\face\`，瘦身之后就会误报"缺"——这里按同样的
+    # 优先级找第一个真实存在的路径。
+    def _first(*cands):
+        for c in cands:
+            if c.exists():
+                return c
+        return cands[0]
+
+    # 注意：这里是**启动器**（包根 DualGuard.exe），exe 目录是包根，不是服务端目录。
+    # 服务端 exe 在 <包>\程序\dist\ShenYingServer\，模型跟着它走。
+    _cand_dirs = [SRC / "models" / "face",
+                  SRC / "dist" / "ShenYingServer" / "models" / "face"]
+    if getattr(sys, "frozen", False):
+        _exe = Path(sys.executable).resolve().parent
+        _cand_dirs += [_exe / "models" / "face",
+                       _exe / "程序" / "dist" / "ShenYingServer" / "models" / "face",
+                       _exe / "dist" / "ShenYingServer" / "models" / "face"]
+    gend_path = _first(*[_d / "gend_feat.onnx" for _d in _cand_dirs])
+    head_path = _first(*[_d / "face_gen_head.npz" for _d in _cand_dirs])
+
     models = [
         ("YuNet 人脸检测", SRC / "models" / "yunet.onnx", "采集圈不到脸"),
-        ("整脸生成特征", SRC / "models" / "face" / "gend_feat.onnx", "生成人脸这一轴失效"),
-        ("生成人头部分支", SRC / "models" / "face" / "face_gen_head.npz", "同上"),
+        ("整脸生成特征", gend_path, "生成人脸这一轴失效"),
+        ("生成人头部分支", head_path, "同上"),
         ("GenD 视觉鉴真", rh_dir / "models" / "vision" / "gend.onnx", "换脸判不了"),
         ("tropa 音频鉴真", rh_dir / "voice" / "models" / "tropa" / "model.onnx", "假声判不了"),
     ]
