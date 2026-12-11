@@ -87,7 +87,10 @@
           tapImg.style.display = 'none';
           tapImg.removeAttribute('src');
           frontUrl = null;
-          setEmpty(true, '采集未启动');
+          // 采集口自己停了要把原因说出来：目标窗口被关掉时 :8770 会带 error 回来
+          //（「目标窗口已关闭（或被系统回收），采集已自动停止；请重新选窗口再开始」）。
+          // 原来这里一律写「采集未启动」，等于把原因丢掉，看的人只能猜。
+          setEmpty(true, (s && s.error) ? s.error : '采集未启动');
           startStream();
         }
         schedule();
