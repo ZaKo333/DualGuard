@@ -598,6 +598,10 @@ def start_pet(c: dict, base: str) -> subprocess.Popen | None:
     # 一换源就把那段告警顶掉（1号 和我都撞过）。要真麦克风就显式
     # `--source mic`，或用环境变量 SHENYING_PET_SOURCE 覆盖。
     pet_source = (os.environ.get("SHENYING_PET_SOURCE") or "loopback").strip() or "loopback"
+    # 12-11 3号 实测：只给 --source loopback 不够 —— 门控还开着时
+    # 不在腾讯会议里就一条 [audio] 轮次都不产生，幕 5A 会「话都说完了球还不红」。
+    # 演示要传 --pet-no-gate（或环境变量 SHENYING_PET_NO_GATE=1）。
+    no_gate = bool(os.environ.get("SHENYING_PET_NO_GATE"))
     cmd = [
         c.get("PY_SY") or "python", str(script),
         "--recheck",
@@ -606,6 +610,8 @@ def start_pet(c: dict, base: str) -> subprocess.Popen | None:
         "--i-consent",
         "--quiet",
     ]
+    if no_gate:
+        cmd.append("--no-meeting-gate")
     p = spawn("pet", cmd, SRC, {"SHENYING_TOKEN": c.get("SHENYING_TOKEN")})
     time.sleep(1.5)                   # 让 ASR 加载失败的报错先落进日志
     if p.poll() is not None:
@@ -1067,8 +1073,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-client", action="store_true", help="不起采集（只看前端时用）")
     ap.add_argument("--no-pet", action="store_true", help="不起桌宠监听（联调前端时不听音频）")
     ap.add_argument("--no-ball", action="store_true", help="不起悬浮球")
+    ap.add_argument("--pet-no-gate", action="store_true",
+                    help="桌宠不做会议门控（演示幕 5A 必须：外放合成音时人不在腾讯会议里）")
     ap.add_argument("--timeout", type=float, default=180.0, help="每个进程的等待上限（秒）")
     args = ap.parse_args()
+
+    if getattr(args, "pet_no_gate", False):
+        os.environ["SHENYING_PET_NO_GATE"] = "1"
 
     c = cfg()
     if args.manual:
@@ -1088,7 +1099,8 @@ def main(argv: list[str] | None = None) -> int:
         # 于是第二个启动器照常起一遍、退出时还把第一个实例的服务全停了（12-11 实测）。
         _up = [int(c.get(k) or d) for k, d in
                (("PORT_FACE", 20091), ("PORT_OURS", 8000), ("CAPTURE", 8770))]
-        if all(port_listening(p) for p in _up):
+        # 只有「起整套」才走这条捷径：--only pet / --only shell 是单独补某个进程用的
+        if args.only is None and all(port_listening(p) for p in _up):
             print("=" * 78)
             print("DualGuard 已经在运行了（:{} 都在 LISTEN），这一份不再重复启动。".format(
                 " / :".join(str(p) for p in _up)))
