@@ -292,6 +292,20 @@ class MicCue(QWidget):
                         min_silence_s=self._min_silence, source=self._source)
         vad = MicVad(cfg)
 
+        # 12-11：`--source loopback` 但机器上没有回环（只有耳机、或回环被会议软件独占）时
+        # `mic_vad.resolve_source()` 会打 WARN 后退回 auto。这里先探一次，把界面上的
+        # 音频源标签与推给服务端的 `audio_source` 一起改过来——否则页面上写着"回环"、
+        # 实际在听麦克风，复盘时会当成"回环没收到声音"。
+        if self._source == "loopback":
+            try:
+                from server.core.mic_vad import _pick_loopback  # noqa: PLC0415
+
+                _ = _pick_loopback(cfg.device).name
+            except Exception as exc:  # noqa: BLE001
+                self._audio_source = "auto"
+                self._src_label = "麦克风(回环不可用)"
+                self._q.put(("verdict", (f"⚠ 回环不可用（{exc}），已退回自动选源", "#e6c34a")))
+
         # 会议门控：不在会议里就不跑识别（也不喂鉴真），避免平时一直转写。
         watcher = None
         if self._meeting_only:
