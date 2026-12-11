@@ -656,7 +656,9 @@ def start_guarded(name: str, label: str, fn, c: dict, base: str) -> subprocess.P
             want = bool(os.environ.get("SHENYING_PET_NO_GATE"))
             cmd = cmdline_of(pid)
             has = "--no-meeting-gate" in cmd
-            if cmd and has != want:
+            # 取不到命令行（cmd 为空）也当「不一致」：权限受限时宁可多起一次，
+            # 也不能把带门控的旧进程当成这次要的。委托方（1号）提的 P3 边界。
+            if not cmd or has != want:
                 print(f"[fix] {label}pid={pid} 的门控参数和这次不一致"
                       f"（{'带' if has else '不带'} --no-meeting-gate），先停掉再起")
                 try:
