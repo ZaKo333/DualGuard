@@ -202,6 +202,7 @@
       '.pet-sub .pet-ch{margin-bottom:10px}',
       '.pet-meet{display:flex;align-items:flex-start;gap:9px;margin-top:12px;padding:10px 12px;border-radius:10px;background:#F7F6F3}',
       '.pet-meet.is-on{background:#FFF8EA}',
+      '.pet-meet.is-warn{background:#FFF6E5;border:1px solid rgba(183,121,31,.22)}',
       '.pet-meet > div{min-width:0}',
       '.pet-meet b{display:block;font-size:12.5px;font-weight:600;color:#111;line-height:1.3}',
       '.pet-meet span{display:block;margin-top:2px;font-size:11.5px;color:rgba(0,0,0,.45);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
@@ -227,14 +228,35 @@
     return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
   }
 
-  // 会议状态带：字段由 2号 定（state.meeting = {active,app,title,since_s,source}）。
-  // 后端还没上报时显式说「未上报」，别让人以为是「没在开会」。
+  // 会议状态带。两条来源：
+  //   ① 1号 2026-12-10 16:57 起，/api/pet/state 顶层有 `gate`（四值）+ 后端写好的 `message`，
+  //      页面不自己拼文案，只决定颜色；
+  //   ② 老版本只上报 meeting{active,...}（12-09 的形状），按它兜底。
   var MEET_APP = { wemeeting: '腾讯会议', qq: 'QQ', wechat: '微信', unknown: '其它会议' };
   function meetBar(st) {
+    var gate = st && st.gate;
+    var msg = st && st.message;
+    // in_meeting：正常态，不占一行
+    if (gate === 'in_meeting') return '';
+    if (gate === 'not_in_meeting') {
+      // 门控拦住 = 完全没在听。后端会把这句话同时写进 state.message（心跳），
+      // 上面「最新一条」已经显示过一次了，这里只说「该怎么做」，不重复正文。
+      return '<div class="pet-meet is-warn"><span class="pet-dot warn"></span>' +
+        '<div><b>门控拦着，音频不进流程</b>' +
+        '<span>' + esc(msg && msg !== '当前不在会议里，未开始监听' ? msg : '要一直听得用 --no-meeting-gate 启动') + '</span></div></div>';
+    }
+    if (gate === 'unknown_allowed') {
+      return '<div class="pet-meet is-off"><span class="pet-dot"></span>' +
+        '<div><b>' + esc(msg || '未识别到会议，按放行处理（一直在听）') + '</b></div></div>';
+    }
+    if (gate === 'off') {
+      return '<div class="pet-meet is-off"><span class="pet-dot"></span>' +
+        '<div><b>' + esc(msg || '门控已关闭：一直在听') + '</b></div></div>';
+    }
     var m = st && st.meeting;
     if (!m || typeof m !== 'object') {
       return '<div class="pet-meet is-off"><span class="pet-dot"></span>' +
-        '<div><b>会议状态未上报</b><span>桌宠进程还没把 meeting 字段发上来</span></div></div>';
+        '<div><b>会议状态未上报</b><span>桌宠进程还没把 meeting / gate 字段发上来</span></div></div>';
     }
     if (!m.active) {
       return '<div class="pet-meet is-off"><span class="pet-dot"></span>' +

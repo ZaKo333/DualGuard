@@ -2662,6 +2662,17 @@ function counterItems(cnt, misalign) {
       title: n == null ? `${title}；本行没有这个字段` : title,
     };
   });
+  // 第六枚：静音被闸门跳过的次数。只在 >0 时出现 —— 一行七枚太挤，
+  // 而且 0 的时候它不提供任何信息（1号 e506fa8 加进 counters 的）。
+  const sk = c && typeof c.silent_skips === 'number' ? c.silent_skips : null;
+  if (sk) {
+    out.push({
+      key: 'silent_skips', label: '静音跳过', n: sk,
+      text: `静音跳过 ${fmtInt(sk)}`,
+      tone: 'warning',
+      title: '静音被闸门跳过的次数（counters.silent_skips）——这些帧根本没进判定',
+    });
+  }
   if (misalign === true) {
     out.push({ key: 'frame_misalign', label: '框错位', n: 1, text: '疑似框错位', tone: 'danger', title: 'frame_misalign=true：上游说补丁里没脸，但本地判定头认为补丁里有脸 —— 框取和画面坐标系可能不一致，不是"窗口里没人"' });
   }
