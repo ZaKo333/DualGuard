@@ -83,12 +83,15 @@ class PetHub:
         # 桌宠页「召唤桌宠 / 让它播报一句」推的是手工事件，只带 status/message，
         # 会把上一份里的会议状态、门控、音频设备一起冲掉 → 页面立刻变成"会议状态未上报"。
         # 这几个字段是"环境描述"，手工事件没有新说法就沿用上一份。
-        if self._latest:
+        # 只对**手工事件**（召唤/播报）沿用上一份的环境描述：它们本来就不带会议/门控字段，
+        # 沿用是为了别把页面上的会议状态冲成"未上报"。普通事件不带 meeting 就说明它不知道，
+        # 不能替它编一个（test_pet_hub 里有断言钉着这条）。
+        act = str(rec.get("act") or "").strip().lower()
+        if self._latest and act in ("summon", "speak"):
             for k in ("meeting", "gate", "audio_source", "audio_device", "silent"):
                 if k not in rec and k in self._latest:
                     rec[k] = self._latest[k]
         rec["received_at"] = time.time()
-        act = str(rec.get("act") or "").strip().lower()
         if act == "summon":
             self._summon_seq += 1
         elif act == "speak":

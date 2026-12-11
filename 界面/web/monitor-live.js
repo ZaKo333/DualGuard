@@ -522,7 +522,7 @@ async function refreshSessions() {
     if (!recent.length) {
       // 账本兜底：/api/stats/sessions 免令牌，和 /api/stats 同一份数据、同一个窗口
       try {
-        const { data: led } = await getJSONRetry('/api/stats/sessions?limit=10', 8000, 2);
+        const { data: led } = await getJSONRetry('/api/stats/sessions?limit=10', 15000, 3);
         const items = Array.isArray(led?.items) ? led.items : [];
         recent = items.map(ledgerToRecent).filter(Boolean);
         // note 是给排障看的字段说明，抽屉里要用全文（面板那边只留首句）
@@ -742,7 +742,7 @@ function connectWS() {
       wsLog('握手超时，主动关闭');
       try { sock.close(4000, 'handshake timeout'); } catch { /* ignore */ }
     }
-  }, 8000);
+  }, 3000);
 
   sock.onopen = () => {
     clearTimeout(openTimer);
@@ -831,7 +831,7 @@ function handleWsClose(code) {
       S.ws.degraded = true;
       pushEvent('warn', '/ws/view 未接入，已退化为 /api/sessions 轮询');
     }
-    scheduleReconnect(30000);
+    scheduleReconnect(5000);
   } else if (!S.ws.everOpen) {
     scheduleReconnect(Math.min(6000, 1000 * S.ws.attempts));
   } else {
@@ -2737,7 +2737,7 @@ function fetchStatsHeavyRatio() {
     if (_heavyCache.v != null) setText($('#hsDegraded'), fmtPct(_heavyCache.v, 1));
     return;
   }
-  getJSONRetry('/api/stats?range=week', 8000, 1).then(({ data }) => {
+  getJSONRetry('/api/stats?range=week', 15000, 3).then(({ data }) => {
     const t = (data && data.totals) || {};
     const v = isNum(t.heavy_ratio) ? Number(t.heavy_ratio) : null;
     _heavyCache = { v, at: Date.now() };
@@ -2831,7 +2831,7 @@ function openSessionDrawer(sid, _hydrated) {
   // /api/sessions 的 recent 行进进程内摘要，带 reason 但不带 no_face_upstream
   // 这些账本字段。抽屉要用它们，就按需补一次账本（只有打开抽屉才请求，不跟着轮询）。
   if (!_hydrated && s.no_face_upstream == null) {
-    getJSONRetry('/api/stats/sessions?limit=10', 8000, 1).then(({ data }) => {
+    getJSONRetry('/api/stats/sessions?limit=10', 15000, 3).then(({ data }) => {
       const it = ((data && data.items) || []).find((x) => x && x.sid === sid);
       if (!it) return;
       const led = ledgerToRecent(it);
@@ -2843,7 +2843,7 @@ function openSessionDrawer(sid, _hydrated) {
   }
   // 抽屉第一次渲染时 note 可能还没拿到，补一次（拿到了就不重复请求）
   if (!S.ledgerNote) {
-    getJSONRetry('/api/stats/sessions?limit=1', 8000, 1).then(({ data }) => {
+    getJSONRetry('/api/stats/sessions?limit=1', 15000, 3).then(({ data }) => {
       if (data && data.note) S.ledgerNote = String(data.note);
     }).catch(() => {});
   }

@@ -22,7 +22,7 @@
 
   var MON_CFG = 'sv02.console.cfg.v1';
   var SHELL_CFG = 'dg_cfg';
-  var TIMEOUT = 8000;
+  var TIMEOUT = 15000;
 
   function readJSON(key) {
     try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { return {}; }
@@ -31,6 +31,14 @@
   function base() {
     var b = (readJSON(MON_CFG).base || '').trim();
     if (!b) b = (readJSON(SHELL_CFG).svc || '').trim();
+    // 只留 origin：老配置里可能还存着 `http://127.0.0.1:8011`（五号本地静态服）或带 `?bg=desktop`，
+    // 打包后这两样都不存在 —— 前者连不上（页面显示 Failed to fetch），后者会把路径拼成
+    // `/?bg=desktop/api/stats`（服务端回 405）。两者都按“没有配置”处理，回落到 8000。
+    b = b.split('#')[0].split('?')[0].replace(/\/+$/, '');
+    try {
+      var u = new URL(b);
+      if (!u.host || u.port === '8011') b = '';
+    } catch (e) { b = ''; }
     if (!b) b = 'http://127.0.0.1:8000';
     return b.replace(/\/+$/, '');
   }
@@ -150,7 +158,7 @@
       var hint = {
         auth: '在「连接设置」里配好 token，或让后端把这个路由加进免鉴权白名单。',
         notfound: '后端还没有 <code>/api/stats</code> 这个路由。',
-        net: '确认 ' + esc(base()) + ' 在跑；如果是跨域被拦，看后端有没有给 8011 放行。',
+        net: '确认 ' + esc(base()) + ' 在跑（本地就是 8000）；服务刚起来时等几秒会自动重取。',
         timeout: '后端 ' + (TIMEOUT / 1000) + ' 秒内没响应。'
       }[kind] || '';
       mount.innerHTML = '<div class="st-err"><b>' + head + '</b><br>' + hint +
@@ -263,6 +271,7 @@
     }).then(function (json) {
       clearTimeout(timer);
       state.status = 'ok';
+      state.retry = 0;
       state.data = json || {};
       state.msg = '';
       if (foot) {
@@ -282,8 +291,19 @@
           '<span>' + esc(RANGE_LABEL[state.range] || state.range) + ' · 恢复后自动重取</span>';
       }
       render();
+      // 冷启动期服务端 8~20 秒才 LISTEN，这一次没拿到不代表接口没接；自己重取几次，
+      // 免得用户看到「请求超时」就以为统计坏了（12-11 队友测试反馈）。
+      if (state.kind !== 'auth' && state.kind !== 'notfound' && (state.retry || 0) < 3) {
+        state.retry = (state.retry || 0) + 1;
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(function () { load(); }, state.retry === 1 ? 1500 : 3000);
+      } else {
+        state.retry = 0;
+      }
     });
   }
+
+  var retryTimer = null;
 
   /* ---------------- 交互 ---------------- */
   function setRange(r, silent) {
