@@ -118,3 +118,6 @@ _merge.py
 
 # 本机解释器路径（install_env.py --bootstrap 生成）
 程序/configs/backend.local.bat
+
+# 队友手工备份（*.bak_*），不入库
+*.bak_*
