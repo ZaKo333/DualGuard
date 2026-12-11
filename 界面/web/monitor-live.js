@@ -306,16 +306,28 @@ class ApiError extends Error {
   }
 }
 
+// 只留 origin：svc/base 里混进 query 会让 `base + '/api/xxx'` 变成
+// `http://127.0.0.1:8000/?bg=desktop/api/xxx` —— 打到 POST /，服务端回 405（12-11 踩过）。
+function stripBase(s) {
+  return String(s || '').trim().split('#')[0].split('?')[0].replace(/\/+$/, '');
+}
+
 function effectiveBase() {
-  if (cfg.base && cfg.base.trim()) return cfg.base.trim().replace(/\/+$/, '');
-  if (S.net.apiBase !== null) return S.net.apiBase;
+  if (cfg.base && cfg.base.trim()) return stripBase(cfg.base);
+  if (S.net.apiBase !== null) return stripBase(S.net.apiBase);
   if (location.protocol === 'file:') return 'http://127.0.0.1:8000';
   return location.origin;
 }
 
 function urlJoin(path) {
-  const base = effectiveBase();
-  return base ? `${base}${path}` : path;
+  let base = effectiveBase();
+  // effectiveBase() 在同源探测成功时会给空串（表示走相对路径）。但页面是
+  // file:// 载入的，空串会拼出 file:///api/... —— fetch 直接 Failed to fetch
+  // （12-11 防骗知识库就是这样「未接入」的）。file: 下必须补成绝对地址。
+  if (!base) {
+    base = location.protocol === 'file:' ? 'http://127.0.0.1:8000' : location.origin;
+  }
+  return base.replace(/\/+$/, '') + path;
 }
 
 async function probeUrl(url, timeout = 2200) {
@@ -6508,6 +6520,7 @@ async function qaInit() {
     const health = await qaFetch('/api/qa/health', { timeout: 6000 });
     if (!health || !health.ok) throw new Error((health && (health.msg || health.code)) || '知识库未就绪');
     QA.ready = true;
+    QA.retry = 0;                 // 连上了就把冷启动重试计数清掉
     QA.health = health;
     qaSetState('live', `已接入 · KB ${health.kb_version || ''}`, '已接入');
     qaRenderMeta(health);
@@ -6520,8 +6533,20 @@ async function qaInit() {
     }
   } catch (err) {
     QA.ready = false;
-    qaSetState('off', err.status === 401 ? '令牌错误' : '未接入', err.status === 401 ? '令牌错误' : '未接入');
+    const qaAuthBad = err.status === 401;
+    qaSetState('off', qaAuthBad ? '令牌错误' : '未接入', qaAuthBad ? '令牌错误' : '未接入');
     qaSideError(err);
+    // 冷启动自愈：壳 t+1s 就出窗口，服务端 t+8~10s 才 LISTEN，这一枪必然
+    // Failed to fetch / ERR_CONNECTION_REFUSED（12-11 现场「防骗卫士连不上」）。
+    // 每 2 秒重试，最多 30 次（约 1 分钟），连上以后自动变「已接入」。
+    if (!qaAuthBad) {
+      QA.retry = (QA.retry || 0) + 1;
+      if (QA.retry <= 30) {
+        clearTimeout(QA.retryTimer);
+        QA.retryTimer = setTimeout(function () { qaInit(); }, 2000);
+        return;
+      }
+    }
   }
 }
 

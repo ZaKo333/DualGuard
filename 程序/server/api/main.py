@@ -454,8 +454,19 @@ def _say(msg: str) -> None:
     被 svc_host / 重定向拉起时 stdout 是管道不是终端，Python 会按块缓冲（约 8KB），
     启动信息要等到攒满才落盘——表现就是"日志里根本没有启动那几行"，
     而这恰恰是调参时最想看的。2026-12-03 在这里踩过一次，改成显式 flush。
+
+    另外：Windows 控制台默认 GBK，日志里只要有一个编码不出来的字符
+    （警告符之类），print() 就抛 UnicodeEncodeError；这条恰好写在 startup 事件里，
+    异常会把整个服务端启动打回去（12-11 现场 "Application startup failed. Exiting."
+    的根因就是一条带警告符的 warning）。所以这里按 stdout 的实际编码做一次
+    errors="replace" 的安全输出。
     """
-    print(msg, flush=True)
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        safe = str(msg).encode(enc, "replace").decode(enc, "replace")
+    except Exception:
+        safe = str(msg)
+    print(safe, flush=True)
 
 
 @app.on_event("startup")

@@ -114,7 +114,6 @@ function createWindow() {
   win.webContents.on('did-finish-load', applyShape);
   applyShape();
 
-  try { require('electron').session.defaultSession.clearCache(); } catch (e) {}
   win.center();
 
   const showFallback = (why) => {
@@ -132,7 +131,9 @@ function createWindow() {
   if (DEV_URL) {
     win.loadURL(DEV_URL).catch(() => showFallback('连不上 SHENYING_URL。'));
   } else {
-    win.loadFile(WEB_INDEX, { query: { bg: 'desktop', api: API_BASE } })
+    // v= 启动时刻：file:// 的 index.html 也会被 Chromium 缓存，改了前端却看不到变化，
+  // 每次都换一个 query 就永远吃新的（本地文件，重新解析的成本可以忽略）。
+  win.loadFile(WEB_INDEX, { query: { bg: 'desktop', api: API_BASE, v: String(Date.now()) } })
       .catch(() => showFallback('找不到本地页面，先跑 npm run prepack 把 web\\ 复制进壳目录。'));
   }
 
@@ -229,6 +230,8 @@ function installDisplayMediaHandler() {
 }
 
 app.whenReady().then(() => {
+  // 先清缓存再载页面：否则改完前端要手动清 userData 才生效（12-10 踩过）
+  try { require('electron').session.defaultSession.clearCache(); } catch (e) {}
   if (!hadLock) return;        // 第二个实例：交给已有窗口，自己直接退出
   installDisplayMediaHandler();
   createWindow();

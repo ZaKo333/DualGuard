@@ -30,6 +30,14 @@
       if (!/^https?:\/\//i.test(url)) return;
       var c = cfg();
       if (String(c.svc || '').trim() !== url) { c.svc = url; saveCfg(c); }
+      // 老版本把整条 location.href 存进来了（带 ?bg=desktop），顺手修掉
+      var cur = String(cfg().svc || '');
+      if (/[?#]/.test(cur)) {
+        var fixed = { }; var o = cfg();
+        for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) fixed[k] = o[k];
+        fixed.svc = cur.split('#')[0].split('?')[0].replace(/\/+$/, '');
+        saveCfg(fixed);
+      }
     } catch (e) {}
   })();
 
@@ -247,7 +255,9 @@
       var monCfg = {};
       try { monCfg = JSON.parse(localStorage.getItem(MON_CFG_KEY) || '{}') || {}; } catch (e) { monCfg = {}; }
       if (!monCfg.base || !String(monCfg.base).trim()) {
-        var svc = (cfg().svc || 'http://127.0.0.1:8000').trim().replace(/\/+$/, '');
+        // 只留 origin：老版本可能把 ?bg=desktop 一起存进来，会传染给监控台的 base
+        var svc = String(cfg().svc || '').trim().split('#')[0].split('?')[0].replace(/\/+$/, '')
+          || 'http://127.0.0.1:8000';
         monCfg.base = svc;
         localStorage.setItem(MON_CFG_KEY, JSON.stringify(monCfg));
       }
@@ -255,7 +265,7 @@
 
     var _mon = document.createElement('script');
     _mon.id = 'monLiveBoot';
-    _mon.src = 'monitor-live.js';
+    _mon.src = 'monitor-live.js?v=20261211c';   // 带上版本，否则改完前端壳里还是旧脚本
     _mon.async = true;
     // 监控台的 canvas 尺寸靠 window resize 事件重算，脚本读完后补一次，
     // 否则趋势图会停在默认的 700px 宽，跟外壳里的实际宽度对不上

@@ -204,9 +204,14 @@ def build_services(args: argparse.Namespace) -> tuple[list[Svc], dict[str, str]]
     # secrets.bat 里只保证有 PY（=shenying 环境）；上游跑在 rhai 环境，不能用同一个解释器
     # ——用错了会得到 ModuleNotFoundError: No module named 'flask'，而这一步很容易被
     # "等待上游 180 秒"掩盖成"模型加载慢"。
+    # 发行包自带解释器优先：包里的 secrets.bat 是打包那台机器的绝对路径，
+    # 换机器跑 05-启动服务.bat / 程序\start_all.bat 会直接找不到 python
+    # （12-11 现场 P0-1/P0-2）。这里先认包内 运行环境\python311\python.exe。
+    bundled = ROOT.parent / "运行环境" / "python311" / "python.exe"
+    bundled_py = str(bundled) if bundled.exists() else ""
     RH_PY_DEFAULT = Path.home() / ".conda" / "envs" / "rhai" / "python.exe"
-    py_rhai = secrets.get("PY_RHAI") or (str(RH_PY_DEFAULT) if RH_PY_DEFAULT.exists() else "")
-    py_sy = secrets.get("PY_SY") or secrets.get("PY") or str(Path.home() / ".conda/envs/shenying/python.exe")
+    py_sy = bundled_py or secrets.get("PY_SY") or secrets.get("PY") or str(Path.home() / ".conda/envs/shenying/python.exe")
+    py_rhai = bundled_py or secrets.get("PY_RHAI") or (str(RH_PY_DEFAULT) if RH_PY_DEFAULT.exists() else "")
 
     token = secrets.get("SHENYING_TOKEN", "dev-token")
     key = secrets.get("SHENYING_RECHECK_KEY", "")
