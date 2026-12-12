@@ -429,7 +429,8 @@ class Capture:
             return
         try:
             subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
-                           capture_output=True, timeout=10)
+                           capture_output=True, timeout=10,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.SubprocessError):
             p.terminate()
 
@@ -545,9 +546,22 @@ class Capture:
 
     def start(self, hwnd: int, title: str, roi_norm: tuple | None = None) -> dict:
         if self.running():
-            return {"ok": False, "error": "已经在采了，先停再起", **self.state()}
+            # 换窗口不该逼用户先点「停止采集」：同一个窗再点就是幂等，换一个窗就直接切。
+            # 12-12 现场：演示时想切到另一个窗，必须先停再起，中间那段空窗被记成"卡顿"。
+            if hwnd and int(hwnd) != int(self.hwnd or 0):
+                _log(f"换窗口：{self.hwnd} → {hwnd}，先停旧的再起")
+                self._stop_impl()
+                time.sleep(0.25)
+            else:
+                return {"ok": False, "error": "已经在采这个窗口了", **self.state()}
         if not hwnd:
             return {"ok": False, "error": "没给 hwnd"}
+        if not (title or "").strip():
+            # 页面只传 hwnd；标题留空会让状态栏显示成「采集中 · · 0.5s」
+            for row in list_windows():
+                if int(row.get("hwnd") or 0) == int(hwnd):
+                    title = str(row.get("title") or "")
+                    break
         ts = time.strftime("%H%M%S")
         self.log_path = OUT / f"capture_{ts}.log"
         # 换窗口就丢掉上一次的框：归一化坐标是"相对上一块画面"的，套到新窗口上
@@ -615,7 +629,8 @@ class Capture:
             return {"ok": True, "note": "本来就没在采", **self.state()}
         try:
             subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
-                           capture_output=True, timeout=10)
+                           capture_output=True, timeout=10,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.SubprocessError):
             p.terminate()
         try:
