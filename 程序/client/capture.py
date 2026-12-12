@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+import types
 from dataclasses import dataclass, field
 
 import cv2
@@ -462,25 +463,34 @@ class VideoSource:
         t_prev = 0.0
         n_prev = 0
 
+        last = {"buf": None, "t": 0.0}
+
         @capture.event
         def on_frame_arrived(frame, capture_control):  # noqa: ANN001, ARG001
             nonlocal t_prev, n_prev
+            keepalive = bool(getattr(frame, "keepalive", False))
             try:
                 buf = frame.frame_buffer  # BGRA
                 if buf is None or buf.size == 0:
                     return
+                if not keepalive:
+                    # 存一份原始帧：WGC 停止交付时靠它把画面继续喂给流水线
+                    last["buf"] = buf.copy()
+                    last["t"] = time.perf_counter()
                 # 原始抓帧率：**在一切处理之前**记，和"发帧率"分开。
                 # 2026-12-03 真机踩过：界面显示 0.17fps，我以为是 WGC 抓不动大窗口，
                 # 实际是"画面里没有人脸 → 不发帧"。两个数不分开，现场永远分不清
                 # "程序坏了"和"人不在镜头前"。
-                self._cap_n += 1
-                _now_cap = time.perf_counter()
-                if self._cap_t0 <= 0:
-                    self._cap_t0 = _now_cap
-                elif _now_cap - self._cap_t0 >= 1.0:
-                    self.stats.capture_fps = self._cap_n / (_now_cap - self._cap_t0)
-                    self._cap_n = 0
-                    self._cap_t0 = _now_cap
+                # keepalive 复投的帧不是 WGC 真正交付的新帧，不能算进抓帧率
+                if not keepalive:
+                    self._cap_n += 1
+                    _now_cap = time.perf_counter()
+                    if self._cap_t0 <= 0:
+                        self._cap_t0 = _now_cap
+                    elif _now_cap - self._cap_t0 >= 1.0:
+                        self.stats.capture_fps = self._cap_n / (_now_cap - self._cap_t0)
+                        self._cap_n = 0
+                        self._cap_t0 = _now_cap
                 # 先按需把画面转正，再算 ROI：旋转必须在最前，否则后面的框、
                 # 补丁、眨眼坐标全要跟着换坐标系，一处漏改就全错。
                 buf = self._apply_orientation(buf)
@@ -671,6 +681,25 @@ class VideoSource:
             except Exception as e:  # noqa: BLE001
                 self.stats.last_error = f"帧处理异常：{type(e).__name__}: {e}"
 
+        def _feed_keepalive() -> None:
+            """WGC 只在画面变化时交付新帧；静态画面（暂停的视频、静止的投屏）
+            只来 1 帧，之后人脸明明还在，复核却一条都拿不到 —— 现场表现为
+            「采集中 / 证据不足 / 无结论」。这里超过 0.7 秒没新帧就把上一帧
+            原样再走一遍处理（打 keepalive 标记，不计抓帧率）。"""
+            while not self._stop.is_set():
+                time.sleep(0.25)
+                buf = last["buf"]
+                if buf is None or time.perf_counter() - last["t"] < 0.7:
+                    continue
+                try:
+                    on_frame_arrived(
+                        types.SimpleNamespace(frame_buffer=buf, keepalive=True), None)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        threading.Thread(target=_feed_keepalive, daemon=True,
+                         name="cap-keepalive").start()
+
         @capture.event
         def on_closed():  # noqa: ANN202
             self.stats.last_error = self.stats.last_error or "窗口已关闭（或被系统回收）"
@@ -735,11 +764,22 @@ class VideoSource:
                 except Exception:  # noqa: BLE001
                     pass
                 face_box = self.stats.face_box
-                if w > self.max_width:
-                    scale = self.max_width / float(w)
+                # 缩放上限：默认 max_width，但人脸偏小时放宽——ROI 裁得刚好、脸却
+                # 被这一刀缩到上游认不出（实测 596 宽的裁图缩到 384，脸从 178px
+                # 掉到 115px，上游连回 2102「未检测到人脸/tiny」，页面一路「证据不足」）。
+                # 上限 768 是带宽与检测率的折中，uplink_mbps 还是那道软闸。
+                limit = int(self.max_width)
+                face_px_src = int(self.stats.face_px or 0)
+                if face_px_src and face_px_src < self.tiny_face_px:
+                    need = int(round(w * (self.tiny_face_px / float(face_px_src))))
+                    limit = max(limit, min(768, need))
+                if w > limit:
+                    scale = limit / float(w)
                     bgr = cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
                     if face_box:  # 跟着一起缩，否则服务端会在错的位置裁
                         face_box = tuple(int(round(v * scale)) for v in face_box)  # type: ignore[assignment]
+                    if face_px_src:  # 元信息里的 face_px 必须描述「发出去的这张图」
+                        self.stats.face_px = int(round(face_px_src * scale))
                 with self._lock:
                     self.last_bgr = cv2.resize(bgr, (320, int(320 * bgr.shape[0] / max(bgr.shape[1], 1))),
                                                interpolation=cv2.INTER_AREA)

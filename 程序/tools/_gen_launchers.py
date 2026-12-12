@@ -6,6 +6,12 @@ start = r"""@echo off
 chcp 936 >nul
 title 声影鉴真 - 服务（单窗口）
 cd /d "%~dp0程序"
+rem  三方机器上见过 PyInstaller onefile 报「Could not create temporary directory!」：
+rem  它要先往 %TEMP% 解开自己，系统 TEMP 不可写/被策略清空时就起不来。
+rem  包里有可写目录就先把 TEMP 指到包内（建不出来就回落到系统默认，不影响旧机器）。
+if not exist "%~dp0临时" mkdir "%~dp0临时" >nul 2>&1
+if exist "%~dp0临时" set "TEMP=%~dp0临时"
+if exist "%~dp0临时" set "TMP=%~dp0临时"
 rem  一个窗口跑全部服务：上游 / 活体 / 我们的服务端，日志带前缀合并在这里。
 rem  Ctrl+C 或直接关窗口即可全部停止（svc_host 会 terminate 子进程）。
 rem  secrets.bat 里可能只有 PY（shenying 环境），PY_SY 优先、其次 PY、最后 PATH。
@@ -69,6 +75,12 @@ title DualGuard - console
 rem  2026-12-10: the PySide6 client (dist\ShenYingGuard) is retired and no longer
 rem  shipped; the console is now the Electron shell under ui-shell, talking to :8000.
 rem  ASCII only: cmd parses .bat bytes in the OEM codepage.
+rem  三方机器上见过 PyInstaller onefile 报「Could not create temporary directory!」：
+rem  它要先往 %TEMP% 解开自己，系统 TEMP 不可写/被策略清空时就起不来。
+rem  包里有可写目录就先把 TEMP 指到包内（建不出来就回落到系统默认，不影响旧机器）。
+if not exist "%~dp0临时" mkdir "%~dp0临时" >nul 2>&1
+if exist "%~dp0临时" set "TEMP=%~dp0临时"
+if exist "%~dp0临时" set "TMP=%~dp0临时"
 if not exist "%~dp0DualGuard.exe" (
   echo [FAIL] DualGuard.exe not found next to this file.
   pause

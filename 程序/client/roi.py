@@ -141,24 +141,44 @@ class MeetingRoiFinder:
 
         cands = _merge_rects(cands_motion, cands_static)
         src = "motion" if cands_motion else "static"
+        # 有候选、或还没锁定 ROI 时才跑人脸检测；已经锁定时不必每帧都跑
+        det_faces = self._detect_faces(small) if (cands or self._box is None) else []
+        cand: tuple[int, int, int, int] | None = None
+        score = 0.0
+        faces = 0
+        face_px = 0
         if cands:
             # 整帧只检测一次人脸：逐候选检测会因尺寸变化反复重建 DNN 图，慢一个数量级
             cand, score, faces, face_px = self._pick(
-                cands, small, self._detect_faces(small), prev=self._cand
+                cands, small, det_faces, prev=self._cand
             )
-            if cand is not None and self._last_face_rect is not None:
-                # 找到脸就把框收紧到脸周围：会议窗口里大面积是黑边/背景，按整格送出去
-                # 会让编码后的脸只剩几十像素（实测 79px），退化档位判不出、复核器也裁不准。
-                cand = _tighten_to_face(cand, self._last_face_rect, small.shape[1], small.shape[0])
-            if cand is not None:
-                if self._cand is not None and _iou(self._cand, cand) > 0.5:
-                    self._hits += 1
-                else:
-                    self._cand = cand
-                    self._hits = 1
-                if self._hits >= self.need_stable:
-                    self._box = self._smooth(cand, src, score=score, faces=faces,
-                                             face_px=face_px, face_rect=self._last_face_rect)
+        if cand is None and det_faces:
+            # 兜底：整窗一片前景（黑边+人像占满，没有"像视频格"的矩形）或画面完全静止时，
+            # 用最大人脸反推 ROI。12-12 实测：812x1247 的会议窗口里人脸 105x139，
+            # 静态候选为空 → ROI 永远 None，客户端一路「未找到人像，已降帧」，
+            # 画面里明明一张大脸却始终没有结论。
+            fr = max(det_faces, key=lambda r: r[2] * r[3])
+            pad = int(max(fr[2], fr[3]) * 0.8)
+            x0 = max(0, fr[0] - pad)
+            y0 = max(0, fr[1] - pad)
+            x1 = min(int(small.shape[1]), fr[0] + fr[2] + pad)
+            y1 = min(int(small.shape[0]), fr[1] + fr[3] + pad)
+            cand = (x0, y0, x1 - x0, y1 - y0)
+            self._last_face_rect = fr
+            src, score, faces, face_px = "face", 0.0, len(det_faces), int(min(fr[2], fr[3]))
+        if cand is not None and self._last_face_rect is not None:
+            # 找到脸就把框收紧到脸周围：会议窗口里大面积是黑边/背景，按整格送出去
+            # 会让编码后的脸只剩几十像素（实测 79px），退化档位判不出、复核器也裁不准。
+            cand = _tighten_to_face(cand, self._last_face_rect, small.shape[1], small.shape[0])
+        if cand is not None:
+            if self._cand is not None and _iou(self._cand, cand) > 0.5:
+                self._hits += 1
+            else:
+                self._cand = cand
+                self._hits = 1
+            if self._hits >= self.need_stable:
+                self._box = self._smooth(cand, src, score=score, faces=faces,
+                                         face_px=face_px, face_rect=self._last_face_rect)
         return self._box
 
     # ------------------------------------------------------------------ 内部

@@ -481,8 +481,12 @@ class Capture:
         # 第五轮 P1-5：WGC 每帧失败（The target source has been closed）时进程还 running、
         # 页面显示「采集中」，却一帧都出不去。同一个「发帧」数卡住 20 秒就收掉，
         # 让页面如实变成「没在采 + 原因」，用户知道要重新选窗。
+        # 12-12 第五轮现场：腾讯会议的手机视频小窗只给得出 1 帧，之后 WGC 再也拿不到画，
+        # 旧逻辑 20 秒后直接收摊 —— 用户看到的是「采集中却一直黑、然后莫名停了」。
+        # 改成：卡住就先换下一个候选窗（最多 3 个），都不行才停，并把原因写清楚。
         last_frames = -1
         stall = 0
+        tried = {int(hwnd)}
         while not self._watch_stop:
             time.sleep(2.0)
             if self._watch_stop:
@@ -498,8 +502,14 @@ class Capture:
                 else:
                     stall += 2
                     if stall >= 20:
-                        self.err = ("采集端连续 20 秒没有出帧（WGC 抓不到这个窗口，"
-                                    "常见于窗口被关闭/最小化/切到独占全屏），已停止采集，请重新选窗")
+                        nxt = self._switch_candidate(tried)
+                        if nxt:
+                            hwnd = nxt
+                            last_frames, stall = -1, 0
+                            tried.add(int(hwnd))
+                            continue
+                        self.err = ("采集窗口连续 20 秒没有新画面（WGC 抓不到：窗口被关闭/最小化/"
+                                    "独占全屏/放在别的虚拟桌面），换过候选也没成，已停止；请重新选窗口")
                         _log(f"[warn] {self.err}")
                         self.stop()
                         return
@@ -514,6 +524,24 @@ class Capture:
             except Exception as e:       # noqa: BLE001
                 _log(f"[watch] 停止失败：{e!r}")
             return
+
+    def _switch_candidate(self, tried: set) -> int:
+        """当前窗卡住了：换一个没试过的候选窗重启采集，成功返回新 hwnd，否则 0。"""
+        try:
+            cands = [w for w in list_windows() if int(w["hwnd"]) not in tried][:3]
+        except Exception as exc:            # noqa: BLE001
+            _log(f"[auto] 枚举候选失败：{exc!r}")
+            return 0
+        for w in cands:
+            self._stop_impl()
+            r = self.start(int(w["hwnd"]), w["title"], None)
+            if not r.get("ok"):
+                continue
+            ok, _st = _wait_frames(4.0)
+            if ok:
+                _log(f"[auto] 上一个窗口抓不到画面，自动改 {w['title']!r}（{w['kind']}）")
+                return int(w["hwnd"])
+        return 0
 
     def start(self, hwnd: int, title: str, roi_norm: tuple | None = None) -> dict:
         if self.running():
@@ -577,6 +605,10 @@ class Capture:
 
     def stop(self) -> dict:
         self._watch_stop = True
+        return self._stop_impl()
+
+    def _stop_impl(self) -> dict:
+        """真正停子进程；**不动** _watch_stop，给看护线程换窗口时用。"""
         with self.lock:
             p = self.proc
         if p is None or p.poll() is not None:

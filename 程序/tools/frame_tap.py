@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import threading
 import sys
 import time
 from pathlib import Path
@@ -46,8 +47,40 @@ def main() -> int:
         return 2
 
     min_interval = int(1000 / max(args.fps, 1.0))
-    last = [0.0]
+    last = [0.0]          # 上一个"真帧"的时间，用来限流
+    last_write = [0.0]    # 上一次写盘的时间（含复投）
+    cached = [None]       # 最近一帧缩好的 BGR，静止画面靠它保活
+    lock = threading.Lock()
     written = [0]
+
+    def _write(bgr):
+        try:
+            ok, enc = cv2.imencode(".jpg", bgr,
+                                   [int(cv2.IMWRITE_JPEG_QUALITY), args.quality])
+            if not ok:
+                return
+            with lock:
+                tmp.write_bytes(enc.tobytes())
+                os.replace(tmp, out)
+                last_write[0] = time.time()
+            written[0] += 1
+            if written[0] in (1, 10) or written[0] % 200 == 0:
+                print(f"[frame-tap] 已写 {written[0]} 帧 "
+                      f"{bgr.shape[1]}x{bgr.shape[0]}", flush=True)
+        except Exception as e:                   # noqa: BLE001
+            print(f"[frame-tap] 写盘异常：{type(e).__name__}: {e}", flush=True)
+
+
+    def _keepalive():
+        """WGC 只在画面变化时交付新帧。静止窗口（暂停的视频、静止投屏）只来
+        一两帧，之后 /capture/frame.jpg 因为"3 秒没更新"被判过期返回 404，
+        网页上的实时画面就一直是黑的。这里每秒把缓存的最后一帧重写一次。"""
+        while True:
+            time.sleep(0.5)
+            bgr = cached[0]
+            if bgr is None or time.time() - last_write[0] < 1.2:
+                continue
+            _write(bgr)
 
     try:
         cap = WindowsCapture(
@@ -77,14 +110,8 @@ def main() -> int:
             if w > args.max_w:
                 bgr = cv2.resize(bgr, (args.max_w, max(2, round(h * args.max_w / w))),
                                  interpolation=cv2.INTER_AREA)
-            ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), args.quality])
-            if not ok:
-                return
-            tmp.write_bytes(enc.tobytes())
-            os.replace(tmp, out)
-            written[0] += 1
-            if written[0] in (1, 10) or written[0] % 200 == 0:
-                print(f"[frame-tap] 已写 {written[0]} 帧 {bgr.shape[1]}x{bgr.shape[0]}", flush=True)
+            cached[0] = bgr.copy()
+            _write(bgr)
         except Exception as e:                   # noqa: BLE001
             print(f"[frame-tap] 帧处理异常：{type(e).__name__}: {e}", flush=True)
 
@@ -93,6 +120,7 @@ def main() -> int:
         # windows_capture 要求必须注册，否则 start() 直接抛 RuntimeError
         print("[frame-tap] 窗口已关闭", flush=True)
 
+    threading.Thread(target=_keepalive, daemon=True, name="tap-keepalive").start()
     print(f"[frame-tap] 开始 hwnd={args.hwnd} -> {out}", flush=True)
     cap.start()                                  # 阻塞在它自己的消息循环里
     return 0
