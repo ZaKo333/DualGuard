@@ -1513,18 +1513,23 @@ function insufficientReason(frame, summary) {
       // 旧口径/兜底，保留以免历史会话读着是空白
       // 1号 17:5x 明确：后端不发 no_face，上游 2102 走 no_result；
       // 真正的「补丁里没脸」是 patch_no_face。所以这里只做别名。
-      no_face: '采集窗口里没有稳定人脸 —— 换成正在出镜的窗口再试。',
+      no_face: '框里没找到人脸，把脸摆正或重新选窗口',
       no_usable_score: '这一帧两路都没给出分数，暂不下结论。',
       // 2号 19:35（第七轮分工）：这三条是 1号 要拆出来的新枚举，先把话术备好。
-      degraded: '画面经过明显磨皮/降噪，鉴真结果不可信 —— 换一段没磨皮的画面再试。',
-      upstream_timeout: '上游超时，已自动重试 —— 这一轮不计入结论，等下一轮。',
+      degraded: '画面被磨平了（重度磨皮/降噪），证据不足，换个清晰画面或关掉美颜',
+      upstream_timeout: '复核超时，等下一轮（不用重开采集）',
       recheck_unavailable: '复核服务暂不可用，本帧只走本地判据。',
     };
     // 2号 19:15 实测：演示视频 heavy_ratio 0.958，reason 仍是 patch_no_face，
     // 页面只会落到「证据不足」而说不出是哪一类。磨皮 > 一半时先按磨皮说。
+    // 1号 19:30 定：degraded = heavy_ratio>=0.8 且 recheck.ok>=3 且 level 还是空/grey。
+    // 这里只做旧数据的兜底（新枚举没到、reason 还是 patch_no_face 那批），判据跟齐他，
+    // 不然「糊但已判真人」会被说成看不清，方向反了。
     const heavyNow = n(m.heavy_ratio) !== null ? n(m.heavy_ratio) : heavyFromGrades(m.grades, null);
-    if (heavyNow !== null && heavyNow >= 0.5 && m.reason !== 'no_frames') {
-      return `画面经过明显磨皮/降噪（2 档占 ${Math.round(heavyNow * 100)}%），鉴真结果不可信 —— 换一段没磨皮的画面再试。`;
+    const lvl = typeof m.level === 'string' ? m.level : '';
+    const noVerdictYet = lvl === '' || lvl === 'grey';
+    if (heavyNow !== null && heavyNow >= 0.8 && noVerdictYet && m.reason !== 'no_frames') {
+      return `画面被磨平了（重度磨皮/降噪，2 档占 ${Math.round(heavyNow * 100)}%），证据不足，换个清晰画面或关掉美颜`;
     }
     if (map[m.reason]) {
       // 2号 20:08 P1-12：frame_misalign=true 时优先说「框对不上」。
@@ -2739,6 +2744,9 @@ const COUNTER_META = [
   ['too_small', '脸太小', '人脸太小没有送复核的帧数（counters.too_small）'],
   ['patch_noface', '补丁没脸', '判定头连续在补丁里检不到脸（counters.patch_noface）'],
   ['no_face_upstream', '上游没脸', '上游 2102「未检测到人脸」次数（counters.no_face_upstream）'],
+  ['degraded', '磨皮帧', '被判为重度磨皮/降噪、不给分的帧数（counters.degraded）'],
+  ['upstream_timeout', '上游超时', '上游复核超时次数（已排除 2102 没脸，counters.upstream_timeout）'],
+  ['silent_skips', '静音跳过', '整段静音被跳过的次数（counters.silent_skips）'],
 ];
 function counterItems(cnt, misalign) {
   const c = cnt && typeof cnt === 'object' ? cnt : null;
@@ -7008,6 +7016,9 @@ window.SV02 = {
   refreshAll,
   // 纯函数，不碰状态：给 4号 造 2102 时直接喂 counters 验文案，不用真的让上游拒收
   insufficientReason,
+  // counters 现在八键（帧/无结论/脸太小/补丁没脸/上游没脸/磨皮帧/上游超时/静音跳过）
+  // 导出给 4号 直接喂对象验 chips，不用真的跑出这些情况
+  counterItems,
   // 常问入口渲染也放出来：没有后端时可以直接喂 items 验版式
   qaRenderSuggestions,
   refreshSessions,
