@@ -61,11 +61,48 @@ def first_alarm(face_p: float, fus: dict, iv: float, max_batches: int = 40):
     return None, None, f.st.ema
 
 
-def main():
+def replay(seq: list[float], fus: dict, iv: float):
+    """按真实 p_fake 序列喂 Fuser，返回 (批次, 秒, ema, 逐轮明细)。
+
+    2号 12-12 的教训：表里假设"第 1 轮就拿目标分"，但真实片段前两轮只有 0.5~0.6
+    （片头/转场），要多两批才爬到 0.69+，实测首警因此比表晚 ~12 秒。
+    """
+    f = Fuser(FusionConfig(**fus))
+    t = 0.0
+    rows = []
+    for b, p in enumerate(seq, 1):
+        t += iv
+        out, alert = f.update(face_p=float(p), audio_p=None, now=t)
+        rows.append((b, t, float(p), out.get("ema"), out.get("level")))
+        if alert:
+            return b, t, out.get("ema"), rows
+    return None, None, f.st.ema, rows
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seq", default="",
+                    help="真实 p_fake 序列，逗号分隔，如 0.55,0.62,0.69,0.85,0.86")
+    a = ap.parse_args(argv)
+
     fus, iv = _cfg()
     print(f"fusion      = {fus}")
     print(f"interval_s  = {iv}")
     print()
+
+    if a.seq:
+        seq = [float(x) for x in a.seq.replace("，", ",").split(",") if x.strip()]
+        b, secs, ema, rows = replay(seq, fus, iv)
+        print(f"{'轮':>3} {'秒':>6} {'p_fake':>7} {'ema':>7} {'level':>6}")
+        for r in rows:
+            print(f"{r[0]:3d} {r[1]:6.0f} {r[2]:7.2f} {(r[3] or 0):7.3f} {str(r[4] or ''):>6}")
+        if b is None:
+            print(f"\n本次不告警：{len(seq)} 轮后 ema={ema:.3f}")
+        else:
+            print(f"\n首警：第 {b} 轮 / {secs:.0f} 秒（ema={ema:.3f}）")
+        return 0
+
     print(f"{'face_p':>7} {'批次':>4} {'秒':>6} {'ema@告警':>9}")
     for i in range(60, 100):
         p = i / 100.0

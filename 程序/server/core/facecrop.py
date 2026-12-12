@@ -58,9 +58,14 @@ def _ascii_path(p: Path) -> Path:
     except UnicodeEncodeError:
         pass
     tmp = Path(tempfile.gettempdir()) / f"sy_yunet_{hashlib.md5(str(p).encode()).hexdigest()[:10]}.onnx"
-    if not tmp.is_file() or tmp.stat().st_size != p.stat().st_size:
-        shutil.copyfile(p, tmp)
-    return tmp
+    try:
+        if not tmp.is_file() or tmp.stat().st_size != p.stat().st_size:
+            shutil.copyfile(p, tmp)
+        return tmp
+    except OSError:
+        # 最后一道兜底：TEMP 也写不进去时，宁可把原路径交给 OpenCV 试一次（新版可能能读），
+        # 也不要在这里抛异常把"检测器初始化"整条打断 —— 那会表现成"一直没脸"。
+        return p
 
 
 class FaceCropper:
