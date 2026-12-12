@@ -132,6 +132,26 @@ def _take_lock() -> None:
         pass
 
 
+# 判"已经在跑"只认这两个端口：上游 + 服务端。采集口 :8770 是可选件
+# （用户没点"开始采集"时它不 LISTEN），拿它当必要条件会让第二个启动器起全套、
+# 把正在跑的那一路顶掉（12-12 实测，老 8000/20091 被杀、端口换主）。
+RUNNING_PORTS = (("PORT_FACE", 20091), ("PORT_OURS", 8000))
+
+
+def partial_stack_warning(c: dict) -> str:
+    """半死状态下给一句人话；完整（两个都在听）或服务端都没起时返回空串。
+
+    这种情况下面会起全套并停掉残留服务端，所以要先说明白，别让用户以为
+    "只是把窗口提到前台"。
+    """
+    ours = int(c.get("PORT_OURS") or 8000)
+    foe = int(c.get("PORT_FACE") or 20091)
+    if port_listening(ours) and not port_listening(foe):
+        return (f"[warn] :{ours} 已被占用但不完整（上游 :{foe} 没在听）。"
+                f"下面会接管：残留的服务端会被停掉再重新起。")
+    return ""
+
+
 BACKEND_BAT = SRC / "configs" / "backend.bat"
 LOCAL_BAT = SRC / "configs" / "backend.local.bat"   # install_env.py --bootstrap 生成
 SECRETS_BAT = SRC / "secrets.bat"
@@ -1303,11 +1323,14 @@ def main(argv: list[str] | None = None) -> int:
     _take_lock()
 
     try:
-        # 判"已经在跑"看的是 上游 + 服务端 + 采集口(:8770)。
+        # 判"已经在跑"只看**必须有**的两个端口：上游 + 服务端。
         # 别用 PORT_LIVE —— 那是 h5 活体口(20090)，正常启动根本不起，会导致这条捷径永不命中，
         # 于是第二个启动器照常起一遍、退出时还把第一个实例的服务全停了（12-11 实测）。
-        _up = [int(c.get(k) or d) for k, d in
-               (("PORT_FACE", 20091), ("PORT_OURS", 8000), ("CAPTURE", 8770))]
+        # 也别再要求采集口 :8770 —— 12-12 实测：用户只开客户端、没点"开始采集"时 8770 不 LISTEN，
+        # 这条捷径判定"没在跑"，第二个启动器起全套、把老的一路顶掉（老 8000/20091 被杀、端口换主，
+        # 用户只看到界面短暂重连）。采集口是可选件，不能当必要条件。
+        # 启动锁 launcher.lock 也不能当唯一依据：启动器把整套起完就退出，锁被 atexit 清掉。
+        _up = [int(c.get(k) or d) for k, d in RUNNING_PORTS]
         # 只有「起整套」才走这条捷径：--only pet / --only shell 是单独补某个进程用的
         if args.only is None and all(port_listening(p) for p in _up):
             print("=" * 78)
@@ -1321,6 +1344,14 @@ def main(argv: list[str] | None = None) -> int:
                 except Exception:  # noqa: BLE001
                     pass
             return 0
+    except Exception:  # noqa: BLE001
+        pass
+    # 走到这里说明不完整（例如只有一个端口在听）：下面会起全套并停掉残留进程。
+    # 明确说一句，别让用户以为"只是把窗口提到前台"。
+    try:
+        _hint = partial_stack_warning(c)
+        if _hint:
+            print(_hint)
     except Exception:  # noqa: BLE001
         pass
     api_base = f"http://127.0.0.1:{ours}"
