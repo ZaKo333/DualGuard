@@ -61,7 +61,7 @@ def first_alarm(face_p: float, fus: dict, iv: float, max_batches: int = 40):
     return None, None, f.st.ema
 
 
-def replay(seq: list[float], fus: dict, iv: float):
+def replay(seq: list[float], fus: dict, iv: float, kind: str = "p_fake"):
     """按真实 p_fake 序列喂 Fuser，返回 (批次, 秒, ema, 逐轮明细)。
 
     2号 12-12 的教训：表里假设"第 1 轮就拿目标分"，但真实片段前两轮只有 0.5~0.6
@@ -72,7 +72,10 @@ def replay(seq: list[float], fus: dict, iv: float):
     rows = []
     for b, p in enumerate(seq, 1):
         t += iv
-        out, alert = f.update(face_p=float(p), audio_p=None, now=t)
+        # `kind="fused"`：2号 20:23 贴的那串（0.567/0.649/…）是 `/ws/view` 里**融合后**的 p，
+        # 已经乘过 0.9 的单模态折；直接当 p_fake 喂会再乘一次，把首警推后一轮。
+        face_p = float(p) / 0.9 if kind == "fused" else float(p)
+        out, alert = f.update(face_p=face_p, audio_p=None, now=t)
         rows.append((b, t, float(p), out.get("ema"), out.get("level")))
         if alert:
             return b, t, out.get("ema"), rows
@@ -83,7 +86,11 @@ def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument("--seq", default="",
-                    help="真实 p_fake 序列，逗号分隔，如 0.55,0.62,0.69,0.85,0.86")
+                    help="真实 p_fake 序列，逗号分隔，如 0.63,0.72,0.77,0.81")
+    ap.add_argument("--seq-kind", default="p_fake", choices=("p_fake", "fused"),
+                    help="序列是上游原始分（p_fake）还是 /ws/view 里的融合分（fused）")
+    ap.add_argument("--interval", type=float, default=0.0,
+                    help="覆盖批次间隔（秒）；实测「首轮立刻、之后每 5.5s」时用它复算")
     a = ap.parse_args(argv)
 
     fus, iv = _cfg()
@@ -93,8 +100,9 @@ def main(argv=None):
 
     if a.seq:
         seq = [float(x) for x in a.seq.replace("，", ",").split(",") if x.strip()]
-        b, secs, ema, rows = replay(seq, fus, iv)
-        print(f"{'轮':>3} {'秒':>6} {'p_fake':>7} {'ema':>7} {'level':>6}")
+        b, secs, ema, rows = replay(seq, fus, (a.interval or iv), a.seq_kind)
+        print(f"seq-kind={a.seq_kind}  interval={a.interval or iv}s")
+        print(f"{'轮':>3} {'秒':>6} {'输入':>7} {'ema':>7} {'level':>6}")
         for r in rows:
             print(f"{r[0]:3d} {r[1]:6.0f} {r[2]:7.2f} {(r[3] or 0):7.3f} {str(r[4] or ''):>6}")
         if b is None:
@@ -103,14 +111,31 @@ def main(argv=None):
             print(f"\n首警：第 {b} 轮 / {secs:.0f} 秒（ema={ema:.3f}）")
         return 0
 
-    print(f"{'face_p':>7} {'批次':>4} {'秒':>6} {'ema@告警':>9}")
+    enter_p = float(fus.get("enter_p") or 0.65)
+    print(f"{'face_p':>7} {'批次':>4} {'秒':>6} {'ema@告警':>9} {'预热':>4}")
     for i in range(60, 100):
         p = i / 100.0
         b, secs, ema = first_alarm(p, fus, iv)
+        # 「预热批」= ema 还没进带的批次数（这几批只是把 EMA 抬上去，不投票）
+        warm = 0
+        if b is not None:
+            f = Fuser(FusionConfig(**fus))
+            for k in range(1, b + 1):
+                out, alert = f.update(face_p=p, audio_p=None, now=k * iv)
+                if float(out.get("ema") or 0) < enter_p:
+                    warm = k
+                if alert:
+                    break
         if b is None:
-            print(f"{p:7.2f} {'—':>4} {'永不':>6} {ema:9.3f}")
+            print(f"{p:7.2f} {'—':>4} {'永不':>6} {ema:9.3f} {'—':>4}")
         else:
-            print(f"{p:7.2f} {b:4d} {secs:6.0f} {ema:9.3f}")
+            print(f"{p:7.2f} {b:4d} {secs:6.0f} {ema:9.3f} {warm:4d}")
+    print()
+    print('预热=0 表示该 p 从第一批就进带（ema 首轮就 = 0.9p >= enter_p）。')
+    print('真实片段前两批往往只有 0.55~0.65（片头/转场），那两批只抬 EMA 不投票，')
+    print('用 --seq 回放实测序列才看得到，例：')
+    print('  --seq 0.567,0.649,0.692,0.731,0.748,0.752 --seq-kind fused --interval 5.55')
+    print('  → 第 6 轮 / 33 秒（2 批预热 + 4 批达标）')
     return 0
 
 
