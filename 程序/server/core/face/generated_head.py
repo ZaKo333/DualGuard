@@ -110,6 +110,12 @@ def autoload(mode: str = "dry-run") -> tuple[bool, str]:
     except ImportError:                                # 脚本方式跑时
         import generated_scorer as gs                  # type: ignore
 
+    if _scorer is not None:
+        # 幂等：已经加载过就只改开关，不再 build 1.2 GB ONNX。
+        # 12-12 实测：每次重建 2.7 s，而 Session.__init__ 每建一个会话都要调这里，
+        # 等于把事件循环堵 2.5 s（同机采集端 87 次握手超时就是这么来的）。
+        configure(mode=mode)
+        return True, f"ok（已加载 mode={MODE} thr={_thr:.2f}）"
     ok, why = gs.available()
     if not ok:
         return False, why

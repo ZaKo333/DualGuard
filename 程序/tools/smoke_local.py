@@ -72,7 +72,8 @@ def http_json(path: str, token: str, timeout: float = 5.0) -> dict | None:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
-    except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError):
+    except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError,
+            TimeoutError, OSError):      # 服务端堵住时抛的是裸 TimeoutError（第五轮 N7）
         return None
 
 

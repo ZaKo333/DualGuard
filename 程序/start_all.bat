@@ -88,6 +88,10 @@ if not defined PY_RHAI if exist "%~dp0..\运行环境\python311\python.exe" set "PY_
 if not defined PY_SY   if exist "%~dp0..\运行环境\python311\python.exe" set "PY_SY=%~dp0..\运行环境\python311\python.exe"
 if not exist "%PY_RHAI%" goto :err_env
 if not exist "%PY_SY%"   goto :err_env
+if exist "%SUITE%\rh-ai-detector\app.py" goto :suite_ok
+rem 产品包里没有 C:\rh-suite2：回落到随包的鉴真套件（第五轮 P1-2 / N8）
+if exist "%~dp0..\鉴真模型\RealHuman-Detection-Suite-v2.1\RealHuman-Detection-Suite\rh-ai-detector\app.py" set "SUITE=%~dp0..\鉴真模型\RealHuman-Detection-Suite-v2.1\RealHuman-Detection-Suite"
+:suite_ok
 if not exist "%SUITE%\rh-ai-detector\app.py" goto :err_suite
 if not exist "%LOGDIR%" mkdir "%LOGDIR%"
 

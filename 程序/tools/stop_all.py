@@ -83,6 +83,27 @@ def _pids_by_cmdline(markers: tuple[str, ...]) -> list[int]:
     return hit
 
 
+def _pids_by_image(name: str) -> list[int]:
+    """按镜像名找进程。
+
+    第五轮 N1：服务端 accept 抛 WinError 64 之后会「端口没了、进程还活着」，
+    只按端口找就漏掉它——04 停完看着干净，下次启动却起不来，反复累积僵尸。
+    """
+    try:
+        out = _run(["powershell", "-NoProfile", "-Command",
+                    f"Get-Process -Name '{name}' -ErrorAction SilentlyContinue | "
+                    "Select-Object -ExpandProperty Id"],
+                   capture_output=True, text=True, timeout=20)
+    except Exception:
+        return []
+    pids = []
+    for line in (out.stdout or "").splitlines():
+        line = line.strip()
+        if line.isdigit():
+            pids.append(int(line))
+    return pids
+
+
 def _pid_on_port(port: int) -> int | None:
     try:
         out = _run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=20).stdout
@@ -153,6 +174,8 @@ def main(argv: list[str] | None = None) -> int:
         ("悬浮球", _pid_file("ball.pid", ("ball_state_host",))),
         ("采集口", [p for p in [_pid_on_port(PORTS["capture"])] if p]),
         ("服务端", [p for p in [_pid_on_port(PORTS["server"])] if p]),
+        # 端口没了但镜像还在 → 一并收掉（同一个 exe 可能只剩僵尸）
+        ("服务端(镜像)", [p for p in _pids_by_image("ShenYingServer")]),
     ]
     if not args.keep_upstream:
         jobs.append(("上游", [p for p in [_pid_on_port(PORTS["upstream"])] if p]))
@@ -177,6 +200,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.quiet:
         log(f"完成：停掉 {stopped} 个进程" if stopped else "完成：没有需要停的进程")
+    # 第五轮 N8 附带：svc_host / 启动器被强杀时来不及删自己的锁文件，
+    # 下一次启动会被一句「已经有一个服务窗口在运行」挡在门外（12-12 实测）。
+    # 停服务就是「确认没人占端口了」，顺手把锁清掉。
+    for name in (".svc_host.pid", "launcher.lock"):
+        f = OUT / name
+        try:
+            if f.exists():
+                f.unlink()
+                say(f"已清锁文件 {name}")
+        except OSError as exc:                       # noqa: BLE001
+            say(f"锁文件 {name} 没清掉：{exc}", "warn")
+
     return 0
 
 

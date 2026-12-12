@@ -32,6 +32,19 @@ from typing import Callable, Iterable
 
 import numpy as np
 
+# 第五轮 N9：回环/麦克风偶发丢帧时 soundcard 每 20ms 刷一条
+# `SoundcardRuntimeWarning: data discontinuity in recording`，把 launcher_pet.log
+# 顶到 5.8MB/h，真正有用的 [audio]/[gate] 反而被埋掉。丢帧本身由 VAD 的重采样兜着，
+# 这里只关掉警告，不关采集。
+try:
+    import warnings as _warnings
+
+    import soundcard as _sc
+
+    _warnings.filterwarnings("ignore", category=_sc.SoundcardRuntimeWarning)
+except Exception:  # noqa: BLE001
+    pass
+
 SR = 16000
 BLOCK_MS = 20                      # Silero VAD 要求 512 样本窗口 @16k，20ms=320 也行，内部会攒
 PROJECT_ROOT = Path(__file__).resolve().parents[3]

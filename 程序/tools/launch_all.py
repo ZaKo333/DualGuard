@@ -65,6 +65,73 @@ else:
     SRC = HERE.parent                            # 程序/
     ROOT = SRC.parent                            # 项目根
 LOGDIR = SRC / "out"
+
+LAUNCH_LOCK = LOGDIR / "launcher.lock"
+
+
+def _proc_created(pid: int) -> float:
+    """进程创建时间（epoch 秒）；拿不到返回 0.0。用来识破 pid 复用。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, int(pid))      # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return 0.0
+        try:
+            created, exited = wintypes.FILETIME(), wintypes.FILETIME()
+            kernel, user = wintypes.FILETIME(), wintypes.FILETIME()
+            if not k32.GetProcessTimes(h, ctypes.byref(created), ctypes.byref(exited),
+                                       ctypes.byref(kernel), ctypes.byref(user)):
+                return 0.0
+            ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+            return ticks / 1e7 - 11644473600.0
+        finally:
+            k32.CloseHandle(h)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def _lock_holder() -> int:
+    """启动锁的持有者 pid（还活着才算）；没有/已死/pid 被复用都返回 0。"""
+    try:
+        raw = LAUNCH_LOCK.read_text(encoding="utf-8", errors="replace").split()
+        pid = int(raw[0])
+        created = float(raw[1]) if len(raw) > 1 else 0.0
+    except Exception:  # noqa: BLE001
+        return 0
+    if pid <= 0 or pid == os.getpid():
+        return 0
+    cur = _proc_created(pid)
+    if cur <= 0.0:
+        return 0
+    if created > 0.0 and abs(cur - created) > 3.0:
+        return 0          # 同一个 pid 现在是别的进程了
+    return pid
+
+
+def _drop_lock() -> None:
+    try:
+        raw = LAUNCH_LOCK.read_text(encoding="utf-8", errors="replace").split()
+        if raw and int(raw[0]) == os.getpid():
+            LAUNCH_LOCK.unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _take_lock() -> None:
+    try:
+        import atexit
+
+        LOGDIR.mkdir(parents=True, exist_ok=True)
+        LAUNCH_LOCK.write_text(f"{os.getpid()} {_proc_created(os.getpid()):.0f}\n",
+                               encoding="utf-8")
+        atexit.register(_drop_lock)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 BACKEND_BAT = SRC / "configs" / "backend.bat"
 LOCAL_BAT = SRC / "configs" / "backend.local.bat"   # install_env.py --bootstrap 生成
 SECRETS_BAT = SRC / "secrets.bat"
@@ -437,6 +504,9 @@ def start_upstream(c: dict, wait: float) -> subprocess.Popen | None:
         return None
     env = {
         "PYTHONPATH": str(SRC / "_windows_shim"),
+        # 用户机器上 %APPDATA%\Python\Py311\site-packages 里的旧 fastapi/starlette/cv2
+        # 会遮蔽随包那份（第五轮实测 8 条测试红、Router(on_startup) TypeError）。
+        "PYTHONNOUSERSITE": "1",
         "RHAI_API_KEY": c.get("SHENYING_RECHECK_KEY") or "",
         "RHAI_PORT": port,
         "RHAI_INTRA_THREADS": "6",
@@ -685,7 +755,7 @@ def start_capture_host(c: dict, base: str) -> subprocess.Popen | None:
     所以采集进程不带界面，网页通过 http://127.0.0.1:8770 列窗口 / 开始 / 停止。
     """
     py = c.get("PY_SY") or sys.executable
-    env = {"PYTHONPATH": str(SRC), "PY_SY": py,
+    env = {"PYTHONPATH": str(SRC), "PY_SY": py, "PYTHONNOUSERSITE": "1",
            "SHENYING_CAPTURE_PORT": os.environ.get("SHENYING_CAPTURE_PORT", "8770")}
     p = spawn("capture_host", [py, "-m", "tools.capture_host"], SRC, env)
     time.sleep(1.2)
@@ -1210,6 +1280,28 @@ def main(argv: list[str] | None = None) -> int:
 
     # 三方测试 P1-8：整套已经在跑时再双击，原来悄无声息地退出，用户以为点了没反应。
     # 这里明确说一句，并把已有的客户端窗口提到前台（壳自己是单实例，会自己聚焦）。
+    # 第五轮 N5：启动窗口里三端口还没全 LISTEN，上面那条按端口的判断会漏，
+    # 于是第二个启动器又起一套、两个实例抢端口，卡在「上游 :20091 180s 没 LISTEN」。
+    # 这里用启动锁：谁先起谁持有，后来者只把已有窗口提上来。
+    holder = _lock_holder()
+    if args.only is None and holder:
+        print("=" * 78)
+        print(f"DualGuard 正在启动/已经在运行（pid={holder}），这一份不再重复启动。")
+        print("        要重启就点 04-停止服务.bat，或者关掉客户端窗口让它自己退干净。")
+        print("=" * 78)
+        if not args.no_shell and not args.no_client:
+            try:
+                start_shell(c, base, hold=True)
+            except Exception:  # noqa: BLE001
+                pass
+        # 12-12 实测：这一支走完 return 0 进程仍挂着（壳秒退后还有非守护线程吊着），
+        # 任务管理器里会多留一个 DualGuard.exe。这条路本来就没活可干（服务在别人手里），
+        # 直接结束进程，别留影子。
+        print("[done] 已把窗口交给在运行的那一份，本进程退出。", flush=True)
+        sys.stdout.flush()
+        os._exit(0)
+    _take_lock()
+
     try:
         # 判"已经在跑"看的是 上游 + 服务端 + 采集口(:8770)。
         # 别用 PORT_LIVE —— 那是 h5 活体口(20090)，正常启动根本不起，会导致这条捷径永不命中，

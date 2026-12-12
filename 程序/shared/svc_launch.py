@@ -90,7 +90,8 @@ def ensure_services(log=print) -> tuple[bool, str]:
             cwd=str(repo),
             creationflags=CREATE_NEW_CONSOLE,
             close_fds=True,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"},
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
+                 "PYTHONNOUSERSITE": "1"},
         )
     except Exception as exc:  # noqa: BLE001
         msg = f"起服务失败：{exc}"

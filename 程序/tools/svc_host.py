@@ -189,6 +189,16 @@ def build_services(args: argparse.Namespace) -> tuple[list[Svc], dict[str, str]]
     secrets = _read_bat(ROOT / "secrets.bat")
     profile = backend.get("PROFILE_ID", "?")
     suite = Path(backend.get("SUITE", str(PROJECT / "鉴真模型")))
+    # 第五轮 N8：backend.bat 里的 SUITE 是开发机的 junction（C:\rh-suite2）。
+    # 测试机上没这个路径，这里不兜底就会出现「上游代码不存在」→ :20091 起不来。
+    # 找不到 app.py 就退回包里自带的套件（与 launch_all.cfg() 的产品包模式同一口径）。
+    if not (suite / "rh-ai-detector" / "app.py").is_file():
+        _bundled = ROOT.parent / "鉴真模型" / "RealHuman-Detection-Suite-v2.1" / "RealHuman-Detection-Suite"
+        if not (_bundled / "rh-ai-detector" / "app.py").is_file():
+            _bundled = ROOT / "鉴真模型" / "RealHuman-Detection-Suite-v2.1" / "RealHuman-Detection-Suite"
+        if (_bundled / "rh-ai-detector" / "app.py").is_file():
+            print(f"[suite] backend.bat 的 SUITE 走不通（{suite}）→ 用包内的 {_bundled}", flush=True)
+            suite = _bundled
     # shim 原来跟着 v2.0 套件目录放，2026-12-01 删掉 v2.0 后挪进源码树——
     # 它服务的是**对方两个服务**（都用 resource.getrusage），跟哪一套权重无关。
     shim = ROOT / "_windows_shim"
@@ -218,7 +228,9 @@ def build_services(args: argparse.Namespace) -> tuple[list[Svc], dict[str, str]]
     akey = secrets.get("SHENYING_AUDIO_RECHECK_KEY", key)
     lkey = secrets.get("SHENYING_LIVENESS_KEY", "")
 
-    common = {"PYTHONPATH": str(shim), "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+    common = {"PYTHONPATH": str(shim), "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
+              # 挡掉用户级 site-packages 里的旧 fastapi/starlette（第五轮 N3）
+              "PYTHONNOUSERSITE": "1"}
 
     # 上游是 torch 推理：不设上限时它按"硬件线程数"开并行区（24 核机器 = 24 线程），
     # 一次 cascade 就把整机 CPU 顶到 80%+，用户会以为程序失控。这里三处一起限：

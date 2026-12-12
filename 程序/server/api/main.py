@@ -1472,6 +1472,16 @@ async def ws_session(ws: WebSocket, token: str = Query(default="")) -> None:
         return
 
     await ws.accept()
+    # 整脸生成轴是 1.2 GB ONNX，首次加载 12-12 实测 2.7 s，而本函数是单线程事件循环，
+    # 同步加载会让同机采集端的握手超时（第五轮实测 87 次）。已加载时 autoload 只回读。
+    try:
+        from server.core.face import generated_head as _gh
+        if not _gh.loaded():
+            await asyncio.to_thread(
+                _gh.autoload,
+                (os.getenv("SHENYING_GENERATED_AXIS") or "enforce").strip().lower())
+    except Exception as exc:                     # noqa: BLE001
+        _say(f"[session] 生成轴预加载失败：{type(exc).__name__}: {exc}")
     sid = f"{client_ip}-{int(time.time())}-{len(LIVE)}"
     _recheck = make_rechecker()
     _audio_recheck = make_audio_rechecker()
