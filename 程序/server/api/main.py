@@ -540,13 +540,61 @@ def _probe_http(base: str, key: str) -> tuple[bool, str]:
         return False, f"{type(e).__name__}"
 
 
+
+# 上游 /api/health 的降级信息：5号 19:20 要页面能看见「上游自报降级」。
+# 页面直连 20091 会被 403（上游也校验 key），所以由这里代问一次、15 秒缓存，
+# 拿不到就**不带这个键**（缺字段前端静默不生效，不会误红）。
+_UP_HEALTH: dict = {"t": 0.0, "degraded": None, "front": None, "ttl": 15.0}
+
+
+def _upstream_health_sync():
+    """问上游 /api/health，返回 (degraded, front.detector)；失败给 (None, None)。"""
+    import json
+    import urllib.request
+
+    base = str(RECHECK_CFG.get("url", "") or "")
+    key = str(RECHECK_CFG.get("key", "") or "")
+    if not base:
+        return None, None
+    i = base.find("/api/")
+    root = base[:i] if i > 0 else base.rstrip("/")
+    req = urllib.request.Request(root.rstrip("/") + "/api/health",
+                                 headers={"X-API-Key": key} if key else {})
+    try:
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception:
+        return None, None
+    if not isinstance(data, dict):
+        return None, None
+    # 上游走统一信封：{"code": 0, "data": {...}}，字段都在 data 里
+    if isinstance(data.get("data"), dict):
+        data = data["data"]
+    deg = data.get("degraded")
+    models = data.get("models") if isinstance(data.get("models"), dict) else {}
+    front = models.get("front") if isinstance(models.get("front"), dict) else {}
+    det = (front or {}).get("detector")
+    return (deg if isinstance(deg, list) else None), (det if isinstance(det, str) else None)
+
+
+def _upstream_health():
+    now = time.time()
+    ttl = float(_UP_HEALTH.get("ttl") or 15.0)
+    if now - float(_UP_HEALTH.get("t") or 0.0) < ttl:
+        return _UP_HEALTH["degraded"], _UP_HEALTH["front"]
+    deg, det = _upstream_health_sync()
+    _UP_HEALTH.update(t=now, degraded=deg, front=det)
+    return deg, det
+
 @app.get("/healthz")
 async def healthz() -> dict:
+    # 降级信息只做锦上添花：拿不到就不带键，别拖慢首屏（15 秒缓存 + 线程里问）。
+    _deg, _det = await asyncio.to_thread(_upstream_health)
     # 2号 2026-12-07 23:05 拍板（Q「服务状态」）：手工起 `dist\ShenYingServer` 那条路不会跑
     # `_ensure_upstream_keys()`，整脸生成轴会**静默**不工作（`/ws/view` 推的帧里连
     # `generated` 键都没有）。改启动顺序风险更大，所以按他倾向的方案 2：**把静默变可见**。
     gen_ok, gen_why = _generated_state()
-    return {
+    payload = {
         "ok": True,
         "version": PROTOCOL_VERSION,
         "uptime_s": round(time.time() - STARTED, 1),
@@ -557,6 +605,11 @@ async def healthz() -> dict:
         "generated_available": gen_ok,
         "generated_reason": gen_why,
     }
+    if _deg is not None:
+        payload["degraded"] = _deg
+    if _det is not None:
+        payload["front_detector"] = _det
+    return payload
 
 
 _GEN_CACHE: dict = {"t": 0.0, "ok": False, "why": "", "ttl": 30.0}
