@@ -6117,32 +6117,36 @@ function qaChip(question, layer) {
   return chip;
 }
 
+let qaSugExpanded = false;   // 左右两侧共用同一个展开状态，点哪边都一起开
+
 function qaRenderSuggestions(items) {
+  const HERO_SHOW = 4;
+  const HOT_SHOW = 5;
+  const toggle = (box, cls) => {
+    if (items.length <= HOT_SHOW) return;
+    const more = el('button', cls, qaSugExpanded ? '收起' : `展开全部 ${items.length} 条`);
+    more.type = 'button';
+    more.addEventListener('click', () => {
+      qaSugExpanded = !qaSugExpanded;
+      qaRenderSuggestions(items);
+    });
+    box.append(more);
+  };
+
   const heroBox = $('#qaSuggest');
   if (heroBox) {
-    // 左板块只露 4 条，第五条位置放「展开全部」——不展开时长这样，展开后铺满全部
-    const HERO_SHOW = 4;
-    const expandable = items.length > HERO_SHOW;
-    const expanded = heroBox.dataset.expanded === '1';
     heroBox.replaceChildren();
-    const shown = expanded ? items : items.slice(0, HERO_SHOW);
+    const shown = qaSugExpanded ? items : items.slice(0, HERO_SHOW);
     for (const item of shown) heroBox.append(qaChip(item.question, item.layer));
-    if (expandable) {
-      const more = el('button', 'qa-chip qa-chip-more', expanded ? '收起' : `展开全部 ${items.length} 条`);
-      more.type = 'button';
-      more.addEventListener('click', () => {
-        heroBox.dataset.expanded = expanded ? '0' : '1';
-        qaRenderSuggestions(items);
-      });
-      heroBox.append(more);
-    }
+    if (items.length > HERO_SHOW) toggle(heroBox, 'qa-chip qa-chip-more');
   }
+
   const hotBox = $('#qaHot');
   if (hotBox) {
-    // 右侧常问入口只留 5 条：撑太高的板块会把整页拉长，剩下的靠左板块「展开全部」看
+    // 收起时只画 5 条：右栏还要放知识库概览，铺满会把整块顶出可视区
     hotBox.replaceChildren();
-    for (const item of items.slice(0, 5)) hotBox.append(qaChip(item.question, item.layer));
-    if (items.length > 5) hotBox.append(el('div', 'qa-hot-more', `还有 ${items.length - 5} 条 —— 点左侧「展开全部」看`));
+    const shown = qaSugExpanded ? items : items.slice(0, HOT_SHOW);
+    for (const item of shown) hotBox.append(qaChip(item.question, item.layer));
   }
 }
 

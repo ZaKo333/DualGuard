@@ -1780,8 +1780,14 @@
 [data-monitor] .verdict-more .verdict-chips{ margin-bottom:8px; }
 [data-monitor] .verdict-more .score-line{ justify-content:flex-start; }
 [data-monitor] .verdict-more .verdict-score .score-label{ margin-bottom:2px; }
-/* 常问入口收 5 条、左板块可展开全部：让右侧板块高度跟左侧齐平 */
+/* 常问入口收 5 条、左右共用「展开全部」：右栏总高对齐左侧，展开时卡片内部滚动 */
 [data-monitor] .qa-chips .qa-chip-more{ border-style:dashed; color:var(--muted); }
 [data-monitor] .qa-chips .qa-chip-more:hover{ color:var(--text-2); border-color:rgba(16,24,40,.42); }
-[data-monitor] .qa-hot-more{ font-size:10px; color:var(--dim); padding:2px 2px 0; }
-[data-monitor] #view-qa .qa-side-card:last-child{ flex:0 0 auto; }
+[data-monitor] .qa-hot-more{ margin:2px 0 0; width:100%; padding:6px 8px; border:1px dashed rgba(16,24,40,.18); border-radius:9px; background:none; color:var(--muted); font-size:10px; cursor:pointer; }
+[data-monitor] .qa-hot-more:hover{ color:var(--text-2); border-color:rgba(16,24,40,.42); }
+/* 让 QA 两栏共用同一行高（= 可视区高度），右栏不再被自己的内容顶长 */
+[data-monitor] #view-qa .qa-grid{ grid-template-rows:minmax(0,1fr); align-items:stretch; }
+[data-monitor] #view-qa .qa-side{ overflow:hidden; }
+/* 右栏两条卡总高对齐左栏：少一个按钮 + 层分布行距紧一点 */
+[data-monitor] #view-qa .qa-side{ gap:8px; }
+[data-monitor] #view-qa .qa-layers{ gap:3px; padding-top:8px; padding-bottom:10px; }
