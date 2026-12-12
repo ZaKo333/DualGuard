@@ -42,7 +42,9 @@ def _cfg():
     cfg_all = yaml.safe_load(open(os.path.join(root, "configs", "server.yaml"),
                                   encoding="utf-8")) or {}
     fus = cfg_all.get("fusion") or {}
-    iv = float((cfg_all.get("session") or {}).get("interval_s")
+    # 复核批次间隔以 recheck.interval_s 为准（2026-12-12 线上已是 12.0），老配置回落到 session/client
+    iv = float((cfg_all.get("recheck") or {}).get("interval_s")
+               or (cfg_all.get("session") or {}).get("interval_s")
                or (cfg_all.get("client") or {}).get("interval_s") or 6.0)
     return fus, iv
 
