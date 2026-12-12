@@ -1748,3 +1748,30 @@ body.qa-full .content{overflow:hidden;min-height:0;padding-bottom:14px}
 }
 .reason-chips .rc-on{color:#8a5b00;border-color:rgba(154,100,0,.28);background:rgba(154,100,0,.07)}
 .reason-chips .rc-bad{color:#a01b2c;border-color:rgba(192,42,58,.3);background:rgba(192,42,58,.08);font-weight:600}
+/* ---- 判定卡只给结论（2026-12-12）：分数 / chips / 依据 / note 都挪到右侧「判定依据」卡 ---- */
+#verdictCard .verdict-main{ align-items:center; }
+#verdictCard #verdictSub:empty{ display:none; }
+#verdictCard .verdict-copy h1{ font-size:30px; }
+.basis-card{ padding:16px 16px 14px; }
+.basis-card .card-hd{ margin-bottom:10px; }
+.basis-card .verdict-score{ text-align:left; margin-bottom:10px; }
+.basis-card .score-label{ display:block; font-size:10px; color:var(--muted); margin-bottom:2px; }
+.basis-card .verdict-chips{ margin:0 0 8px; }
+.basis-card .kv-inline{ margin-top:8px; align-items:center; }
+.basis-card .verdict-note{ margin-top:10px; }
+/* 右侧证据带：判定依据 / 画面质量 / 语音通道 一行排开，横跨直播台下方 */
+
+/* 判定卡只给结论（2026-12-12）：分数 / chips / 来源 / 说明收进可折叠的「判定依据」 */
+#verdictCard .verdict-main{ align-items:center; }
+#verdictCard #verdictSub:empty{ display:none; }
+.verdict-more{ margin-top:10px; border-top:1px dashed rgba(16,24,40,.10); padding-top:8px; }
+.verdict-more > summary{ cursor:pointer; font-size:11px; color:var(--muted); list-style:none; display:flex; align-items:center; gap:8px; }
+.verdict-more > summary::-webkit-details-marker{ display:none; }
+.verdict-more > summary::before{ content:'▸'; font-size:9px; transform:translateY(-1px); }
+.verdict-more[open] > summary::before{ content:'▾'; }
+.verdict-more .vm-sum{ opacity:.6; font-size:10px; }
+.verdict-more .vm-body{ padding-top:10px; }
+.verdict-more .verdict-score{ text-align:left; margin-bottom:8px; }
+.verdict-more .verdict-chips{ margin-bottom:8px; }
+.verdict-more .score-line{ justify-content:flex-start; }
+.verdict-more .verdict-score .score-label{ margin-bottom:2px; }

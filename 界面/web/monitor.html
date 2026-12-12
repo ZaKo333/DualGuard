@@ -252,18 +252,12 @@
                     <span class="sid-tag" id="verdictSid">未选择会话</span>
                     <span class="frame-time" id="verdictTime"></span>
                   </div>
-                  <div class="verdict-chips" id="verdictChips"></div>
                 </div>
 
                 <div class="verdict-main">
                   <div class="verdict-copy">
                     <h1 id="verdictTitle">等待实时数据</h1>
                     <p id="verdictSub">正在连接只读结果流 <code>/ws/view</code>…</p>
-                  </div>
-                  <div class="verdict-score" id="verdictScore">
-                    <span class="score-label">平滑伪造概率 <code>ema</code></span>
-                    <div class="score-line"><span class="score-num" id="emaValue">——</span><span class="score-max">/ 1.00</span></div>
-                    <span class="score-hint" id="emaHint">服务端结论 · 勿用单帧代替</span>
                   </div>
                 </div>
 
@@ -282,21 +276,33 @@
                   <div class="gauge-axis"><span>0.00</span><span>1.00</span></div>
                 </div>
 
-                <div class="verdict-foot">
-                  <div class="kv-inline">
-                    <span class="k">证据来源 <code>basis</code></span>
-                    <div class="chip-row" id="basisRow"><span class="empty-inline">——</span></div>
-                  </div>
-                  <div class="kv-inline kv-hits">
-                    <span class="k">连续命中 <code>hits / need_hits</code></span>
-                    <div class="hits-box">
-                      <span class="hits-num" id="hitsNum">——</span>
-                      <div class="hits-bar"><i id="hitsBarFill"></i></div>
+                <details class="verdict-more" id="verdictMore">
+                  <summary>展开判定依据<span class="vm-sum">分数 · 帧数 · 证据来源</span></summary>
+                  <div class="vm-body">
+                    <div class="verdict-chips" id="verdictChips"></div>
+                    <div class="verdict-score" id="verdictScore">
+                      <span class="score-label">融合分 <code>ema</code></span>
+                      <div class="score-line"><span class="score-num" id="emaValue">——</span><span class="score-max">/ 1.00</span></div>
+                      <span class="score-hint" id="emaHint">服务端结论 · 勿用单帧代替</span>
                     </div>
-                  </div>
-                </div>
 
-                <div class="verdict-note" id="verdictNote" hidden></div>
+                    <div class="verdict-foot">
+                      <div class="kv-inline">
+                        <span class="k">证据来源 <code>basis</code></span>
+                        <div class="chip-row" id="basisRow"><span class="empty-inline">——</span></div>
+                      </div>
+                      <div class="kv-inline kv-hits">
+                        <span class="k">连续命中 <code>hits / need_hits</code></span>
+                        <div class="hits-box">
+                          <span class="hits-num" id="hitsNum">——</span>
+                          <div class="hits-bar"><i id="hitsBarFill"></i></div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="verdict-note" id="verdictNote" hidden></div>
+                  </div>
+                </details>
               </div>
             </article>
 

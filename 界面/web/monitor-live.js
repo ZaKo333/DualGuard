@@ -1638,39 +1638,38 @@ function renderLive() {
         break;
       case 'ok':
         if (Array.isArray(fused.basis) && fused.basis.includes('static')) {
-          // 高危来自"画面静止"这条物理轴，不是模型说像 AI；标题要说清原因，
-          // 否则用户只看到红色"高风险迹象"，右边复核又写"真人"，自相矛盾。
+          // 高危来自"画面静止"这条物理轴，不是模型说像 AI
           title = '非实时画面（疑似静态图/回放）';
-          sub = `画面连续静止 ${isNum(fused.static_s) ? Number(fused.static_s).toFixed(1) : '≥3'} 秒，服务端按非实时采集判高危；这与模型像不像 AI 的分数无关。`;
+          sub = '';
         } else if (fused.evidence === 'weak') {
           // 服务端已明确标注"证据衰减"：这时说"未发现异常"等于把沉默当清白
           title = '证据不足';
           sub = '画面被明显磨皮/降噪，本帧证据已衰减，服务端不据此下结论。';
         } else if (fused.level === 'low') {
           title = '未发现异常迹象';
-          sub = '当前证据未达到服务端的告警条件。';
+          sub = '';
         } else if (fused.level === 'grey') {
           title = '灰区，不下结论';
-          sub = `ema ${fmt(ema)} · 需连续 ${need ?? DASH} 帧命中，当前 ${hits ?? DASH}。`;
+          sub = '';
         } else if (fused.level === 'high') {
           title = '高风险迹象';
-          sub = '服务端标记为高风险，但尚未进入 gated 告警状态。';
+          sub = '';
         } else {
           title = '未发现异常迹象';
-          sub = '服务端未给出风险等级（level 缺失）。';
+          sub = '';
         }
         break;
       case 'watching':
         title = '疑似，正在累计';
-        sub = `已累计 ${hits ?? DASH}/${need ?? DASH} 帧，达到 need_hits 后由服务端升级。`;
+        sub = '';
         break;
       case 'gated':
         if (Array.isArray(fused.basis) && fused.basis.includes('static')) {
           title = '画面非实时（疑似静态图/回放）';
-          sub = `画面连续静止 ${isNum(fused.static_s) ? Number(fused.static_s).toFixed(1) : '≥3'} 秒；静态图、回放、冻结帧不能作为实时证据。`;
+          sub = '静态图、回放、冻结帧不能作为实时证据。';
         } else {
           title = '疑似 AI 合成';
-          sub = `模型置信 ${fmt(ema)} · 已连续命中 ${hits ?? DASH} 帧。`;
+          sub = '';
         }
         break;
       default:
@@ -1742,7 +1741,7 @@ function renderLive() {
     ? '服务端未给出 ema'
     : fused?.state === 'gated'
       ? '模型置信 · fused.ema'
-      : '平滑伪造概率 · fused.ema');
+      : '融合分 · fused.ema');
 
   const marker = $('#gaugeMarker');
   if (marker) {
