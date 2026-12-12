@@ -1035,9 +1035,15 @@ function wsLabel() {
 function renderStatus() {
   const ws = wsLabel();
   const serviceOk = !!S.health?.ok;
+  // 上游降级 / detector 不是 yunet：这不是「在线」，是「在线但坏了」。
+  const healthDeg = S.health && Array.isArray(S.health.degraded) ? S.health.degraded : [];
+  const healthDet = S.health ? (S.health.front_detector || (S.health.front && S.health.front.detector) || '') : '';
+  const healthBad = serviceOk && !cfg.demo && (healthDeg.length > 0 || (healthDet && String(healthDet).toLowerCase() !== 'yunet'));
   const serviceText = cfg.demo
     ? '演示服务'
-    : serviceOk
+    : healthBad
+      ? (healthDeg.length ? `服务在线 · 上游降级 ${healthDeg.join('/')}` : `服务在线 · 检测器 ${healthDet}`)
+      : serviceOk
       ? `服务在线 · ${S.health?.version || '0.2'}`
       : S.healthErr
         ? '服务离线'
@@ -1052,9 +1058,14 @@ function renderStatus() {
   const chipDemo = $('#chipDemo');
 
   if (chipService) {
-    chipService.className = `chip ${cfg.demo ? 'chip-demo' : serviceOk ? 'chip-ok' : S.healthErr ? 'chip-err' : 'chip-quiet'}`;
+    chipService.className = `chip ${cfg.demo ? 'chip-demo' : healthBad ? 'chip-err' : serviceOk ? 'chip-ok' : S.healthErr ? 'chip-err' : 'chip-quiet'}`;
+    chipService.title = healthBad
+      ? (healthDeg.length
+        ? `上游自报降级：${healthDeg.join(' / ')} —— 人脸链路不完整，结论可能不可信`
+        : `上游 front.detector = ${healthDet}（应为 yunet）—— 人脸检测没走预期实现`)
+      : '点击看服务详情';
     const dot = chipService.querySelector('.dot');
-    if (dot) dot.className = `dot ${cfg.demo ? 'dot-cyan' : serviceOk ? 'dot-live' : S.healthErr ? 'dot-err' : 'dot-idle'}`;
+    if (dot) dot.className = `dot ${cfg.demo ? 'dot-cyan' : healthBad ? 'dot-err' : serviceOk ? 'dot-live' : S.healthErr ? 'dot-err' : 'dot-idle'}`;
   }
   setText(chipServiceText, serviceText);
 
@@ -1098,14 +1109,36 @@ function renderStatus() {
     else if (S.ws.state === 'connecting') { state = 'idle'; text = '正在连接'; meta = redactUrl(wsUrl()); }
     else if (S.ws.authError) { state = 'error'; text = '鉴权失败 4401'; meta = 'token 无效，已停止重连'; }
     else if (S.ws.degraded) { state = 'degraded'; text = '轮询模式'; meta = '/ws/view 未接入，2s 轮询'; }
-    else if (S.health?.ok) { state = 'open'; text = '服务在线'; meta = `REST ${S.healthMs ?? '—'}ms · 轮询`; }
+    else if (S.health?.ok) {
+      // 2号 19:35（第六轮报告 7.4）：上游降级 / detector 不是 yunet 时，
+      // 「服务在线」这句会把坏消息说成好消息，必须标红并说人话。
+      // 字段由后端 /healthz 透传（现在还没有，缺字段时这段不生效）。
+      const deg = Array.isArray(S.health.degraded) ? S.health.degraded : [];
+      const det = S.health.front_detector || (S.health.front && S.health.front.detector) || null;
+      if (deg.length) {
+        state = 'error';
+        text = '服务在线 · 上游降级';
+        meta = `${deg.join(' / ')} —— 人脸链路不完整，结论可能不可信`;
+      } else if (det && String(det).toLowerCase() !== 'yunet') {
+        state = 'error';
+        text = '服务在线 · 检测器异常';
+        meta = `front.detector = ${det}（应为 yunet）—— 人脸检测没走预期实现`;
+      } else {
+        state = 'open';
+        text = '服务在线';
+        meta = `REST ${S.healthMs ?? '—'}ms · 轮询`;
+      }
+    }
     else if (S.healthErr) { state = 'error'; text = '服务不可达'; meta = S.healthErr; }
     side.dataset.state = state;
     setText(sideStateText, text);
     setText(sideMeta, meta);
   }
   if (sideDot) {
-    sideDot.className = `dot ${cfg.demo || S.ws.state === 'open' || (S.health?.ok && !S.ws.degraded) ? 'dot-live' : S.ws.degraded ? 'dot-warn' : S.healthErr ? 'dot-err' : 'dot-idle'}`;
+    const hDeg = S.health && Array.isArray(S.health.degraded) ? S.health.degraded.length : 0;
+    const hDet = S.health ? (S.health.front_detector || (S.health.front && S.health.front.detector) || '') : '';
+    const hBad = hDeg > 0 || (hDet && String(hDet).toLowerCase() !== 'yunet');
+    sideDot.className = `dot ${hBad ? 'dot-err' : cfg.demo || S.ws.state === 'open' || (S.health?.ok && !S.ws.degraded) ? 'dot-live' : S.ws.degraded ? 'dot-warn' : S.healthErr ? 'dot-err' : 'dot-idle'}`;
   }
   if (sideHost) sideHost.textContent = hostLabel(effectiveBase());
   if (sideProto) sideProto.textContent = S.health?.version || S.ws.protocol || '0.2';
@@ -1175,6 +1208,20 @@ function bannerDefs() {
       icon: 'i-lock',
       html: '<b>只读通道鉴权失败（4401）</b> · token 无效，已停止自动重连。页面仍可用 REST 轮询看大盘。',
       actions: [{ label: '修改 token', action: 'settings' }],
+    });
+  }
+  // 2号 19:35（报告 7.4）：上游自报降级 / detector 不是 yunet，要在页面上说出来。
+  // 壳里没有 chipService，只有这条横幅是可见位置。
+  const hDeg = S.health && Array.isArray(S.health.degraded) ? S.health.degraded : [];
+  const hDet = S.health ? (S.health.front_detector || (S.health.front && S.health.front.detector) || '') : '';
+  if (S.health?.ok && !cfg.demo && (hDeg.length || (hDet && String(hDet).toLowerCase() !== 'yunet'))) {
+    list.push({
+      key: 'upstream-degraded',
+      kind: 'danger',
+      icon: 'i-alert',
+      html: hDeg.length
+        ? `<b>上游自报降级</b> · ${hDeg.join(' / ')} —— 人脸链路不完整，本页结论可能不可信，先看采集窗口是否选对。`
+        : `<b>人脸检测器不是 yunet</b> · 当前 front.detector=${hDet} —— 走了非预期实现，结果可能与验收口径不一致。`,
     });
   }
   if (S.healthErr && !S.health && !cfg.demo) {
@@ -1448,11 +1495,19 @@ function insufficientReason(frame, summary) {
       // 旧口径/兜底，保留以免历史会话读着是空白
       // 1号 17:5x 明确：后端不发 no_face，上游 2102 走 no_result；
       // 真正的「补丁里没脸」是 patch_no_face。所以这里只做别名。
-      no_face: noResultText,
+      no_face: '采集窗口里没有稳定人脸 —— 换成正在出镜的窗口再试。',
       no_usable_score: '这一帧两路都没给出分数，暂不下结论。',
-      degraded: '本段多数帧被降级（画质 / 尺寸不足），结论仅供参考。',
+      // 2号 19:35（第七轮分工）：这三条是 1号 要拆出来的新枚举，先把话术备好。
+      degraded: '画面经过明显磨皮/降噪，鉴真结果不可信 —— 换一段没磨皮的画面再试。',
+      upstream_timeout: '上游超时，已自动重试 —— 这一轮不计入结论，等下一轮。',
       recheck_unavailable: '复核服务暂不可用，本帧只走本地判据。',
     };
+    // 2号 19:15 实测：演示视频 heavy_ratio 0.958，reason 仍是 patch_no_face，
+    // 页面只会落到「证据不足」而说不出是哪一类。磨皮 > 一半时先按磨皮说。
+    const heavyNow = n(m.heavy_ratio) !== null ? n(m.heavy_ratio) : heavyFromGrades(m.grades, null);
+    if (heavyNow !== null && heavyNow >= 0.5 && m.reason !== 'no_frames') {
+      return `画面经过明显磨皮/降噪（2 档占 ${Math.round(heavyNow * 100)}%），鉴真结果不可信 —— 换一段没磨皮的画面再试。`;
+    }
     if (map[m.reason]) {
       // 2号 20:08 P1-12：frame_misalign=true 时优先说「框对不上」。
       // 这时 reason 仍是 patch_no_face / no_result，照 reason 说会把我们自己的
