@@ -40,8 +40,18 @@ CASES = [
     ("no_frames", {}),
     ("no_frames", {"face_frames": 0, "faces_done": 0}),
     ("face_too_small", {"face_frames": 53, "small_face_frames": 30}),
-    ("patch_no_face", {"face_frames": 100, "faces_done": 100, "faces_no_result": 53,
-                       "gen_calls": 6, "gen_gate_noface": 5}),
+    ("no_face", {"face_frames": 100, "faces_done": 100, "faces_no_result": 53,
+                  "gen_calls": 6, "gen_gate_noface": 5}),
+    # 2026-12-12 19:15（2号 第六轮）：上游给过票（ok>=3）、画面重度磨皮、还没出结论
+    # => degraded，而不是"补丁没脸"（那条会让人去摆正脸，怎么摆都没用）
+    ("degraded", {"face_frames": 192, "faces_done": 186, "faces_no_result": 6,
+                   "heavy_ratio": 0.958, "level": "",
+                   "gen_calls": 4, "gen_gate_noface": 1,
+                   "recheck": {"runs": 5, "ok": 5, "invalid": 0}}),
+    # 无效票里超时占多数 => upstream_timeout
+    ("upstream_timeout", {"face_frames": 120, "faces_done": 40, "faces_no_result": 12,
+                           "recheck": {"runs": 6, "ok": 3, "invalid": 3,
+                                        "upstream_timeout": 3, "no_face_2102": 0}}),
     ("no_result", {"face_frames": 100, "faces_done": 100, "faces_no_result": 53}),
     ("too_few_frames", {"face_frames": 100, "faces_done": 1}),
     ("recheck_failed", {"face_frames": 100, "faces_done": 10, "faces_no_result": 0,
@@ -59,10 +69,10 @@ for want, snap in CASES:
 # --- 2. 分母与边界 ---
 check(reason_of({"face_frames": 100, "faces_done": 10, "faces_no_result": 9,
                  "gen_calls": 2, "gen_gate_noface": 2}) == "no_result",
-      "patch_no_face 需要至少 3 次调用（2 次不算）")
+      "no_face 需要至少 3 次调用（2 次不算）")
 check(reason_of({"face_frames": 100, "faces_done": 10, "faces_no_result": 0,
                  "gen_calls": 4, "gen_gate_noface": 2}) == "ok",
-      "patch_no_face 占比正好 0.5 不算命中")
+      "no_face 占比正好 0.5 不算命中")
 check(reason_of({"face_frames": 100, "small_face_frames": 50}) != "face_too_small",
       "face_too_small 占比正好 0.5 不算命中")
 check(reason_of({"face_frames": 100, "faces_done": 10, "faces_no_result": 0,
@@ -83,10 +93,12 @@ c = counters_of({"face_frames": 53, "faces_no_result": 53,
                  "audio_recheck": {"silent_skips": 4},
                  "recheck": {"runs": 6, "ok": 4, "invalid": 2, "no_face_2102": 2}})
 check(c == {"face_frames": 53, "no_result": 53, "too_small": 0, "patch_noface": 5,
-            "no_face_upstream": 2, "silent_skips": 4}, "counters 六个键", str(c))
+            "no_face_upstream": 2, "silent_skips": 4,
+            "degraded": 0, "upstream_timeout": 0}, "counters 八个键", str(c))
 check(counters_of(None) == {"face_frames": 0, "no_result": 0, "too_small": 0,
                             "patch_noface": 0, "no_face_upstream": 0,
-                            "silent_skips": 0},
+                            "silent_skips": 0, "degraded": 0,
+                            "upstream_timeout": 0},
       "counters 对 None 不抛")
 check(counters_of({"audio_recheck": {"silent_skips": 3}})["silent_skips"] == 3,
       "audio_recheck.silent_skips 透出（页面能看见「静音被跳过」）")
@@ -94,7 +106,9 @@ check(counters_of({"recheck": {"runs": 1}})["no_face_upstream"] == 0,
       "recheck 里没有 no_face_2102 时记 0（老快照/上游没给）")
 check(counters_of({"recheck": "坏数据"})["no_face_upstream"] == 0,
       "recheck 不是 dict 也不抛")
-check(len(REASONS) == 7 and "patch_no_face" in REASONS, "REASONS 七个值含 patch_no_face")
+check(len(REASONS) == 9 and {"no_face", "degraded", "upstream_timeout"} <= set(REASONS),
+      "REASONS 九个值，含拆出来的 no_face / degraded / upstream_timeout")
+check("patch_no_face" not in REASONS, "旧值 patch_no_face 不再产出（页面按 no_face 认）")
 
 # 复核器的 2102 计数：判据必须和 recheck_dump.is_face_miss 同源
 from server.core.recheck import RecheckStats  # noqa: E402

@@ -10,8 +10,10 @@
 
     no_frames          一帧都没进来（采集没开始 / 窗口选错）
     face_too_small     人脸框过半小于闸门（远景、屏幕上的人太小）
-    patch_no_face      生成轴每批都说"补丁里没有脸"（框错位 / 手遮脸）
-    no_result          复核拿到票但没结论（上游 2102、超时）
+    no_face            补丁里确实没脸（本地判头闸门，或上游 2102 占多数）
+    degraded           画面被量成重度压缩/磨皮，证据不可信（grade>=2 过半数）
+    upstream_timeout   复核没拿到分数，且超时占无效票多数
+    no_result          复核拿到票但没结论（其它原因）
     too_few_frames     结论票不足 3 张（刚开会话、刚切窗口）
     recheck_failed     复核跑够 3 轮一张票都没拿到（引擎不可用）
     ok                 其余
@@ -36,11 +38,24 @@ from __future__ import annotations
 MISALIGN_MIN_INVALID = 5
 MISALIGN_RATIO = 0.5
 
+#: 画面被量成重度压缩/磨皮的帧占比超过这个数，且复核确实拿到过票（ok>=3），
+#: 才把"没结论"归因到画质。2号 19:15 那场的 heavy_ratio 是 0.958。
+DEGRADED_HEAVY = 0.8
+#: 无效票里超时占到这个比例，就把原因判成 `upstream_timeout`（而不是笼统的 no_result）。
+TIMEOUT_RATIO = 0.5
+
 #: 对外暴露的七个取值（页面按这个集合写文案，增删都要两边同步）
+#: 2026-12-12 19:15（2号 第六轮）：`patch_no_face` 拆成 `no_face` / `degraded` /
+#: `upstream_timeout` 三条——用户看到「证据不足」时，处置动作完全不同：
+#: 磨皮是「换个清晰画面/别用强降噪素材」，没脸是「把脸摆正或换窗口」，
+#: 超时是「等下一轮，不用动」。旧值 `patch_no_face` 保留为兼容别名，
+#: 页面若还认它就当 `no_face` 处理；新代码不再产出它。
 REASONS = (
     "no_frames",
     "face_too_small",
-    "patch_no_face",
+    "no_face",
+    "degraded",
+    "upstream_timeout",
     "no_result",
     "too_few_frames",
     "recheck_failed",
@@ -59,6 +74,15 @@ def _int(v) -> int:
 
 def _ratio(part: int, whole: int) -> float:
     return part / whole if whole > 0 else 0.0
+
+
+def _float(v) -> float:
+    """把任意快照字段读成浮点（None / 空串 / NaN 都当 0.0）。"""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    return f if f == f else 0.0
 
 
 def is_frame_misalign(snap: dict) -> bool:
@@ -97,19 +121,39 @@ def reason_of(snap: dict) -> str:
     if _ratio(_int(snap.get("small_face_frames")), frames) > 0.5:
         return "face_too_small"
 
+    rc = snap.get("recheck")
+    rc = rc if isinstance(rc, dict) else {}
+    invalid = _int(rc.get("invalid"))
+    no_face_2102 = _int(rc.get("no_face_2102"))
+
+    # 先判画质：上游照样给过票（ok>=3），说明补丁里那块脸是存在的，只是被
+    # 强磨皮/降噪抹平了。这一条要排在 `no_face` 之前，否则现场那场
+    # （heavy_ratio 0.958、判头偶然几批没检出脸）会被说成"没人脸"，
+    # 用户按提示去摆正脸，怎么摆都没用。
+    # level 只认还没出结论的场次（"" / grey），已经报警的不要被说成"证据不足"。
+    if (_float(snap.get("heavy_ratio")) >= DEGRADED_HEAVY
+            and _int(rc.get("ok")) >= 3
+            and str(snap.get("level") or "") in ("", "grey")):
+        return "degraded"
+
     gen_calls = _int(snap.get("gen_calls"))
-    if gen_calls >= 3 and _ratio(_int(snap.get("gen_gate_noface")), gen_calls) > 0.5:
-        return "patch_no_face"
+    noface = _int(snap.get("gen_gate_noface"))
+    if gen_calls >= 3 and _ratio(noface, gen_calls) > 0.5:
+        return "no_face"
+    # 本地闸门没检出脸、上游 2102 又占无效票多数 —— 两边都说没脸，就是真没脸。
+    if invalid >= 3 and _ratio(no_face_2102, invalid) > 0.5 and noface > 0:
+        return "no_face"
 
     done = _int(snap.get("faces_done"))
+    to = _int(rc.get("upstream_timeout"))
+    if to >= 3 and _ratio(to, max(invalid, 1)) >= TIMEOUT_RATIO:
+        return "upstream_timeout"
     if done > 0 and _ratio(_int(snap.get("faces_no_result")), done) > 0.5:
         return "no_result"
 
     if done < 3:
         return "too_few_frames"
 
-    rc = snap.get("recheck")
-    rc = rc if isinstance(rc, dict) else {}
     if _int(rc.get("runs")) >= 3 and _int(rc.get("ok")) == 0:
         return "recheck_failed"
 
@@ -144,4 +188,8 @@ def counters_of(snap: dict) -> dict:
         "patch_noface": _int(snap.get("gen_gate_noface")),
         "no_face_upstream": _int(rc.get("no_face_2102")),
         "silent_skips": _int(ar.get("silent_skips")),
+        # 2026-12-12 19:15（2号）：把"没结论"拆开之后，页面和抽屉都要能看到
+        # 这两类各自的分母，否则文案说"画面被你磨平了"却没有数字支撑。
+        "degraded": _int(rc.get("degraded_rounds")),
+        "upstream_timeout": _int(rc.get("upstream_timeout")),
     }

@@ -227,6 +227,74 @@ async def case_2102_tiny_split() -> None:
     rk.stop()
 
 
+class TimeoutBackend(RecheckBackend):
+    """假上游：永远抛 TimeoutError（后端吞掉 urllib 超时的那条路）。"""
+
+    name = "fake-timeout"
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def reason(self) -> str:
+        return ""
+
+    def analyze(self, frames, meta):  # type: ignore[override]
+        # 真实路径是 RemoteRecheck 自己捕获 urllib 超时、返回"无分数 + note 带 timeout"；
+        # 这里照它的形状造，而不是抛异常——抛异常会走 worker 的 errors 分支（那是引擎坏了）。
+        return RecheckOutcome(verdict=None, p_fake=None, backend=self.name,
+                              frames=len(frames), latency_ms=9000.0,
+                              note="复核调用失败：TimeoutError: timed out")
+
+
+async def case_reason_split() -> None:
+    """2号 2026-12-12 19:15：`reason` 要把「磨皮」「没脸」「上游超时」拆开，
+    并且磨皮质检要给一个默认为关的「放宽一档」开关。
+
+    这一条只测复核器这半边（计数 + 放宽开关）；`reason_of()` 的判定顺序在
+    `tools/test_session_reason.py` 里，两边合起来才是一条完整链路。
+    """
+    # ① 超时票记 upstream_timeout，不记 no_face_2102
+    rk = Rechecker(TimeoutBackend(), interval_s=0.01, window_frames=1,
+                   min_new_frames=1, timeout_s=0.01)
+    rk.feed(b"\xff\xd8b\xff\xd9", {"grade": 0, "face_px": 384})
+    rk.feed(b"\xff\xd8b\xff\xd9", {"grade": 0, "face_px": 384})
+    await asyncio.sleep(0.4)
+    st = rk.stats.snapshot()
+    check("超时票记 upstream_timeout（不混进 2102）",
+          st["upstream_timeout"] >= 1 and st["no_face_2102"] == 0, f"stats={st}")
+    rk.stop()
+
+    # ② grade>=2 的轮次记 degraded_rounds（每轮一次）
+    rk = Rechecker(SlowBackend(p=0.88), interval_s=0.01, window_frames=1,
+                   min_new_frames=1, timeout_s=5.0)
+    rk.feed(b"\xff\xd8b\xff\xd9", {"grade": 2, "face_px": 384})
+    rk.feed(b"\xff\xd8b\xff\xd9", {"grade": 2, "face_px": 384})
+    await asyncio.sleep(0.4)
+    st = rk.stats.snapshot()
+    check("重度磨皮的轮次记 degraded_rounds",
+          st["degraded_rounds"] >= 1, f"stats={st}")
+    check("磨皮轮次不影响 ok/invalid 记账", st["ok"] >= 1 and st["invalid"] == 0, f"stats={st}")
+
+    # ③ 默认严格：grade2 + p=0.88（>=0.85 但 <0.95）不升级
+    check("默认严格：磨皮下 p=0.88 不升级成高危",
+          rk.should_escalate("grey") is False, f"grade={rk._grade} thr=+0.10")
+
+    # ④ 打开放宽开关后同一个分数可以升级（这就是 2号 演示前要的那个开关）
+    rk2 = Rechecker(SlowBackend(p=0.88), interval_s=0.01, window_frames=1,
+                    min_new_frames=1, timeout_s=5.0, relax_degraded=True)
+    rk2.feed(b"\xff\xd8b\xff\xd9", {"grade": 2, "face_px": 384})
+    rk2.feed(b"\xff\xd8b\xff\xd9", {"grade": 2, "face_px": 384})
+    await asyncio.sleep(0.4)
+    check("放宽一档：同一分数升级成高危", rk2.should_escalate("grey") is True,
+          f"relax={rk2.relax_degraded}")
+    check("放宽开关进 info()（2号 能在 /api/model-info 里看到）",
+          rk2.info().get("relax_degraded") is True, str(rk2.info().get("relax_degraded")))
+    rk.stop()
+    rk2.stop()
+
+
 async def main() -> int:
     for fn in (
         case_basic,
@@ -238,6 +306,7 @@ async def main() -> int:
         case_rechecker_dropped,
         case_rechecker_stale_session,
         case_2102_tiny_split,
+        case_reason_split,
     ):
         try:
             await fn()

@@ -210,6 +210,7 @@ def make_rechecker() -> Rechecker | None:
         timeout_s=float(RECHECK_CFG.get("timeout_ms", 3000)) / 1000.0,
         fake_threshold=float(RECHECK_CFG.get("fake_threshold", 0.85)),
         escalate_grey=bool(RECHECK_CFG.get("escalate_grey", True)),
+        relax_degraded=bool(RECHECK_CFG.get("relax_degraded", False)),
     )
 
 

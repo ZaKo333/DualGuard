@@ -419,6 +419,14 @@ class RecheckStats:
     # 这种 2102 直接就是"没人脸"，不必等上游；>=200 又报 2102 才值得怀疑框错位/朝向。
     # 它是 `no_face_2102` 的**子集**，不改变总量语义（老看板照旧读 no_face_2102）。
     no_face_2102_tiny: int = 0
+    # 2026-12-12 19:15（2号 第六轮报告追的）：页面把"画面被磨皮"和"补丁里没人脸"
+    # 塌成同一个 `patch_no_face`，用户只看到「证据不足」却说不出是哪一类。这两个计数
+    # 就是为了把它们拆开：
+    #   degraded_rounds  —— 这一轮送检的画面被量成重度压缩/磨皮（grade>=2），
+    #                      上游据此拒给分，或者我们抬高了采信门槛；
+    #   upstream_timeout —— 没拿到分数、原因是超时/连接失败（既不是 2102，也不是 5xx）。
+    degraded_rounds: int = 0
+    upstream_timeout: int = 0
     latencies: deque = field(default_factory=lambda: deque(maxlen=50))
 
     def snapshot(self) -> dict:
@@ -436,6 +444,8 @@ class RecheckStats:
             "slow": self.slow,
             "no_face_2102": self.no_face_2102,
             "no_face_2102_tiny": self.no_face_2102_tiny,
+            "degraded_rounds": self.degraded_rounds,
+            "upstream_timeout": self.upstream_timeout,
             "latency_p50_ms": None if p50 is None else round(p50, 1),
         }
 
@@ -453,6 +463,7 @@ class Rechecker:
         timeout_s: float = 3.0,
         fake_threshold: float = 0.85,
         escalate_grey: bool = True,
+        relax_degraded: bool = False,
     ):
         self.backend = backend
         self.interval_s = max(0.2, float(interval_s))
@@ -461,6 +472,10 @@ class Rechecker:
         self.timeout_s = max(0.2, float(timeout_s))
         self.fake_threshold = float(fake_threshold)
         self.escalate_grey = bool(escalate_grey)
+        # 2号 19:15 第 2 条：「放宽一档」开关。默认 False —— 报告结论照旧
+        # （重度磨皮下把采信门槛抬 0.10）；演示素材本身是强磨皮的 AI 视频，
+        # 需要时由 2号 打开，让这批分数仍能参与晋级。
+        self.relax_degraded = bool(relax_degraded)
 
         self.stats = RecheckStats()
         self._buf: deque = deque(maxlen=self.window_frames * 3)
@@ -636,6 +651,7 @@ class Rechecker:
         if self._grade >= 2:
             # 重模型看到的也是被磨过的画面，"找不到伪造痕迹"这句话在重度磨皮下更不可信
             outcome.note = (outcome.note + "；" if outcome.note else "") + "画面明显磨皮/降噪，复核可靠性下降"
+            self.stats.degraded_rounds += 1
         outcome.round_id = rid
         outcome.spsl = spsl_now
         outcome.gen_like = gen_now
@@ -657,6 +673,19 @@ class Rechecker:
                         self.stats.no_face_2102_tiny += 1
             except Exception:  # noqa: BLE001 - 计数失败不影响主链路
                 pass
+            # 2号 19:15：无效票要能分出"超时"和"没脸"——处置动作相反：
+            # 超时等下一轮就有，没脸要用户换窗口/把脸摆正。判据不做成"猜"：
+            # 上游 note 里带 timeout 的（后端吞掉 urllib 超时那条路），或者
+            # 这一轮墙钟已经超过预算且没分，都算超时。
+            try:
+                from .recheck_dump import is_face_miss as _ifm
+
+                _missed = bool(_ifm(outcome))
+            except Exception:  # noqa: BLE001 - 归因失败不影响主链路
+                _missed = False
+            if not _missed and ("timeout" in (outcome.note or "").lower()
+                                or elapsed > self.timeout_s):
+                self.stats.upstream_timeout += 1
             print(f"[recheck] 轮次 {rid} 无效 {elapsed:.2f}s"
                   f"（上游 {outcome.latency_ms:.0f}ms）{outcome.note or ''}", flush=True)
             # 「2102 未检测到人脸」是最难归因的一类：可能补丁里真没脸、脸横着，
@@ -708,7 +737,8 @@ class Rechecker:
         if self._last.verdict != "ai":
             return False
         # 退化联动：画面明显磨皮时，同样的 p_fake 说服力更弱，门槛相应抬高
-        thr = self.fake_threshold + 0.10 if self._grade >= 2 else self.fake_threshold
+        thr = (self.fake_threshold if (self._grade < 2 or self.relax_degraded)
+               else self.fake_threshold + 0.10)
         return self._last.p_fake is not None and self._last.p_fake >= thr
 
     def info(self) -> dict:
@@ -722,6 +752,7 @@ class Rechecker:
             "timeout_s": self.timeout_s,
             "fake_threshold": self.fake_threshold,
             "escalate_grey": self.escalate_grey,
+            "relax_degraded": self.relax_degraded,
             "grade": self._grade,
             "stats": self.stats.snapshot(),
         }
