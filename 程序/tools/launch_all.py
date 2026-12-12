@@ -250,6 +250,7 @@ def read_bat_vars(path: Path) -> dict:
         # 指向随包交付的解释器，换机器/换目录都不用改文件。
         if "%~dp0" in v:
             v = v.replace("%~dp0", str(path.parent) + os.sep)
+            v = os.path.normpath(v)   # 日志里别出现 configs\\..\\..\\
         out[k] = v
     return out
 
@@ -265,6 +266,29 @@ def bundled_python() -> "Path | None":
         if exe.is_file():
             return exe
     return None
+
+
+def ensure_ascii_tmp() -> "Path | None":
+    """挑一个 ASCII 且可写的临时目录，传给所有子进程（OpenCV 读 ONNX 只认窄字符路径）。
+
+    为什么要启动器来做：`%TEMP%` 可能带中文用户名、也可能不可写（`tempfile` 会静默退回
+    cwd，而产品目录也是中文）。这两种情况下 YuNet 会"静默降级成 none"，界面上只是
+    "一直没脸"。这里先验一遍，挑不到就打 WARN（体检里也会显示），不再无声无息。
+    """
+    try:
+        from shared.ascii_tmp import ascii_tmpdir, write_hint     # noqa: PLC0415
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[ascii-tmp] 无法加载 shared.ascii_tmp：{e}", flush=True)
+        return None
+    d = ascii_tmpdir()
+    if d is None:
+        print("[ascii-tmp] [WARN] 没有可用的 ASCII 临时目录：中文用户名 + 不可写 TEMP 会让"
+              " YuNet 静默降级成 none（界面表现是「一直没脸」）", flush=True)
+        return None
+    os.environ["DUALGUARD_ASCII_TMP"] = str(d)
+    write_hint(d)
+    print(f"[ascii-tmp] 临时目录：{d}", flush=True)
+    return d
 
 
 def cfg() -> dict:
@@ -1047,12 +1071,40 @@ def check_audio_source() -> bool:
     return True
 
 
+def _text_of(msg, limit: int = 160) -> str:
+    """http_ok() 拿回的是 '200 b\'{"ok":true...\''（状态码 + bytes repr），去掉壳再打印。"""
+    try:
+        s = bytes(msg).decode("utf-8", "replace") if isinstance(msg, (bytes, bytearray)) else str(msg)
+        i = s.find("b'")
+        j = s.find('b"')
+        k = min([x for x in (i, j) if x >= 0], default=-1)
+        if k >= 0:
+            head, body = s[:k].strip(), s[k + 2:]
+            if body[-1:] in ("'", '"'):
+                body = body[:-1]
+            s = (head + " " + body).strip()
+        s = s.replace("\\'", "'").replace('\\"', '"')
+        return s[:limit] + ("\u2026" if len(s) > limit else "")
+    except Exception:                                        # noqa: BLE001
+        return str(msg)[:limit]
+
+
 def check(c: dict) -> int:
     up = int(c.get("PORT_FACE") or 20091)
     ours = int(c.get("PORT_OURS") or 8000)
     ok = True
     print(f"backend.bat : {'有' if BACKEND_BAT.exists() else '缺'}")
     print(f"secrets.bat : {'有' if SECRETS_BAT.exists() else '缺'}")
+    try:
+        from shared.ascii_tmp import candidates as _at_cands, usable as _at_usable
+        _at_d = ensure_ascii_tmp()
+        if _at_d is not None:
+            print(f"{'ASCII 临时目录':19s} : OK {_at_d}")
+        else:
+            print(f"{'ASCII 临时目录':19s} : WARN 一个都不可写 —— {len(_at_cands())} 个候选全挂"
+                  "（中文用户名 / 只读 TEMP 会让 YuNet 静默降级）")
+    except Exception as e:                                       # noqa: BLE001
+        print(f"{'ASCII 临时目录':19s} : WARN 探测失败 {e}")
     for name, port in (("上游", up), ("服务端", ours)):
         st = port_listening(port)
         print(f"{name:6s} :{port}  {'LISTEN' if st else '--'}")
@@ -1136,7 +1188,7 @@ def check(c: dict) -> int:
     ok = check_audio_source() and ok
     if port_listening(ours):
         good, msg = http_ok(f"http://127.0.0.1:{ours}/healthz")
-        print(f"/healthz           : {'OK' if good else 'FAIL'} {msg}")
+        print(f"/healthz           : {'OK' if good else 'FAIL'} {_text_of(msg)}")
         ok = ok and good
     if port_listening(up):
         key = c.get("SHENYING_RECHECK_KEY") or ""
@@ -1154,7 +1206,7 @@ def check(c: dict) -> int:
                           f" —— 人脸检测没在用 YuNet，换脸会判不出来")
             except Exception:
                 pass
-        print(f"上游 /api/health   : {'OK' if good else 'FAIL'} {msg}")
+        print(f"上游 /api/health   : {'OK' if good else 'FAIL'} {_text_of(msg)}")
         ok = ok and good
     return 0 if ok else 1
 
@@ -1301,6 +1353,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="桌宠不做会议门控（演示幕 5A 必须：外放合成音时人不在腾讯会议里）")
     ap.add_argument("--timeout", type=float, default=180.0, help="每个进程的等待上限（秒）")
     args = ap.parse_args()
+    if not args.check:      # --check 自己会探一次并打一行，别重复
+        ensure_ascii_tmp()  # 先定好 ASCII 临时目录，子进程继承环境变量
 
     if getattr(args, "pet_no_gate", False):
         os.environ["SHENYING_PET_NO_GATE"] = "1"

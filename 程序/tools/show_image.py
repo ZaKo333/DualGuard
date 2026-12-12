@@ -38,6 +38,9 @@ class Fullscreen(QLabel):
         self.setWindowTitle(title)
         self.setAlignment(Qt.AlignCenter)
         self.setStyleSheet("background:#000;")
+        # resizeEvent 会在 setWindowState 里同步派发到 _apply()，
+        # 而 _apply 要读 self._pix —— 先落字段再动窗口状态，否则 AttributeError。
+        self._pix = pix
         if windowed > 0:
             # 半屏窗口：给"演示检查单"当靶子用。全屏窗在 WGC 里是另一块表面，
             # 而检查单要求"窗口 ≤1000 宽"，所以这里不做全屏。
@@ -46,7 +49,6 @@ class Fullscreen(QLabel):
         else:
             self.setWindowState(Qt.WindowFullScreen)
             self.setCursor(Qt.BlankCursor)      # 别让鼠标停在画面上被拍进去
-        self._pix = pix
         self._apply()
         if motion:
             # WGC 只在窗口重绘时出帧。纯静帧靶子只能收到 1 帧，

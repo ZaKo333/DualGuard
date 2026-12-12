@@ -186,6 +186,12 @@ class Svc:
 
 def build_services(args: argparse.Namespace) -> tuple[list[Svc], dict[str, str]]:
     backend = _read_bat(ROOT / "configs" / "backend.bat")
+    # backend.bat 里写的是 %~dp0..\..\鉴真模型\…（相对路径，换机也不指向开发机 junction），
+    # 这里按 bat 的规矩把它展开成绝对路径再当路径用。
+    for _k, _v in list(backend.items()):
+        if isinstance(_v, str) and "%~dp0" in _v:
+            backend[_k] = _v.replace("%~dp0", str(ROOT / "configs") + "\\")
+            backend[_k] = os.path.normpath(backend[_k])
     secrets = _read_bat(ROOT / "secrets.bat")
     profile = backend.get("PROFILE_ID", "?")
     suite = Path(backend.get("SUITE", str(PROJECT / "鉴真模型")))

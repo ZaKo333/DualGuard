@@ -42,13 +42,19 @@ def model_path() -> Path | None:
 
 
 def ascii_model_path(p: Path) -> Path:
-    """把模型复制到纯 ASCII 路径下再交给 OpenCV。
+    """把模型复制到 **ASCII 且可写** 的临时目录再交给 OpenCV。
 
-    `cv2.FaceDetectorYN.create(path)` 在 Windows 上打不开含中文的路径，报
-    `Can't read ONNX file`（DNN 的 ONNX 解析器走的是窄字符 fopen）。本仓库路径里
-    就有"设置/项目/程序"，所以必须绕一下。相对路径能打开纯属巧合——
-    当前工作目录恰好不含中文前缀时它才成立。
+    OpenCV 的 DNN/ONNX 解析在 Windows 走窄字符 fopen，`cv2.FaceDetectorYN.create(路径)`
+    遇到中文路径只会丢一句 `Can't read ONNX file`，上层看到的是"一直没脸"。
+    以前的绕法是复制到 `tempfile.gettempdir()`，但中文用户名 / TEMP 不可写（会静默退回
+    cwd，而 cwd 也是中文）两种情况都会再踩一次。2026-12-12 起统一走 shared.ascii_tmp：
+    候选目录逐个真写探针 + 要求纯 ASCII，都不可用时退回原路径（由调用方报降级）。
     """
+    try:
+        from shared.ascii_tmp import ascii_copy          # noqa: PLC0415 - 延迟导入
+        return ascii_copy(Path(p), "shenying_yunet")
+    except Exception:                                   # noqa: BLE001 - 兜底老逻辑
+        pass
     try:
         str(p).encode("ascii")
         return p

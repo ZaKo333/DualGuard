@@ -42,7 +42,16 @@ def _model_path() -> Path | None:
 
 
 def _ascii_path(p: Path) -> Path:
-    """OpenCV 的 ONNX 解析器走窄字符 fopen，中文路径直接读不到（报 Can't read ONNX file）。"""
+    """把 ONNX 模型落到 ASCII 且可写的临时目录，再交给 OpenCV。
+
+    细节见 `shared/ascii_tmp.py`：中文用户名、TEMP 不可写（静默退回 cwd）两种情况都会
+    让 yuNet 读不到模型，而 OpenCV 只丢一句 `Can't read ONNX file`，看起来像"没脸"。
+    """
+    try:
+        from shared.ascii_tmp import ascii_copy          # noqa: PLC0415
+        return ascii_copy(Path(p), "sy_yunet")
+    except Exception:                                   # noqa: BLE001
+        pass
     try:
         str(p).encode("ascii")
         return p

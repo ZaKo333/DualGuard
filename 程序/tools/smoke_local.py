@@ -175,7 +175,7 @@ def pick_window(title: str) -> dict | None:
     if not wins:
         return None
     key = (title or "").lower()
-    if key and key not in ("sy-smoke",):
+    if key:            # 有关键词就按关键词找（老版本把 sy-smoke 排除了，自己造的靶子窗永远抓不到）
         for w in wins:
             if key in str(w.get("title") or "").lower():
                 return w

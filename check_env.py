@@ -153,6 +153,24 @@ def check_deps() -> None:
         add("OK", "服务端依赖", "fastapi / uvicorn / yaml / numpy / cv2 都在")
 
 
+def check_ascii_tmp() -> None:
+    """ASCII 临时目录：OpenCV 读 ONNX 只认窄字符路径，这里挑不到就会静默降级成"没脸"。"""
+    try:
+        sys.path.insert(0, str(WORKSPACE / "程序"))
+        from shared.ascii_tmp import ascii_tmpdir, candidates       # noqa: PLC0415
+    except Exception as e:                                          # noqa: BLE001
+        add("WARN", "ASCII 临时目录", f"探测脚本不可用：{e}", "确认 程序\\shared\\ascii_tmp.py 在")
+        return
+    d = ascii_tmpdir()
+    if d is not None:
+        add("OK", "ASCII 临时目录", str(d))
+        return
+    add("WARN", "ASCII 临时目录",
+        f"{len(candidates())} 个候选都不可写或含中文",
+        "设 DUALGUARD_ASCII_TMP 到一个纯 ASCII 可写目录（如 C:\\dg_tmp）；"
+        "否则 YuNet 会降级成 none，界面表现是「一直没脸」")
+
+
 def check_yunet() -> None:
     if SRC is None:
         return
@@ -267,6 +285,7 @@ def main() -> int:
     check_python()
     check_deps()
     check_yunet()
+    check_ascii_tmp()
     check_suite()
     check_secrets()
     check_ports()
