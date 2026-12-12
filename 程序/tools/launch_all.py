@@ -138,6 +138,23 @@ def _take_lock() -> None:
 RUNNING_PORTS = (("PORT_FACE", 20091), ("PORT_OURS", 8000))
 
 
+def shell_running() -> bool:
+    """是不是已经有一个监控台壳（electron 跑在 ui-shell 界面下）在。"""
+    try:
+        # 注意：-Command 里不能出现成对的双引号 —— 经 subprocess 传参时会被剥掉，
+        # Get-CimInstance 收到的是 `-Filter Name='electron.exe'`，报「无效查询」，
+        # 函数于是永远返回 False（12-12 现场）。用 Where-Object 且只用单引号。
+        ps = ("Get-CimInstance Win32_Process | Where-Object Name -eq 'electron.exe' "
+              "| ForEach-Object { $_.CommandLine }")
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True, text=True, timeout=8,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout or ""
+        return "ui-shell" in out.lower()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def partial_stack_warning(c: dict) -> str:
     """半死状态下给一句人话；完整（两个都在听）或服务端都没起时返回空串。
 
@@ -1310,10 +1327,15 @@ def main(argv: list[str] | None = None) -> int:
         print("        要重启就点 04-停止服务.bat，或者关掉客户端窗口让它自己退干净。")
         print("=" * 78)
         if not args.no_shell and not args.no_client:
-            try:
-                start_shell(c, base, hold=True)
-            except Exception:  # noqa: BLE001
-                pass
+            if shell_running():
+                # 壳是单实例：再起一份只活 2 秒就退，日志里「只存活 2.2s」会让人
+                # 以为出了问题（12-12 第六轮现场）。已经有窗口就直接跳过。
+                print("[tip] 监控台已经在运行，没再起第二份；切到那个窗口就行")
+            else:
+                try:
+                    start_shell(c, base, hold=True)
+                except Exception:  # noqa: BLE001
+                    pass
         # 12-12 实测：这一支走完 return 0 进程仍挂着（壳秒退后还有非守护线程吊着），
         # 任务管理器里会多留一个 DualGuard.exe。这条路本来就没活可干（服务在别人手里），
         # 直接结束进程，别留影子。
@@ -1339,10 +1361,16 @@ def main(argv: list[str] | None = None) -> int:
             print("        要重启就点 04-停止服务.bat，或者关掉客户端窗口让它自己退干净。")
             print("=" * 78)
             if not args.no_shell and not args.no_client and args.only is None:
-                try:
-                    start_shell(c, base, hold=True)      # 壳是单实例：会把已有窗口提到前台
-                except Exception:  # noqa: BLE001
-                    pass
+                if shell_running():
+                    # 壳也是单实例：已经有窗口时再起一份只活 2 秒就退，
+                    # 日志里那句「只存活 2.2s」会让人以为出了问题（12-12 现场）。
+                    # 这里直接跳过，让用户知道窗口就在那儿。
+                    print("[tip] 监控台已经在运行，没再起第二份；切到那个窗口就行")
+                else:
+                    try:
+                        start_shell(c, base, hold=True)  # 会把已有窗口提到前台
+                    except Exception:  # noqa: BLE001
+                        pass
             return 0
     except Exception:  # noqa: BLE001
         pass

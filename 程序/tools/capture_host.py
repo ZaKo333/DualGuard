@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -102,14 +103,25 @@ _KIND_RANK = {"meeting": 0, "media": 1, "other": 2}
 # `Failed to convert item to GraphicsCaptureItem`（12-11 现场踩到）。
 JUNK_TITLE_PREFIX = ("xnnwndcls", "wemeet_msg_window", "default ime",
                      "msctfime", "gdi+ window")
+# 显卡叠加层（NVIDIA/AMD/Xbox Game Bar）能被 EnumWindows 认成可见窗，但 WGC 一转
+# GraphicsCaptureItem 就抛 `Failed to convert item`（12-12 第六轮现场踩到）；
+# 自己家的壳/球也不能当采集源（会递归抓自己）。
+JUNK_EXES = ("nvidia overlay.exe", "nvsphelper64.exe", "nvcontainer.exe",
+             "gamebar.exe", "gamebarftserver.exe", "amdrsserv.exe")
+JUNK_TITLE_SUBSTR = ("overlay", "nvidia geforce", "amd software")
+SELF_TITLES = ("dualguard", "dgball", "dgballtoast")
 MIN_ANY_AREA = 320 * 180       # 比这还小的基本是浮条/1x1 探针，采了也没画面
 
 
-def _junk_title(title: str) -> bool:
+def _junk_title(title: str, exe: str = "") -> bool:
     t = (title or "").strip().lower()
     if not t:
         return True
-    if t.startswith(JUNK_TITLE_PREFIX):
+    if t.startswith(JUNK_TITLE_PREFIX) or t.startswith(SELF_TITLES):
+        return True
+    if (exe or "").strip().lower() in JUNK_EXES:
+        return True
+    if any(s in t for s in JUNK_TITLE_SUBSTR):
         return True
     return len(t) == 36 and t.count("-") == 4      # GUID 命名的内部窗
 
@@ -183,12 +195,42 @@ def _close_job(job) -> None:
         pass
 
 
+def _frames_of(st: dict) -> int:
+    """从采集端日志尾里取最大「发帧 N」。"""
+    best = 0
+    for line in (st.get("log_tail") or []):
+        m = re.search(r"发帧\s+(\d+)", line)
+        if m:
+            best = max(best, int(m.group(1)))
+    return best
+
+
+def _wgc_failed(st: dict) -> bool:
+    txt = "\n".join(st.get("log_tail") or [])
+    return ("GraphicsCaptureItem" in txt or "WGC 启动失败" in txt
+            or "WGC 初始化失败" in txt)
+
+
+def _wait_frames(seconds: float = 5.0) -> tuple:
+    """等首帧。返回 (ok, state)。WGC 报错就立刻放弃，别干等到超时。"""
+    t0 = time.time()
+    while time.time() - t0 < seconds:
+        st = CAP.state()
+        if _frames_of(st) > 0:
+            return True, st
+        if _wgc_failed(st):
+            return False, st
+        time.sleep(0.4)
+    st = CAP.state()
+    return _frames_of(st) > 0, st
+
+
 def list_windows() -> list[dict]:
     from tools.probe_windows import enum_windows
 
     wins = [w for w in enum_windows()
             if getattr(w, "cls", "") not in SKIP_CLS and (w.title or "").strip()
-            and not _junk_title(w.title)
+            and not _junk_title(w.title, w.exe)
             and int(w.width) * int(w.height) >= MIN_ANY_AREA]
     rows = [{"hwnd": int(w.hwnd), "title": (w.title or "")[:80], "exe": w.exe,
              "width": int(w.width), "height": int(w.height),
@@ -665,7 +707,37 @@ class Handler(BaseHTTPRequestHandler):
                                  "candidates": cands})
                 return
             CAP.roi_norm = roi_norm  # 重启后 state 里还看得见这次框的范围
-            self._send(200, CAP.start(hwnd, title, roi_norm))
+            r = CAP.start(hwnd, title, roi_norm)
+            ok = False
+            st = r
+            if r.get("ok"):
+                ok, st = _wait_frames(5.0)
+            if ok:
+                self._send(200, {**r, "auto": False, "frames": _frames_of(st)})
+                return
+            # 12-12 第六轮：选中的窗抓不到画面（显卡叠加层 / 受保护 / 已关）时
+            # 自动换下一个候选，而不是把「采集中但 0 帧」甩给用户。
+            first = (st.get("log_tail") or [""])[-1]
+            tried = [int(hwnd)]
+            for w in list_windows():
+                if int(w["hwnd"]) in tried or len(tried) >= 4:
+                    continue
+                tried.append(int(w["hwnd"]))
+                CAP.stop()
+                r2 = CAP.start(int(w["hwnd"]), w["title"], None)
+                if not r2.get("ok"):
+                    continue
+                ok2, st2 = _wait_frames(4.0)
+                if ok2:
+                    _log(f"[auto] 候选 {title!r} 抓不到画面，自动改 {w['title']!r}"
+                         f"（{w['kind']}）")
+                    self._send(200, {**r2, "auto": True, "frames": _frames_of(st2),
+                                     "first_error": first})
+                    return
+            CAP.stop()
+            self._send(200, {**st, "ok": False,
+                             "error": f"候选窗都抓不到画面（试了 {len(tried)} 个）",
+                             "first_error": first})
         elif path == "/capture/stop":
             self._send(200, CAP.stop())
         elif path == "/capture/preview":

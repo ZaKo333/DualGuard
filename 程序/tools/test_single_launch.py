@@ -53,10 +53,12 @@ class _Boom:
         raise AssertionError(f"不该走到起 {self.what}")
 
 
-def run_launcher(listening: set[int], argv: list[str] | None = None) -> tuple[int, str]:
+def run_launcher(listening: set[int], argv: list[str] | None = None,
+                 shell_up: bool = False) -> tuple[int, str]:
     """跑一次 main()，只放行"已经在运行"那条捷径。"""
     real = (la.port_listening, la.start_shell, la.start_capture_host, la.start_upstream,
-            la.start_server, la.start_guarded, la._lock_holder, la.cfg, la._console_guard)
+            la.start_server, la.start_guarded, la._lock_holder, la.cfg, la._console_guard,
+            la.shell_running)
     calls: list[str] = []
 
     def _listening(p: int) -> bool:
@@ -73,6 +75,8 @@ def run_launcher(listening: set[int], argv: list[str] | None = None) -> tuple[in
     la.start_server = _Boom("server")
     la.start_guarded = _Boom("guarded")
     la._lock_holder = lambda: 0
+    la.shell_running = lambda: shell_up      # 打桩：这台机器上有没有监控台，
+                                             # 不打桩会去查真实 electron 进程
     la._console_guard = lambda **_k: None
     la.cfg = lambda: {"PORT_OURS": 8000, "PORT_FACE": 20091, "CAPTURE": 8770,
                       "SUITE": "R:/fake", "PORT_LIVE": 20090}
@@ -84,7 +88,7 @@ def run_launcher(listening: set[int], argv: list[str] | None = None) -> tuple[in
     finally:
         (la.port_listening, la.start_shell, la.start_capture_host, la.start_upstream,
          la.start_server, la.start_guarded, la._lock_holder, la.cfg,
-         la._console_guard) = real
+         la._console_guard, la.shell_running) = real
     return rc, out + f"\n[calls] {calls}"
 
 
@@ -110,6 +114,12 @@ def main() -> int:
     rc, out = run_launcher({8000, 20091, 8770})
     check(rc == 0 and "已经在运行" in out, "返回 0 且提示已经在运行")
     check("['shell:hold=True']" in out, "只把壳叫起来，没起服务", out.split("[calls]")[-1].strip())
+
+    print("== 5. 监控台已经在跑 → 不再拉第二份壳 ==")
+    rc, out = run_launcher({8000, 20091, 8770}, shell_up=True)
+    check(rc == 0, "返回 0", str(rc))
+    check("监控台已经在运行" in out, "提示切窗口而不是再起一份", out.strip()[:100])
+    check("['shell:hold=True']" not in out, "没有重复 start_shell", out.split("[calls]")[-1].strip())
 
     print("== 4. partial_stack_warning 三个分支 ==")
     c = {"PORT_OURS": 8000, "PORT_FACE": 20091}
