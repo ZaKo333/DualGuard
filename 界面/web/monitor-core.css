@@ -1775,6 +1775,3 @@ body.qa-full .content{overflow:hidden;min-height:0;padding-bottom:14px}
 .verdict-more .verdict-chips{ margin-bottom:8px; }
 .verdict-more .score-line{ justify-content:flex-start; }
 .verdict-more .verdict-score .score-label{ margin-bottom:2px; }
-/* 段落标题后面那句解释收成圈问号（悬停才显示） */
-.lm-head .lm-tip{ display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; margin-left:8px; border-radius:50%; border:1px solid rgba(16,24,40,.22); color:var(--muted); font-size:10px; line-height:1; cursor:help; flex:none; vertical-align:middle; }
-.lm-head .lm-tip:hover{ border-color:rgba(16,24,40,.42); color:var(--text-2); }
