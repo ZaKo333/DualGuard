@@ -1775,3 +1775,8 @@ body.qa-full .content{overflow:hidden;min-height:0;padding-bottom:14px}
 .verdict-more .verdict-chips{ margin-bottom:8px; }
 .verdict-more .score-line{ justify-content:flex-start; }
 .verdict-more .verdict-score .score-label{ margin-bottom:2px; }
+/* 常问入口收 5 条、左板块可展开全部：让右侧板块高度跟左侧齐平 */
+.qa-chips .qa-chip-more{ border-style:dashed; color:var(--muted); }
+.qa-chips .qa-chip-more:hover{ color:var(--text-2); border-color:rgba(16,24,40,.42); }
+.qa-hot-more{ font-size:10px; color:var(--dim); padding:2px 2px 0; }
+#view-qa .qa-side-card:last-child{ flex:0 0 auto; }

@@ -6120,13 +6120,29 @@ function qaChip(question, layer) {
 function qaRenderSuggestions(items) {
   const heroBox = $('#qaSuggest');
   if (heroBox) {
+    // 左板块只露 4 条，第五条位置放「展开全部」——不展开时长这样，展开后铺满全部
+    const HERO_SHOW = 4;
+    const expandable = items.length > HERO_SHOW;
+    const expanded = heroBox.dataset.expanded === '1';
     heroBox.replaceChildren();
-    for (const item of items.slice(0, 4)) heroBox.append(qaChip(item.question, item.layer));
+    const shown = expanded ? items : items.slice(0, HERO_SHOW);
+    for (const item of shown) heroBox.append(qaChip(item.question, item.layer));
+    if (expandable) {
+      const more = el('button', 'qa-chip qa-chip-more', expanded ? '收起' : `展开全部 ${items.length} 条`);
+      more.type = 'button';
+      more.addEventListener('click', () => {
+        heroBox.dataset.expanded = expanded ? '0' : '1';
+        qaRenderSuggestions(items);
+      });
+      heroBox.append(more);
+    }
   }
   const hotBox = $('#qaHot');
   if (hotBox) {
+    // 右侧常问入口只留 5 条：撑太高的板块会把整页拉长，剩下的靠左板块「展开全部」看
     hotBox.replaceChildren();
-    for (const item of items.slice(0, 10)) hotBox.append(qaChip(item.question, item.layer));
+    for (const item of items.slice(0, 5)) hotBox.append(qaChip(item.question, item.layer));
+    if (items.length > 5) hotBox.append(el('div', 'qa-hot-more', `还有 ${items.length - 5} 条 —— 点左侧「展开全部」看`));
   }
 }
 
@@ -6914,6 +6930,8 @@ window.SV02 = {
   refreshAll,
   // 纯函数，不碰状态：给 4号 造 2102 时直接喂 counters 验文案，不用真的让上游拒收
   insufficientReason,
+  // 常问入口渲染也放出来：没有后端时可以直接喂 items 验版式
+  qaRenderSuggestions,
   refreshSessions,
   setDemo,
   demoJumpTo,
