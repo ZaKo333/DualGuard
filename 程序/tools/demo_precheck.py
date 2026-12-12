@@ -91,36 +91,49 @@ def main() -> int:
         check("audio_ai_threshold ≥1.0（音频轴关闭，单模态 ×0.9）",
               float(fu.get("audio_ai_threshold") or 0) >= 1.0, str(fu.get("audio_ai_threshold")))
         rc = (mi.get("recheck") or {}).get("config") or {}
-        check("recheck.interval_s == 6.0", rc.get("interval_s") == 6.0, str(rc.get("interval_s")))
+        iv = float(rc.get("interval_s") or 0)
+        check("recheck.interval_s >= 6.0（没被压到排队）", iv >= 6.0, f"{iv}s（现行 12.0）")
     except Exception as e:  # noqa: BLE001
         check("/api/model-info", False, f"{type(e).__name__}: {e}".replace(a.token, "***"))
 
-    # --- 3. /api/sessions：live 行的 counters 五键（没会话就 SKIP）
+    # --- 3. /api/sessions：live 行的 counters 关键键（没会话就 SKIP）
+#     12-12 起 counters 有八键（新增 silent_skips/degraded/upstream_timeout）；
+#     老 exe 只有五键，所以这五项是**必须**、新三键只提示不判红。
     try:
         s = get(base, "/api/sessions", a.token)
         live = (s.get("live") or [])
         check("/api/sessions 有 sessions 别名", "sessions" in s, ",".join(sorted(s.keys()))[:60])
         if not live:
-            check("live counters 五键", True, "当前没有 live 会话", skip=True)
+            check("live counters 关键键", True, "当前没有 live 会话", skip=True)
         else:
-            c = live[0].get("counters") or {}
+            row = live[0]
+            c = row.get("counters") or {}
             want = {"face_frames", "no_result", "too_small", "patch_noface", "no_face_upstream"}
             miss = want - set(c)
-            check("live counters 五键", not miss, f"缺 {sorted(miss)}" if miss else json.dumps(c, ensure_ascii=False))
-            rc2 = live[0].get("recheck") or {}
+            check("live counters 关键键", not miss,
+                  f"缺 {sorted(miss)}" if miss else json.dumps(c, ensure_ascii=False))
+            # 12-12 起 counters 有八键（新增 silent_skips/degraded/upstream_timeout）；
+            # 老 exe 只有五键，所以多出来的只提示、不判红。
+            extra = sorted(set(c) - want)
+            if extra:
+                check("counters 新增键（不强制）", True, "有 " + ",".join(extra), skip=True)
+            rc2 = row.get("recheck") or {}
             if "no_face_2102" in rc2:
                 check("no_face_upstream == recheck.no_face_2102",
                       c.get("no_face_upstream") == rc2.get("no_face_2102"),
                       f"{c.get('no_face_upstream')} vs {rc2.get('no_face_2102')}")
-            check("live 行有 reason", bool(live[0].get("reason")), str(live[0].get("reason")))
+            check("live 行有 reason", bool(row.get("reason")), str(row.get("reason")))
             # 演示硬门禁：reason 不是 ok 就录不出东西。给它 20 秒热身（刚开会话必然 no_frames）。
-            r = str(live[0].get("reason") or "")
-            dur = float(live[0].get("duration_s") or 0.0)
+            r = str(row.get("reason") or "")
+            dur = float(row.get("duration_s") or 0.0)
             hint = {
                 "no_frames": "客户端没发帧：确认采集壳在跑、目标窗口没被关",
                 "face_too_small": "人脸太小：换近一点的窗口，或用「框选人脸」把脸圈进来",
                 "no_result": "有脸但上游全判无效：看 no_face_upstream 与 patch_px_median",
-                "patch_no_face": "补丁里检不到人脸：换窗口或框选人脸（别采空白页/只显示头像的窗口）",
+                "no_face": "框里没找到人脸：换窗口或框选人脸（别采空白页/只显示头像的窗口）",
+                "degraded": "画面被重度磨皮/降噪：关掉美颜或换个清晰画面，别在这儿摆脸",
+                "upstream_timeout": "复核超时：等下一轮就行，不用重开采集",
+                "patch_no_face": "（老值）等同 no_face",
                 "too_few_frames": "帧太少：看 face_fps 与网络",
                 "recheck_failed": "复核全失败：确认上游 20091 在跑、没被 429 顶掉",
             }.get(r, "")
@@ -131,17 +144,17 @@ def main() -> int:
                 check("live reason == ok（演示硬门禁）", r == "ok", detail)
                 # 静帧陷阱（2026-12-09 18:16 我自己踩的）：播放器窗口开着但视频放完了，
                 # WGC 只在画面变化时给帧 → 76 秒只到 1 帧、reason=no_result、face_fps 0.03。
-                # 帧率是这类故障唯一显眼的信号，所以单独判一条。
-                fps = float(live[0].get("face_fps") or 0.0)
+                fps = float(row.get("face_fps") or 0.0)
                 check("live face_fps >= 3（静帧窗口不出帧）", fps >= 3.0,
                       f"{fps:.2f} fps —— 画面没在动：把视频播起来，或换动态画面/用 --motion 抖动靶子")
                 # 画质这一格看 2 档，不看 degraded_ratio（1 档是本链路常态，恒 ≈1.0）。
-                hr = live[0].get("heavy_ratio")
+                hr = row.get("heavy_ratio")
                 if hr is None:
                     check("live heavy_ratio（脸太小会是 null）", True,
-                          f"null；grades={live[0].get('grades')} —— 脸太小没评估档位，属正常", skip=True)
+                          f"null；grades={row.get('grades')} —— 脸太小没评估档位，属正常", skip=True)
                 else:
                     check("live heavy_ratio 非 null", True, f"{hr}（2 档占比；degraded_ratio 不当指标用）")
+
     except Exception as e:  # noqa: BLE001
         check("/api/sessions", False, f"{type(e).__name__}: {e}".replace(a.token, "***"))
 
