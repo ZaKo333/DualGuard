@@ -270,7 +270,12 @@ class MicCue(QWidget):
                             llm = None
                         else:
                             self._q.put(("verdict", ("LLM 兜底：已接入", "#8b96a5")))
+                    # 逐句复核的等待时间必须比音频复核周期宽：AudioRechecker 默认 6 秒一轮，
+                    # 但静音/不满窗口时会整轮跳过，句子里等 8 秒就判超时，连攒 3 次就弹
+                    # 「复核超时，先按真人处理」——演示现场看到的红字就是这么来的。
                     self._listener = PetListener(rk, llm=llm, prefilter=not self._always_recheck,
+                                                 thinking_timeout_s=20.0,
+                                                 error_after_failures=5,
                                                  on_event=lambda ev: self._q.put(("event", ev)))
                     self._q.put(("verdict", ("语音鉴真：已接入", "#8b96a5")))
                     # 推给服务端，前端（5号的玻璃球）只订阅 8000 /ws/pet 就能读到。
