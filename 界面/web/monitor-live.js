@@ -1450,25 +1450,25 @@ function insufficientReason(frame, summary) {
     const cntNr = n(cnt.no_result);
     const noResultBase = cntNr !== null ? cntNr : nr;
     const noResultText = noResultBase !== null && nfu !== null && nfu > noResultBase * 0.5
-      ? `这一段人脸复核大多没拿到结论 —— 上游没在补丁里检到脸（${nfu} 次），把脸摆正或重开采集。`
-      : `这一段人脸复核大多没拿到结论 —— 上游拒收 / 超时${noResultBase !== null ? `（无结论 ${noResultBase} 帧）` : ''}，等下一轮。`;
+      ? `复核没拿到结论：画面里没找到人脸，把脸摆正或重开采集。`
+      : `复核没拿到结论（上游拒收 / 超时），等下一轮。`;
     const map = {
-      no_frames: '还没有收到画面帧 —— 采集端没连上只读通道。',
-      face_too_small: `已接入画面，但人脸太小${patch !== null ? `（补丁中位数 ${patch} 像素）` : ''}，整段被判降级。把会议窗口放大，或让人靠近镜头 —— 目标是人脸短边 ≥139 像素（补丁 ≥200 像素）才判得动，≥208 像素才是满档。`,
+      no_frames: '还没收到画面帧 —— 采集没连上。',
+      face_too_small: '人脸太小，判不动 —— 把窗口放大或让人靠近镜头。',
       no_result: noResultText,
-      too_few_frames: '刚开会话，有效帧还不够 3 帧，正在累计。',
-      recheck_failed: '复核服务连不上（有调用但一次都没成功），本帧只走本地判据。',      // 2号 18:2x 踩过的坑：抓了会议「详情页」（空白 + 一个 40px 头像），
+      too_few_frames: '有效帧还不够 3 帧，正在累计。',
+      recheck_failed: '复核服务连不上，本帧只走本地判据。',      // 2号 18:2x 踩过的坑：抓了会议「详情页」（空白 + 一个 40px 头像），
       // reason 是 patch_no_face、face_fps 正常，光看 reason 会误判成「框选错位」。
       // 上游同时报 2102 就说明画面里压根没人脸，先让人入镜 / 换窗口。
       patch_no_face: nfu !== null && nfu > 0
-        ? `判定头连续在补丁里检不到脸，而且上游 2102 也报了 ${nfu} 次「未检测到人脸」—— 先确认选的窗口里有人脸（别选会议详情页 / 空白页）。`
-        : '判定头连续在补丁里检不到脸（不是上游 2102）—— 多半是框选错位或手挡住脸，这一段不计入判定。',
+        ? `补丁里检不到脸 —— 确认窗口里有人脸（别选详情页 / 空白页）。`
+        : '补丁里检不到脸 —— 多半是框选错位，重新框一次。',
       // 旧口径/兜底，保留以免历史会话读着是空白
       // 1号 17:5x 明确：后端不发 no_face，上游 2102 走 no_result；
       // 真正的「补丁里没脸」是 patch_no_face。所以这里只做别名。
       no_face: noResultText,
-      no_usable_score: '已接入画面，但这一帧两路都没给出可用分数，暂不下结论。',
-      degraded: `已接入画面，本段 ${deg !== null ? Math.round(deg * 100) + '% ' : ''}的帧被降级（画质/尺寸不足），结论仅供参考。`,
+      no_usable_score: '这一帧两路都没给出分数，暂不下结论。',
+      degraded: '本段多数帧被降级（画质 / 尺寸不足），结论仅供参考。',
       recheck_unavailable: '复核服务暂不可用，本帧只走本地判据。',
     };
     if (map[m.reason]) {
@@ -1476,23 +1476,23 @@ function insufficientReason(frame, summary) {
       // 这时 reason 仍是 patch_no_face / no_result，照 reason 说会把我们自己的
       // 坐标错位讲成「窗口里没人」，方向刚好反了。
       if (m.frame_misalign === true) {
-        return '上游说补丁里没脸，但本地判定头认为补丁里有脸 —— 框取和画面坐标系可能不一致（frame_misalign），先重开采集或重新框选，不是「窗口里没人」。';
+        return '框取和画面坐标系对不上（frame_misalign）—— 重开采集或重新框选，不是窗口里没人。';
       }
       return map[m.reason];
     }
   }
 
-  if (ff !== null && ff === 0) return '还没有收到画面帧 —— 采集端没连上只读通道。';
+  if (ff !== null && ff === 0) return '还没收到画面帧 —— 采集没连上。';
   if (sf !== null && ff) {
     const ratio = sf / ff;
     if (ratio > 0.5) {
-      return `已接入画面，但人脸太小${patch !== null ? `（补丁中位数 ${patch} 像素，${Math.round(ratio * 100)}% 的帧被判过小）` : `（${Math.round(ratio * 100)}% 的帧被判过小）`}。把会议窗口放大，或让人靠近镜头 —— 目标是人脸短边 ≥139 像素（补丁 ≥200 像素）才判得动，≥208 像素才是满档。`;
+      return '人脸太小，判不动 —— 把窗口放大或让人靠近镜头。';
     }
   }
-  if (nr !== null && fd && nr / fd > 0.5) return '已接入画面，但这一段人脸复核大多没拿到结论（无结论率过半），当前不给判定。';
-  if (deg !== null && deg > 0.8) return `已接入画面，本段 ${Math.round(deg * 100)}% 的帧被降级（画质/尺寸不足），结论仅供参考。`;
+  if (nr !== null && fd && nr / fd > 0.5) return '复核大多没拿到结论，当前不给判定。';
+  if (deg !== null && deg > 0.8) return `本段多数帧被降级（画质 / 尺寸不足），结论仅供参考。`;
   if (rkRuns && rkOk !== null && rkOk / rkRuns < 0.5) {
-    return `复核服务异常：${rkRuns} 次复核只有 ${rkOk} 次成功，本帧只走本地判据。`;
+    return `复核服务异常，本帧只走本地判据。`;
   }
 
   const note = frame?.fused?.note;
