@@ -82,13 +82,15 @@ var lastPicked = null;
     return (pg && pg.tagName === 'OPTGROUP') ? pg.label : '';
   }
 
-  function setState(running, label, color) {
+  function setState(running, label, color, reason) {
     // 把真实状态挂到 window 上：页面自己的「检测未启动」文案、以及别的脚本
     // 都靠它判断这条链在不在跑，避免再用正则去猜状态条的文字。
     window.__capRunning = !!running;
     window.__capLabel = label || '';
+    window.__capReason = reason || '';
     if (!dot || !txt) return;
     dot.style.background = color;
+    txt.title = reason || '';   // 正文写短，原因挂在悬停上
     // 采集中：状态行本来就有「采集中 · <title>」，所以只在**和下拉选择不一致**时
     // 补一句 —— 多半是自动联动或另一个页面抢先改了目标，这种"看着抓 A、其实抓 B"
     // 最容易看错，必须用琥珀色点出来；一致就一个字都不多加。
@@ -196,6 +198,9 @@ var lastPicked = null;
   function poll() {
     call('/capture/state').then(function (d) {
       if (d.running) setState(true, '采集中 · ' + (d.title || d.hwnd) + ' · ' + d.since_s + 's', '#30b34a');
+      // 后端已经停了、而且给了原因（目标窗口被关掉 / 采集失败）——那就别写「采集未启动」，
+      // 那读起来像"没人点过开始"。原因原文留在标题里，正文给短的，免得挤爆这一行。
+      else if (d.error) setState(false, '采集已停止', '#b7791f', d.error);
       else setState(false, '采集未启动', '#c3c9d4');
     }).catch(function () {
       setState(false, '采集控制口没开（8770）', '#d14343');
@@ -215,6 +220,11 @@ var lastPicked = null;
     timer = setInterval(function () {
       if (!document.hidden) poll();          // 只在本页可见时轮询，别在后台空转
     }, 2000);
+    // 窗口最小化时上面这条会停摆，状态行就停在最后一次读数上（看着像"还在采集"）。
+    // 切回来先补一拍，别让人对着一行隔夜的「采集中」发愣。
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) poll();
+    });
     return true;
   }
 

@@ -91,6 +91,9 @@
           //（「目标窗口已关闭（或被系统回收），采集已自动停止；请重新选窗口再开始」）。
           // 原来这里一律写「采集未启动」，等于把原因丢掉，看的人只能猜。
           setEmpty(true, (s && s.error) ? s.error : '采集未启动');
+          // 状态条那条线是 capture-host.js 的 2 秒轮询，读的是同一个 /capture/state。
+          // 这里已经确认停了，就顺手催它一拍，别让左边还挂着「采集中 · …」。
+          if (window.__capPoll) { try { window.__capPoll(); } catch (e) {} }
           startStream();
         }
         schedule();
