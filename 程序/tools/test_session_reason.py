@@ -193,5 +193,24 @@ check('lap_var(native)=' in gen_src, "闸门文案带 lap_var(native) 量纲")
 check('patch_px(native)=' in gen_src, "闸门文案带 patch_px(native) 量纲")
 check('lap_var(native)>=' in gen_src, "[startup] 那行也标了 lap_var(native)")
 
+# 2026-12-12 20:30：`reason` 必须在 `level`/`p` 之后算。彩排现场撞到 live 行
+# `reason=degraded` 而 `level=high` —— 两栏自相矛盾，根因是 summary() 里 reason 先算、
+# level 后写，`degraded` 的判据读不到 level 就把"已出结论"的场次报成"画面被磨平了"。
+_sum_src = inspect.getsource(Session.summary)
+_i_level = _sum_src.find('snap["level"] =')
+_i_reason = _sum_src.find('snap["reason"] = reason_of(snap)')
+check(_i_level != -1 and _i_reason != -1 and _i_level < _i_reason,
+      "summary() 先写 level/p 再算 reason（否则 high 会配 degraded）")
+
+_hi = {"face_frames": 200, "faces_done": 200, "faces_no_result": 6, "small_face_frames": 0,
+       "heavy_ratio": 0.97, "degraded_ratio": 1.0, "level": "high", "p": 0.68,
+       "gen_calls": 10, "gen_gate_noface": 0,
+       "recheck": {"runs": 6, "ok": 6, "invalid": 0, "dropped": 0, "no_face_2102": 0,
+                   "no_face_2102_tiny": 0, "degraded_rounds": 6, "upstream_timeout": 0}}
+check(reason_of(_hi) == "ok", f"已出结论(high)且画面重磨皮时 reason 应为 ok，实际 {reason_of(_hi)!r}")
+_grey = dict(_hi, level="grey", p=None)
+check(reason_of(_grey) == "degraded",
+      f"同样画面但还在灰区时应为 degraded，实际 {reason_of(_grey)!r}")
+
 print(f"\n{'FAILED: ' + ', '.join(FAILED) if FAILED else 'ALL PASS'}  {TOTAL - len(FAILED)}/{TOTAL}")
 sys.exit(1 if FAILED else 0)
