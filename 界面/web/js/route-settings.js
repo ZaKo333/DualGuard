@@ -265,7 +265,7 @@
 
     var _mon = document.createElement('script');
     _mon.id = 'monLiveBoot';
-    _mon.src = 'monitor-live.js?v=20261212-1829';   // 带上版本，否则改完前端壳里还是旧脚本
+    _mon.src = 'monitor-live.js?v=20261212-1832';   // 带上版本，否则改完前端壳里还是旧脚本
     _mon.async = true;
     // 监控台的 canvas 尺寸靠 window resize 事件重算，脚本读完后补一次，
     // 否则趋势图会停在默认的 700px 宽，跟外壳里的实际宽度对不上

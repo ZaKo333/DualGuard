@@ -341,15 +341,16 @@ const outHtml = [
 
 /* ---------------- 大区块标题：插进模板，由排版 CSS 摆成整行 ---------------- */
 
-const head = (cls, no, title, sub) =>
-  `<div class="lm-head ${cls}"><i>SECTION ${no}</i><b>${title}</b>` +
-  `<span class="lm-tip" title="${sub}" aria-label="${sub}">?</span></div>`;
+/* 标题行只留 SECTION 编号 + 名称：后面那句解释 2026-12-12 按主人要求全部删掉，
+   细节各自在段落里（趋势图有自己的图例，证据细项展开即可见）。 */
+const head = (cls, no, title) =>
+  `<div class="lm-head ${cls}"><i>SECTION ${no}</i><b>${title}</b></div>`;
 
 const HEADS = [
-  ['<article class="card stream-card" id="streamCard">', head('h1', '01', '实时画面与判定', '本机画面回环 · 本帧综合结论')],
-  ['<article class="card chart-card">', head('h2', '02', '伪造分趋势', 'EMA 平滑分与单帧 p_fake 的 60 秒曲线')],
-  ['<article class="card quality-card" id="qualityCard">', head('h3', '03', '证据细项', '画面质量、语音通道、会话与复核角标逐项展开')],
-  ['<div class="live-bottom">', head('h4', '04', '运行状态', '链路指标与最近事件')],
+  ['<article class="card stream-card" id="streamCard">', head('h1', '01', '实时画面与判定')],
+  ['<article class="card chart-card">', head('h2', '02', '伪造分趋势')],
+  ['<article class="card quality-card" id="qualityCard">', head('h3', '03', '证据细项')],
+  ['<div class="live-bottom">', head('h4', '04', '运行状态')],
 ];
 
 let html = outHtml;
