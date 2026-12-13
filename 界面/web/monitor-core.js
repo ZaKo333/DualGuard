@@ -1462,7 +1462,11 @@ function insufficientReason(frame, summary) {
   // 起因：1号 20:35 抓到的顺序 bug 会让 reason=degraded 与 level=high 同时出现，
   // 页面照着 reason 走就会把「已锁定高危」写成「画面糊了」。
   const lvl0 = typeof m.level === 'string' ? m.level : '';
-  if (lvl0 === 'high' || lvl0 === 'low') return '';
+  const rs0 = typeof m.reason === 'string' ? m.reason : '';
+  if (lvl0 === 'high') return '';
+  // 2026-12-13：只有 reason=ok 的 low 才算"已下结论判了真人"；no_result / no_face /
+  // degraded 这些理由下 level=low 只是"少数帧分低"，不能说"未发现异常"。
+  if (lvl0 === 'low' && (!rs0 || rs0 === 'ok')) return '';
   const n = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
   const ff = n(m.face_frames);
   const sf = n(m.small_face_frames);
@@ -1514,7 +1518,7 @@ function insufficientReason(frame, summary) {
     // 不然「糊但已判真人」会被说成看不清，方向反了。
     const heavyNow = n(m.heavy_ratio) !== null ? n(m.heavy_ratio) : heavyFromGrades(m.grades, null);
     const lvl = typeof m.level === 'string' ? m.level : '';
-    const noVerdictYet = lvl === '' || lvl === 'grey';
+    const noVerdictYet = lvl === '' || lvl === 'grey' || (rs0 && rs0 !== 'ok');
     if (heavyNow !== null && heavyNow >= 0.8 && noVerdictYet && m.reason !== 'no_frames') {
       return `画面被磨平了（重度磨皮/降噪，2 档占 ${Math.round(heavyNow * 100)}%），证据不足，换个清晰画面或关掉美颜`;
     }
@@ -1673,7 +1677,9 @@ function renderLive() {
           // 决策 1 的落地：两路还没给结论，但这**场**已经判过了（level=high/low），
           // 就以会话结论为准，不把「证据不足」和理由一起摊在用户面前。
           const lvlS = summary && typeof summary.level === 'string' ? summary.level : '';
-          if (lvlS === 'high' || lvlS === 'low') {
+          const rsS = summary && typeof summary.reason === 'string' ? summary.reason : '';
+          // 2026-12-13：同上——只有 reason=ok 的 low 才是"判了真人"，否则走"证据不足"。
+          if (lvlS === 'high' || (lvlS === 'low' && (!rsS || rsS === 'ok'))) {
             title = lvlS === 'high' ? '高风险迹象' : '未发现异常迹象';
             sub = '';
             subFromSession = false;
