@@ -6821,6 +6821,159 @@ function bindEvents() {
     renderHistory();
     toast(cfg.demo ? '演示数据已刷新' : '历史会话已刷新', 'ok', 1800);
   });
+
+  // ---------------------------------------------------------------
+  // 历史识别结果导出（主人 12-13 派；2号 14:32 转的具体要求）
+  //   内容两样：①触发警告的那句话（时间 + 文案 + 分数 + 直判/周期）
+  //            ②历史识别结果逐条（时间 / 状态 / 等级 / 文案）
+  //   产物一个 txt（UTF-8 带 BOM，记事本直接看）。
+  //   数据源：/api/pet/history（桌宠识别事件的存根，需要 X-API-Key）
+  // ---------------------------------------------------------------
+  const EXPORT_STATUS_CN = {
+    alert: '告警', thinking: '送鉴真', listening: '在听', idle: '待机', educate: '科普', error: '异常',
+  };
+  const EXPORT_LEVEL_CN = { info: '提示', warn: '可疑', danger: '高危' };
+
+  async function petHistoryRaw(n = 200) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    try {
+      const headers = { Accept: 'application/json' };
+      if (cfg.token) headers['X-API-Key'] = cfg.token;
+      const res = await fetch(urlJoin(`/api/pet/history?n=${n}`), { signal: ctrl.signal, cache: 'no-store', headers });
+      if (res.status === 401 || res.status === 403) {
+        throw new Error('读不到识别历史：令牌不对或没填。到「连接设置」里填上服务令牌再导。');
+      }
+      if (!res.ok) throw new Error(`读不到识别历史：HTTP ${res.status}`);
+      const data = await res.json();
+      return Array.isArray(data?.items) ? data.items : [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function expTs(v) {
+    const t = typeof v === 'number' ? v * 1000 : Date.parse(String(v || ''));
+    if (!Number.isFinite(t)) return '—';
+    const d = new Date(t);
+    const p = (n) => (n < 10 ? `0${n}` : `${n}`);
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+
+  // 分数可能藏在几个地方，取到第一个数字就用；都没有就返回 null（导出写「—」）
+  function expScore(it) {
+    const e = (it && it.evidence) || {};
+    const cand = [e.voice_p, e.p_fake, e.p, e.score, it.p, it.score];
+    for (const c of cand) {
+      if (typeof c === 'number' && Number.isFinite(c)) return c;
+    }
+    return null;
+  }
+
+  // ASR 原文：后端目前不保证存；能拿到就写，拿不到就明说「后端没存」，不编
+  function expAsr(it) {
+    const e = (it && it.evidence) || {};
+    const v = e.asr || e.asr_text || e.text || it.asr || it.asr_text;
+    return typeof v === 'string' && v.trim() ? v.trim() : '';
+  }
+
+  function expDirect(it) {
+    if (it && it.direct === true) return '直判';
+    if (it && it.direct === false) return '周期';
+    return '—';
+  }
+
+  function buildHistoryTxt(items) {
+    const now = new Date();
+    const pad = (n) => (n < 10 ? `0${n}` : `${n}`);
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    const L = [];
+    L.push('双模鉴真系统 · 历史识别结果');
+    L.push(`导出时间：${stamp}`);
+    L.push(`数据来源：GET /api/pet/history?n=200（桌宠识别存根，共 ${items.length} 条）`);
+    L.push('说明：结论由服务端给出，本文件只做汇总；ASR 原文若后端未入库，行内写「（后端未存 ASR 原文）」。');
+    L.push('');
+    L.push('一、触发警告的那句话');
+    // 倒序找最近一条告警
+    const alerts = items.filter((it) => String(it && it.status) === 'alert' || String(it && it.message_level) === 'danger');
+    // 「哪句话触发了警告」——只有在后端存了 ASR 原文时才算"那句话"。
+    // 优先取最近一条**带原文**的告警；都没有原文再退回最近一条告警。
+    const newest = alerts[alerts.length - 1];
+    const withAsr = alerts.filter((it) => expAsr(it));
+    const last = withAsr.length ? withAsr[withAsr.length - 1] : newest;
+    if (!last) {
+      L.push('（这段时间没有触发过告警）');
+    } else {
+      const sc = expScore(last);
+      L.push(`时间：${expTs(last.received_at ?? last.ts)}`);
+      L.push(`状态 / 等级：${EXPORT_STATUS_CN[last.status] || last.status || '—'} · ${EXPORT_LEVEL_CN[last.message_level] || last.message_level || '—'}（${last.message_level || '—'}）`);
+      L.push(`结论：${String(last.message || '').trim() || '—'}`);
+      L.push(`分数：${sc === null ? '—' : `p=${sc.toFixed(2)}`}`);
+      L.push(`判定来源：${expDirect(last)}${last.silent ? '（低于所选级别，仅留痕）' : ''}`);
+      L.push(`ASR 原文：${expAsr(last) || '（后端未存 ASR 原文）'}`);
+      if (newest && last !== newest) {
+        L.push(`注意：最近一条告警在 ${expTs(newest.received_at ?? newest.ts)}，但它没有 ASR 原文；上面这条是最近一条带原文的。`);
+      }
+      if (alerts.length > 1) {
+        L.push(`（这段时间共 ${alerts.length} 条告警，逐条见下一节）`);
+      }
+    }
+    L.push('');
+    L.push(`二、历史识别结果（逐条，共 ${items.length} 条）`);
+    if (!items.length) {
+      L.push('（还没有任何识别记录）');
+    } else {
+      items.forEach((it, i) => {
+        const sc = expScore(it);
+        const parts = [
+          `${String(i + 1).padStart(2, ' ')}.`,
+          expTs(it.received_at ?? it.ts),
+          `${EXPORT_STATUS_CN[it.status] || it.status || '—'}(${it.status || '—'})`,
+          EXPORT_LEVEL_CN[it.message_level] || it.message_level || '—',
+          expDirect(it),
+          sc === null ? '—' : `p=${sc.toFixed(2)}`,
+          String(it.message || '').trim() || '—',
+        ];
+        if (it.silent) parts.push('（仅留痕）');
+        L.push(parts.join('  '));
+      });
+    }
+    L.push('');
+    L.push('—— 本文件由「实时鉴真监控 · 历史回看 → 导出 txt」生成，内容与页面同源，不含任何上行数据。');
+    return L.join('\r\n');
+  }
+
+  function downloadTxt(name, text) {
+    // UTF-8 BOM：记事本双击就直接是中文，不会变成乱码
+    const blob = new Blob([`\ufeff${text}`], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  $('#btnHistoryExport')?.addEventListener('click', async () => {
+    const btn = $('#btnHistoryExport');
+    if (btn?.disabled) return;
+    if (btn) btn.disabled = true;
+    try {
+      const items = await petHistoryRaw(200);
+      const now = new Date();
+      const pad = (n) => (n < 10 ? `0${n}` : `${n}`);
+      const name = `DualGuard-历史识别-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.txt`;
+      downloadTxt(name, buildHistoryTxt(items));
+      toast(items.length ? `已导出 ${items.length} 条识别记录` : '已导出（这段时间还没有识别记录）', 'ok', 2600);
+    } catch (err) {
+      toast(err?.message || '导出失败', 'bad', 5200);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
   $('#historyBody')?.addEventListener('click', (e) => {
     const row = e.target.closest('tr[data-sid]');
     if (row?.dataset.sid) openSessionDrawer(row.dataset.sid);
