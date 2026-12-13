@@ -266,6 +266,7 @@ $demoMap = [ordered]@{
     '真人-正常.wav'        = Join-Path $Source '_qa\demo\真人-正常.wav'
     '真人话术.wav'         = Join-Path $Source '_qa\demo\真人话术.wav'
     '真人-诈骗原声-26s.wav' = Join-Path $Source '_qa\demo\真人-诈骗原声-26s.wav'
+    '合成声-孩子赔钱.wav' = Join-Path $Source '_qa\demo\合成声-孩子赔钱.wav'
 }
 foreach ($k in $demoMap.Keys) {
     $srcFile = $demoMap[$k]
