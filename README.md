@@ -15,6 +15,8 @@
 | 上游鉴真服务（rh-ai-detector） | 20091 | `rhai` | 模型推理：GenD 视觉 + tropa 音频 + YuNet 检脸 |
 | 服务端适配层（uvicorn） | 8000 | `shenying` | 会话管理、双通道判定、复核调度、退化估计 |
 | 采集（capture_host.py） | 8770 | Python 后台 | WGC 抓屏 + WASAPI 回环音频 + 检脸/ROI，界面在网页里 |
+| 桌宠（mic_cue.py） | — | Python 后台 | 麦克风/回环 → VAD → 危险词前哨 → 音频单句直判 |
+| 悬浮球（ball_state_host.py） | — | Python 后台 | 六态球 + 气泡 + 自动唤起监控台 |
 
 数据流：
 
@@ -100,8 +102,8 @@ REST 端点：`GET /healthz`（免鉴权）、`GET /api/sessions`、`GET /api/mo
 | 生成人脸轴 | 阈值 ≥ +4.30（200–300px）/ 0.0（≥300px），只加不删、不进融合 |
 | 尖峰抑制 | `p≥0.75` 且 30 秒内有真人结论且涨幅 ≥0.25 时本轮不投票 |
 | 静止判定 | 画面静止 ≥3 秒判「非实时」，压过分数 |
-| 复核节奏 | 视觉 6.0s / 音频 12.0s，批量异步 |
-| 首警延迟 | 18.58s（换脸，facecrop 修复后实测） |
+| 复核节奏 | 视觉 6.0s（window_frames=1）；音频周期 12.0s + 桌宠单句直判（说完即判，`--pet-no-gate` 自动开） |
+| 首警延迟 | 幕4 换脸循环播 30~50s；幕5A 音频直判「说完 ≤6s / 起播 ≈ 素材时长+2.3s」（详见 `20-演示检查单.md` §3.2） |
 
 生成人脸轴 `state` 三值：`suspected` / `clear` / `not_supported`。该轴独立于换脸检测，换脸片恒为 `clear`（换脸不改「生成」特征）。
 
@@ -122,7 +124,7 @@ REST 端点：`GET /healthz`（免鉴权）、`GET /api/sessions`、`GET /api/mo
 | 客户端采集 | 12fps（`capture.fps`；实测换脸片 10–11fps） |
 | 单帧编码 | ~14ms |
 | 人脸检测 | YuNet 6–7ms/帧 |
-| 视觉复核 | 2 帧/轮（`window_frames`），p50 3.6–4.3s，timeout 12s |
+| 视觉复核 | 1 帧/轮（`window_frames`），p50 ~1s，timeout 20s |
 | 音频窗口 | 4.04s |
 
 调节项：`UPSTREAM_THREADS`（上游推理线程，默认 4）、`recheck.interval_s`（视觉复核间隔，默认 6.0）、`audio_recheck.interval_s`（默认 12）、`capture.detect_every`（ROI 检测抽帧，默认 3）。
@@ -139,7 +141,7 @@ REST 端点：`GET /healthz`（免鉴权）、`GET /api/sessions`、`GET /api/mo
 Remove-Item Env:ELECTRON_RUN_AS_NODE
 ```
 
-`08-启动监控台.bat` 与 `程序\tools\start_shell.ps1` 已经帮你清了，手敲 `electron.exe .` 才会踩到。
+`06-启动监控台.bat` 与 `程序\tools\start_shell.ps1` 已经帮你清了，手敲 `electron.exe .` 才会踩到。
 
 **页面显示「未接入 / Failed to fetch」，但服务端明明在跑。**
 三种常见原因：①服务端 :8000 还没起（冷启动约 8–10 秒，首屏那一枪必然被拒，页面每 2 秒自动重试最多 30 次）；②「连接设置」里存着带 query 的旧地址（`http://127.0.0.1:8000/?bg=desktop` 这种），新版 `route-settings.js` 启动时会洗掉 `?`/`#` 并回写，仍然不对就点「重新连接」；③页面是 `file://` 打开的，跨域由壳的 `webSecurity:false` 放行，直接用浏览器打开 `index.html` 会被 CORS 拦住。
