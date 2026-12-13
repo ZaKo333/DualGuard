@@ -218,7 +218,10 @@
   // 2号 13:4x：直判/周期要挂在**随包**的桌宠管理页（desktop-pet 已停用）。
   // 后端还没发 direct 时返回空串 —— 不占位、不显示「—」。
   function srcTag(o) {
-    if (!o) return '';
+    // 2号 13:25：`direct` 是**每条结论**的标记，不是监听模式的持久标记。
+    // idle 心跳没有这个字段，后端 _enrich() 会兜成 false —— 那会在空闲时误显示「周期」。
+    // 所以只在结论事件上显示（idle 一概不显示），演示优先走前端这一侧，不动 exe。
+    if (!o || o.status === 'idle') return '';
     if (o.direct === true) return '<i class="pet-src" data-src="direct" title="单句直判：这一句说完就判，不等周期窗口">直判</i>';
     if (o.direct === false) return '<i class="pet-src" data-src="cycle" title="周期复核：按窗口聚合后判定">周期</i>';
     return '';
