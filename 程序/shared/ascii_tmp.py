@@ -144,6 +144,36 @@ def run_subst(letter: str, target: Path) -> bool:
         return False
 
 
+def mapping_of(letter: str) -> "Path | None":
+    """这个盘符现在挂到哪（不是 subst 出来的、或没挂，返回 None）。
+
+    `subst` 不带参数会打出 `X:\\: => D:\\dir` 这样的表，解析它才能判断
+    "这个盘符是不是我挂的"——同会话里别的进程可能用同一个字母。
+    """
+    if os.name != "nt":
+        return None
+    try:
+        cp = subprocess.run(["subst"], capture_output=True, text=True, timeout=10,
+                            encoding="mbcs", errors="replace",
+                            creationflags=_CREATE_NO_WINDOW)
+    except Exception:  # noqa: BLE001
+        return None
+    want = letter.strip().rstrip(":\\").upper()
+    for line in (cp.stdout or "").splitlines():
+        head, sep, tail = line.partition("=>")
+        if not sep:
+            continue
+        # 表里的形状是 `X:\: => D:\dir`，冒号后面还跟一个反斜杠，别按最后一个字符剥
+        h = head.strip()
+        if len(h) < 2 or h[1] != ":":
+            continue
+        if h[0].upper() != want:
+            continue
+        tgt = tail.strip()
+        return Path(tgt) if tgt else None
+    return None
+
+
 def remove_subst(letter: str) -> bool:
     """撤销盘符（只对 subst 出来的盘符有效，删不到真盘）。"""
     if os.name != "nt":
@@ -245,12 +275,24 @@ def subst_tmpdir() -> "Path | None":
 
 
 def release_subst() -> bool:
-    """撤销本模块建的盘符（测试与卸载用；没有记录就什么都不做）。"""
+    """撤销**本模块挂的那一份**盘符（测试与卸载用；没有记录就什么都不做）。
+
+    只按 hint 里的（字母, 目标）去拆，并且先 `mapping_of()` 对一下目标：同会话里
+    另一个进程可能用同一个字母挂了别的目录，盲拆会把别人的目录掀掉。
+    目标不一致时保留盘符、返回 False（hint 照样删掉，别让后面的人再信它）。
+    """
     global _subst_cache
     rec = read_subst_hint()
     ok = True
     if rec is not None:
-        ok = remove_subst(rec[0])
+        letter, target = rec
+        cur = mapping_of(letter)
+        if cur is None:
+            ok = True                                  # 已经不在了，没什么可拆
+        elif str(cur).rstrip("\\").lower() == str(target).rstrip("\\").lower():
+            ok = remove_subst(letter)
+        else:
+            ok = False                                 # 别人挂的，不碰
     try:
         SUBST_HINT.unlink()
     except OSError:

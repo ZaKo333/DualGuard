@@ -198,12 +198,45 @@ def _subst_live() -> None:
         try:
             assert ok, f"subst {L}: 失败"
             assert ascii_tmp.usable(root), f"{root} 不可用（ASCII 且能写）"
+            got = ascii_tmp.mapping_of(L)
+            assert got is not None, f"subst 表里查不到 {L}:"
+            assert str(got).rstrip("\\").lower() == str(target).rstrip("\\").lower(), \
+                f"{L}: 挂到了别处：{got}"
             probe = root / ".dg_probe_test"
             probe.write_bytes(b"ok")
             probe.unlink()
         finally:
             assert ascii_tmp.remove_subst(L), f"subst {L}: /D 失败"
         assert not root.exists(), f"撤销后 {root} 还在"
+        assert ascii_tmp.mapping_of(L) is None, f"撤销后 subst 表里还有 {L}:"
+
+
+@case("release_subst 只拆自己挂的那份（别人的盘符不碰）")
+def _subst_foreign() -> None:
+    if os.name != "nt":
+        return
+    letters = ascii_tmp.free_letters()
+    if not letters:
+        return                                        # 全占满，跳过
+    import tempfile
+    old_hint = ascii_tmp.SUBST_HINT
+    with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as td2:
+        L = letters[0]
+        mine, other = Path(td), Path(td2)
+        try:
+            assert ascii_tmp.run_subst(L, other), f"subst {L}: 失败"
+            # hint 写的是 mine，实际挂的是 other —— 模拟"同会话另一个进程占了同字母"
+            ascii_tmp.SUBST_HINT = Path(td) / "subst.txt"
+            ascii_tmp._subst_cache = None
+            ascii_tmp.write_subst_hint(L, mine)
+            ok = ascii_tmp.release_subst()
+            assert ok is False, "目标不一致时应当保留盘符并返回 False"
+            assert ascii_tmp.mapping_of(L) is not None, f"把别人挂的 {L}: 拆掉了"
+            assert not ascii_tmp.SUBST_HINT.exists(), "hint 应当删掉（别让后面的人再信它）"
+        finally:
+            ascii_tmp.remove_subst(L)
+            ascii_tmp.SUBST_HINT = old_hint
+            ascii_tmp._subst_cache = None
 
 
 @case("候选全空时 ascii_tmpdir() 走 subst 兜底")
