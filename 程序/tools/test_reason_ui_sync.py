@@ -84,13 +84,18 @@ for r in NEEDS_UI:
     check(_has_key(js, r), f"前端 map 有 {r} 条目", f"{r} 缺文案条目")
 
 # --- 4. 前端 map 里的 reason 键不得多出后端不认识的新枚举（避免两端各说各的） ---
-#     允许的兼容别名：patch_no_face（旧值兜底）、no_usable_score / recheck_unavailable
-#     （前端自己的 UI 态，不是后端 reason）。
-ALLOWED_EXTRA = {"patch_no_face", "no_usable_score", "recheck_unavailable"}
+#     前端 map 里允许出现、但**不是后端 reason 枚举**的键（兼容别名 / 前端自有 UI 态）。
+#     加新键：在下面 dict 加一行，并在注释写清它属于哪一类，否则本测试会红——
+#     这是故意的，逼两端同步，不是静默漂移。
+ALLOWED_EXTRA = {
+    "patch_no_face":       "旧值兼容别名：服务端已改产 no_face，老账本回看要能读",
+    "no_usable_score":     "前端自有 UI 态：复核还没攒出可用分（非后端 reason）",
+    "recheck_unavailable": "前端自有 UI 态：复核器不可达（非后端 reason）",
+}
 # 从 map 对象那一段（no_frames: 到 recheck_unavailable:）提取键名，别扫全文件
 seg = js[js.find("const map = {"): js.find("};", js.find("const map = {")) + 2]
 keys_in_map = set(re.findall(r"\b([a-z_]+)\s*:", seg))
-unknown = keys_in_map - set(REASONS) - ALLOWED_EXTRA
+unknown = keys_in_map - set(REASONS) - set(ALLOWED_EXTRA)
 check(not unknown, f"前端 map 没有后端不认识的 reason 键", f"unknown={sorted(unknown)}")
 
 print(f"\n{'FAILED: ' + ', '.join(FAILED) if FAILED else 'ALL PASS'}  {TOTAL - len(FAILED)}/{TOTAL}")
