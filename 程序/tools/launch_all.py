@@ -66,6 +66,15 @@ else:
     ROOT = SRC.parent                            # 项目根
 LOGDIR = SRC / "out"
 
+# `shared/` 在 `程序/` 下，而本脚本是以 `tools\launch_all.py` 被执行的
+# （sys.path[0] = 程序\tools）⇒ 直接 `from shared.ascii_tmp import …` 会 ModuleNotFoundError，
+# 启动时只剩一行 `[ascii-tmp] 无法加载 shared.ascii_tmp：No module named 'shared'`，
+# ASCII 临时目录这条防线静默失效（YuNet 就会在中文用户名下"一直没脸"）。
+# 打包后 SRC 是包内 `程序\`，源码树里就是 `程序\`，两种摆法都在这里补一次。
+for _p in (str(SRC), str(ROOT)):
+    if _p and _p not in sys.path:
+        sys.path.append(_p)
+
 LAUNCH_LOCK = LOGDIR / "launcher.lock"
 
 
