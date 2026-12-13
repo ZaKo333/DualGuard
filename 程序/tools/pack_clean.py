@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import sys
 from pathlib import Path
 
@@ -93,12 +94,52 @@ def clean_secrets(dry: bool) -> int:
     return hit
 
 
+def clean_root(dry: bool) -> int:
+    """P3-1\uff1a\u6e05\u5305\u6839\u7684\u6d4b\u8bd5\u6b8b\u7559\u65e5\u5fd7 + \u4e34\u65f6\_MEI* onefile \u89e3\u5305\u6b8b\u7559\u3002"""
+    root = ROOT.parent  # \u5305\u6839\uff08\u7a0b\u5e8f \u7684\u4e0a\u4e00\u5c42\uff09
+    if not root.is_dir():
+        return 0
+    hit = 0
+    # 1) \u5305\u6839\u4e0b\u6240\u6709 *.log\uff08check_*/second_launch*/selfcheck*/pet_gate_test/_check* \u7b49\uff09
+    for q in sorted(root.glob("*.log")):
+        hit += 1
+        if dry:
+            print(f"[dry] \u4f1a\u5220\u5305\u6839\u65e5\u5fd7 {q.name} ({q.stat().st_size} B)")
+        else:
+            try:
+                q.unlink()
+            except OSError as e:
+                print(f"[WARN] \u5220\u4e0d\u6389 {q.name}: {e}")
+    # 2) \u4e34\u65f6\ \u91cc\u7684 _MEI* \u89e3\u5305\u6b8b\u7559\u76ee\u5f55\u548c *.tmp
+    tmp = root / "\u4e34\u65f6"
+    if tmp.is_dir():
+        for q in tmp.iterdir():
+            if (q.is_dir() and q.name.startswith("_MEI")) or (q.is_file() and q.suffix.lower() == ".tmp"):
+                hit += 1
+                if dry:
+                    print(f"[dry] \u4f1a\u5220\u4e34\u65f6\u6b8b\u7559 {q.name}")
+                else:
+                    try:
+                        if q.is_dir():
+                            shutil.rmtree(q, ignore_errors=True)
+                        else:
+                            q.unlink()
+                    except OSError as e:
+                        print(f"[WARN] \u5220\u4e0d\u6389 {q.name}: {e}")
+    if hit and not dry:
+        print(f"[\u6536\u5c3e] \u6e05\u6389\u5305\u6839/\u4e34\u65f6 \u7684 {hit} \u4e2a\u6d4b\u8bd5\u6b8b\u7559")
+    elif not hit:
+        print("[ok] \u5305\u6839/\u4e34\u65f6 \u6ca1\u6709\u6d4b\u8bd5\u6b8b\u7559")
+    return hit
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="产品包收尾清理")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     clean_out(args.dry_run)
     clean_secrets(args.dry_run)
+    clean_root(args.dry_run)
     return 0
 
 

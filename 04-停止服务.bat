@@ -1,15 +1,16 @@
 @echo off
 chcp 936 >nul
+for %%I in ("%~dp0") do set "ROOT=%%~fI"
 title 声影鉴真 - 停止服务
-rem 本 bat 必须和 程序\ 放同一层。%~dp0 是它自己的目录，拷到别处就找不到
+rem 本 bat 必须和 程序\ 放同一层。ROOT 是它自己的目录（见上 for 那行把它钉成绝对路径），拷到别处就找不到
 rem start_all.bat——旧版会静默 exit 0，看着像"停了但其实没停"（2026-12-01 踩过）。
-if not exist "%~dp0程序\start_all.bat" (
-  echo [错误] 找不到 "%~dp0程序\start_all.bat"
+if not exist "%ROOT%程序\start_all.bat" (
+  echo [错误] 找不到 "%ROOT%程序\start_all.bat"
   echo        请把 04-停止服务.bat 放在项目根目录（与 程序 同级）再运行。
   pause
   exit /b 1
 )
-call "%~dp0程序\start_all.bat" stop
+call "%ROOT%程序\start_all.bat" stop
 rem 停完自己复核：端口还占着就明确说出来，别让人以为停了
 ping -n 3 127.0.0.1 >nul
 set "LEFT="
