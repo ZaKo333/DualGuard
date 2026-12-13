@@ -251,6 +251,19 @@ $demoDst = Join-Path $Destination '演示素材'
 New-Item -ItemType Directory -Force -Path $demoDst | Out-Null
 $demoMap = [ordered]@{
     'AF_p02_to_p01.mp4'   = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\A_换女生\AF_p02_to_p01.mp4'
+    # 换脸组（2026-12-13 主人选定）：A_换脸/A_换女生=只换脸（人脸轴报红），FF_换脸换声=双轴报红。
+    # 放在映射里才不会在下次 -Apply 时被镜像清掉。
+    'A_p01_to_p02.mp4'    = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\A_换脸\A_p01_to_p02.mp4'
+    'A_p01_to_p06.mp4'    = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\A_换脸\A_p01_to_p06.mp4'
+    'A_p02_to_p01.mp4'    = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\A_换脸\A_p02_to_p01.mp4'
+    'A_p02_to_p06.mp4'    = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\A_换脸\A_p02_to_p06.mp4'
+    'A_p03_to_p01.mp4'    = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\A_换脸\A_p03_to_p01.mp4'
+    'AF_p06_to_p01.mp4'   = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\A_换女生\AF_p06_to_p01.mp4'
+    'AF_p02_to_p07.mp4'   = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\A_换女生\AF_p02_to_p07.mp4'
+    'FF_p02_on_p01_voicep02_seg1.mp4' = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\FF_换脸换声\FF_p02_on_p01_voicep02_seg1.mp4'
+    'FF_p02_on_p01_voicep02_seg2.mp4' = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\FF_换脸换声\FF_p02_on_p01_voicep02_seg2.mp4'
+    'FF_p06_on_p01_voicep06_seg1.mp4' = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\FF_换脸换声\FF_p06_on_p01_voicep06_seg1.mp4'
+    'FF_p06_on_p01_voicep06_seg2.mp4' = Join-Path $Source '鉴真基线测试\视频\AI视频\AI视频\FF_换脸换声\FF_p06_on_p01_voicep06_seg2.mp4'
     '合成声-领导转账.wav'  = Join-Path $Source '_qa\demo\合成声-领导转账.wav'
     '真人-正常.wav'        = Join-Path $Source '_qa\demo\真人-正常.wav'
     '真人话术.wav'         = Join-Path $Source '_qa\demo\真人话术.wav'
