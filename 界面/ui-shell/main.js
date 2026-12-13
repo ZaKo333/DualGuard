@@ -220,6 +220,13 @@ function installDisplayMediaHandler() {
       }
       const byTitle = (list, needle) => list.find(
         (s) => needle && (s.name || '').includes(needle));
+      // 自家窗口与系统壳不能当采集目标：12-13 现场日志里挑中的是 `DGBall`（球，60×60），
+      // 预览直接 NotReadableError 再退回整屏。桌宠/壳/任务栏一律排掉，
+      // 剩下的按"面积大优先"挑——标题撞不上腾讯会议时，这一步决定抓谁。
+      // （`thumbnailSize` 传的是 0×0，拿不到尺寸，所以这里只做排除，不排序。）
+      const SELF_OR_JUNK = /dualguard|dgball|program manager|任务栏|nvidia|amd software/i;
+      const winSources = sources.filter((s) => s.id && s.id.startsWith('window:')
+        && s.name && !SELF_OR_JUNK.test(s.name));
       let pick;
       if (captureMode === 'screen') {
         pick = sources.find((s) => s.id && s.id.startsWith('screen:')) || sources[0];
@@ -228,6 +235,7 @@ function installDisplayMediaHandler() {
           byTitle(sources, CAPTURE_TITLE) ||
           byTitle(sources, '腾讯会议') ||
           sources.find((s) => /wemeet|腾讯会议/i.test(s.name || '')) ||
+          winSources[0] ||
           sources.find((s) => s.id && s.id.startsWith('window:')) ||
           sources[0];
       }
