@@ -6220,7 +6220,7 @@ function qaChip(question, layer) {
 let qaSugExpanded = false;   // 左右两侧共用同一个展开状态，点哪边都一起开
 
 function qaRenderSuggestions(items) {
-  const HERO_SHOW = 4;
+  const HERO_SHOW = 9;   // 3号 2026-12-13：左栏默认铺满（原来 4 条要手点展开）
   const HOT_SHOW = 5;
   const toggle = (box, cls) => {
     if (items.length <= HOT_SHOW) return;
