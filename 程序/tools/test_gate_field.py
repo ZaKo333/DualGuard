@@ -62,7 +62,8 @@ print("四、门控态心跳：变化即推 + 周期补发（12-10 改成无条�
 check("有心跳计时", "_gate_pub_at" in MIC)
 check("有 10 秒补发", "10.0" in MIC)
 check("有心跳循环线程", "def _beat_loop" in MIC and "_beat_loop" in MIC.split("threading.Thread", 1)[-1])
-check("on_block 里也走同一条心跳", "self._beat_once(force=True)" in MIC)
+check("on_block 里也走同一条心跳（节流版）", "self._beat_once()" in MIC)
+check("on_block 不再每块强推（12-13 修 25Hz 灌爆 history）", "self._beat_once(force=True)" not in MIC)
 check("告警期内不抢镜", "_last_alert_at" in MIC and "< 8.0" in MIC)
 check("心跳事件里带 gate", '"gate": gate_now' in MIC)
 check("心跳事件走 _enrich（否则丢 meeting/audio_source）",
