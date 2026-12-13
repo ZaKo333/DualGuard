@@ -229,10 +229,54 @@ def test_hub_snapshot_never_throws():
             check(False, f"snapshot() 抛异常（{ev}）: {exc}")
 
 
+def test_hub_history_for_export():
+    """历史回看「导出 txt」的前提（主人 2026-12-13 派）。
+
+    导出文件里有两节要靠这里：
+      ① 触发警告的那句话 —— 需要 `asr_text`（ASR 原文）随事件存进历史，不能只在最新快照里；
+      ② 逐条识别结果 —— 需要历史条数与真实存下来的条数一致。
+    缓存是环形的：满了就挤掉最老的，所以必须能把「挤掉了多少条」说出口，
+    否则导出页写「共 N 条」其实只是「只剩 N 条」。
+    """
+    print("PetHub：导出历史的前提（ASR 原文 / 条数 / 丢弃计数）")
+    from server.core.pet_hub import HISTORY
+    hub = PetHub()
+    check(HISTORY >= 200, f"默认缓存够导出一次取的 200 条（现 {HISTORY}）")
+    check(hub.history_cap == HISTORY, "history_cap 报的就是缓存上限")
+    check(hub.history_dropped == 0, "新 hub 没丢过数据")
+
+    rec = hub.update({"status": "alert", "message": "这段声音像是合成的", "message_level": "danger",
+                      "asr_text": "你把验证码报给我一下",
+                      "evidence": {"voice_p": 0.9988}})
+    stored = hub.history()[-1]
+    check(stored.get("asr_text") == "你把验证码报给我一下", "ASR 原文进历史（导出第①节靠它）")
+    check(stored.get("message") == "这段声音像是合成的", "结论文案进历史")
+    check((stored.get("evidence") or {}).get("voice_p") == 0.9988, "证据分数进历史（导出要写 p=）")
+    check(stored is rec or stored.get("received_at") == rec.get("received_at"), "历史里就是刚存的那条")
+
+    # 塞满 + 多塞 5 条：能报出被挤掉的 5 条
+    small = PetHub(history=3)
+    for i in range(3):
+        small.update(ev("listening", f"在听 {i}"))
+    check(small.history_dropped == 0, "刚好塞满不算丢")
+    for i in range(5):
+        small.update(ev("listening", f"超额 {i}"))
+    check(small.history_dropped == 5, f"超额 5 条就记 5（实 {small.history_dropped}）")
+    check(len(small.history()) == 3, "存的条数还是上限")
+    check(small.snapshot()["history_dropped"] == 5, "snapshot 里带 history_dropped")
+    check(small.history()[-1]["message"] == "超额 4", "留下的是最新的")
+    small.reset()
+    check(small.history_dropped == 0 and not small.history(), "reset 把丢弃计数也清掉")
+
+    # n 比缓存大时不能报错，也不能凭空补
+    check(len(hub.history(999)) == len(hub.history()), "n 超上限时按现有条数返回")
+
+
 def main() -> int:
     for fn in (test_hub_basic, test_hub_invalid, test_hub_stale,
                test_publisher_queue, test_publisher_offline, test_publisher_real_post,
-               test_hub_meeting_passthrough, test_hub_snapshot_never_throws):
+               test_hub_meeting_passthrough, test_hub_snapshot_never_throws,
+               test_hub_history_for_export):
         fn()
     print()
     if _fails:

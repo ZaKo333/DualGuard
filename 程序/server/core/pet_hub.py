@@ -31,7 +31,12 @@ from typing import Any, Callable
 # 代价：桌宠真的死掉时，球会红/黄多挂 30 秒才回待机 —— 演示场景里这个代价可以接受，
 # 生产场景要改回来（那时"及时回落"比"少闪一下"重要）。
 STALE_S = 600.0   # 10 分钟无新事件才算 stale（47 §三 定的；原来是 60s，太容易闪"无新事件"）
-HISTORY = 50
+# 2026-12-13 16:0x：50 → 200。历史回看页的「导出 txt」一次取 200 条（`petHistoryRaw(200)`），
+# 而缓存只有 50 条 ⇒ 导出文件里那句"共 N 条"其实是"只剩 50 条"，长会话会静默丢老记录。
+# 200 条 × 每条约 6 秒 ≈ 20 分钟，够一次演示 + 复盘；再多就该落盘，不该塞内存。
+# 真丢过数据时 `dropped` 会非零，接口把它一起返回，页面可以说清"这不是全部"。
+HISTORY = 200
+HISTORY_DEFAULT_N = 20   # `/api/pet/history` 不传 n 时的默认条数（老行为，别改）
 
 VALID_STATUS = ("idle", "listening", "thinking", "alert", "educate", "error")
 # 气泡边框颜色直接跟这个走（2号 10:20 的提醒）：只有三档，多一个都不行。
@@ -46,6 +51,8 @@ class PetHub:
         self._latest: dict | None = None
         self._at: float = 0.0
         self._hist: deque[dict] = deque(maxlen=history)
+        # 被环形缓存挤掉的条数（只增不减）。导出要如实说"这是不是全部"，不能拿 len(_hist) 冒充。
+        self._dropped = 0
         self._stale_s = stale_s
         # 2026-12-11：桌宠页「召唤桌宠」发的事件带 act=summon。事件是一条覆盖一条的，
         # 召唤刚发出去就会被桌宠下一次心跳冲掉，球那边 0.7 秒轮询根本看不见。
@@ -102,6 +109,8 @@ class PetHub:
                            "at": rec["received_at"]}
         self._latest = rec
         self._at = rec["received_at"]
+        if self._hist.maxlen is not None and len(self._hist) >= self._hist.maxlen:
+            self._dropped += 1      # 这条会把最老的一条挤出去
         self._hist.append(rec)
         for cb in list(self._listeners):
             try:
@@ -118,7 +127,8 @@ class PetHub:
         now = now if now is not None else time.time()
         if not self._latest:
             return {"status": "idle", "message": "还没听到声音", "message_level": "info",
-                    "evidence": {}, "age_s": None, "stale": True, "history": 0}
+                    "evidence": {}, "age_s": None, "stale": True, "history": 0,
+                    "history_dropped": self._dropped}
         age = max(0.0, now - self._at)
         out = dict(self._latest)
         out["summon_seq"] = self._summon_seq
@@ -128,6 +138,7 @@ class PetHub:
         out["age_s"] = round(age, 1)
         out["stale"] = age > self._stale_s
         out["history"] = len(self._hist)
+        out["history_dropped"] = self._dropped
         if out["stale"]:
             # 过期就不要再把"疑似诈骗"顶在脸上
             out["message"] = "暂时没在听"
@@ -138,7 +149,18 @@ class PetHub:
     def history(self, n: int = 20) -> list[dict]:
         return list(self._hist)[-max(1, n):]
 
+    @property
+    def history_cap(self) -> int:
+        """环形缓存上限。导出要拿它跟 `history_dropped` 一起判断"是不是全的"。"""
+        return int(self._hist.maxlen or 0)
+
+    @property
+    def history_dropped(self) -> int:
+        """被挤出缓存的条数。>0 就说明这段历史已经不完整。"""
+        return int(self._dropped)
+
     def reset(self) -> None:
         self._latest = None
         self._at = 0.0
         self._hist.clear()
+        self._dropped = 0

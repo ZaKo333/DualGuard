@@ -1246,7 +1246,19 @@ async def pet_state() -> dict:
 
 @app.get("/api/pet/history")
 async def pet_history(n: int = 20) -> dict:
-    return {"items": PET.history(n)}
+    """桌宠识别事件的存根（历史回看页和「导出 txt」都读这里）。
+
+    2026-12-13 16:0x：除 `items` 再回 `cap` / `dropped` / `total`。
+    缓存是环形的（默认 200 条），只回 items 的话页面会拿 `items.length`
+    冒充"共 N 条"，长会话导出会静默丢掉老记录而不自知。
+    """
+    items = PET.history(n)
+    return {
+        "items": items,
+        "cap": PET.history_cap,
+        "dropped": PET.history_dropped,
+        "total": len(items) + PET.history_dropped,
+    }
 
 
 # ------------------------------------------------------------------ 桌宠设置
