@@ -1110,13 +1110,15 @@ def check(c: dict) -> int:
     print(f"backend.bat : {'有' if BACKEND_BAT.exists() else '缺'}")
     print(f"secrets.bat : {'有' if SECRETS_BAT.exists() else '缺'}")
     try:
-        from shared.ascii_tmp import candidates as _at_cands, usable as _at_usable
+        from shared.ascii_tmp import candidates as _at_cands
+        from shared.health_judge import ascii_verdict
         _at_d = ensure_ascii_tmp()
-        if _at_d is not None:
-            print(f"{'ASCII 临时目录':19s} : OK {_at_d}")
+        _lv, _why = ascii_verdict(_at_d)
+        if _lv == "fail":
+            print(f"{'ASCII 临时目录':19s} : FAIL {_why}（{len(_at_cands())} 个候选全挂）")
+            ok = False
         else:
-            print(f"{'ASCII 临时目录':19s} : WARN 一个都不可写 —— {len(_at_cands())} 个候选全挂"
-                  "（中文用户名 / 只读 TEMP 会让 YuNet 静默降级）")
+            print(f"{'ASCII 临时目录':19s} : OK {_why}")
     except Exception as e:                                       # noqa: BLE001
         print(f"{'ASCII 临时目录':19s} : WARN 探测失败 {e}")
     for name, port in (("上游", up), ("服务端", ours)):
@@ -1204,6 +1206,19 @@ def check(c: dict) -> int:
         good, msg = http_ok(f"http://127.0.0.1:{ours}/healthz")
         print(f"/healthz           : {'OK' if good else 'FAIL'} {_text_of(msg)}")
         ok = ok and good
+        if good:
+            try:
+                import json as _json
+                from shared.health_judge import front_verdict
+                _h = _json.loads(msg[msg.index("{"):]) if "{" in msg else {}
+                if "front_detector" in _h:
+                    _lv, _why = front_verdict(_h.get("front_detector"), _h.get("degraded"))
+                    if _lv != "ok":
+                        print(f"本机检测器         : {'FAIL' if _lv == 'fail' else 'WARN'} {_why}")
+                        if _lv == "fail":
+                            ok = False
+            except Exception:
+                pass
     if port_listening(up):
         key = c.get("SHENYING_RECHECK_KEY") or ""
         good, msg = http_ok(f"http://127.0.0.1:{up}/api/health", {"X-API-Key": key})
@@ -1212,12 +1227,16 @@ def check(c: dict) -> int:
         if good:
             try:
                 import json as _json
+                from shared.health_judge import front_verdict
                 _h = _json.loads(msg[msg.index("{"):]) if "{" in msg else {}
                 _d = (_h.get("data") or {}).get("degraded") or []
                 _det = (((_h.get("data") or {}).get("models") or {}).get("front") or {}).get("detector")
-                if _d or (_det and _det != "yunet"):
-                    print(f"上游降级           : WARN degraded={_d or '(无)'} front.detector={_det or '?'}"
-                          f" —— 人脸检测没在用 YuNet，换脸会判不出来")
+                _lv, _why = front_verdict(_det, _d)
+                if _lv != "ok":
+                    print(f"上游降级           : {'FAIL' if _lv == 'fail' else 'WARN'} {_why}"
+                          f" —— degraded={_d or '(无)'} front.detector={_det or '?'}")
+                    if _lv == "fail":
+                        ok = False
             except Exception:
                 pass
         print(f"上游 /api/health   : {'OK' if good else 'FAIL'} {_text_of(msg)}")

@@ -153,22 +153,68 @@ def check_deps() -> None:
         add("OK", "服务端依赖", "fastapi / uvicorn / yaml / numpy / cv2 都在")
 
 
+def _get_json(url: str, timeout: float = 1.5) -> dict:
+    """读一个 JSON 端点（单独拿出来是为了自测能打桩，不用真起服务）。"""
+    import urllib.request                                    # noqa: PLC0415
+
+    with urllib.request.urlopen(url, timeout=timeout) as r:  # noqa: S310
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
 def check_ascii_tmp() -> None:
-    """ASCII 临时目录：OpenCV 读 ONNX 只认窄字符路径，这里挑不到就会静默降级成"没脸"。"""
+    """ASCII 临时目录：OpenCV 读 ONNX 只认窄字符路径，这里挑不到就会静默降级成"没脸"。
+
+    判红口径在 `程序/shared/health_judge.py`（与启动器共用一份）：拿不到目录是 **FAIL**，
+    不是 Warn —— 第七轮现场就是"体检全绿、功能一直没脸"。
+    """
     try:
         sys.path.insert(0, str(WORKSPACE / "程序"))
         from shared.ascii_tmp import ascii_tmpdir, candidates       # noqa: PLC0415
+        from shared.health_judge import ascii_verdict              # noqa: PLC0415
     except Exception as e:                                          # noqa: BLE001
         add("WARN", "ASCII 临时目录", f"探测脚本不可用：{e}", "确认 程序\\shared\\ascii_tmp.py 在")
         return
     d = ascii_tmpdir()
-    if d is not None:
-        add("OK", "ASCII 临时目录", str(d))
+    level, why = ascii_verdict(d)
+    if level == "fail":
+        add("FAIL", "ASCII 临时目录", f"{why}（{len(candidates())} 个候选都没成）",
+            "设 DUALGUARD_ASCII_TMP 到一个纯 ASCII 可写目录（如 C:\\dg_tmp）；"
+            "否则 YuNet 会降级成 none，界面表现是「一直没脸」")
         return
-    add("WARN", "ASCII 临时目录",
-        f"{len(candidates())} 个候选都不可写或含中文",
-        "设 DUALGUARD_ASCII_TMP 到一个纯 ASCII 可写目录（如 C:\\dg_tmp）；"
-        "否则 YuNet 会降级成 none，界面表现是「一直没脸」")
+    add("OK", "ASCII 临时目录", why)
+
+
+def check_front() -> None:
+    """上游人脸检测器与降级项 —— 服务没起时只提示，不算红（否则离线自检全红）。
+
+    现场事故（第七轮 P1-2）：`front_detector` 是 `none` 时 `01-环境自检.bat` 照样
+    打「齐了，可以开始」、退出码 0，结果视频轴其实全废。判红规则见 shared/health_judge.py。
+    """
+    url = (os.environ.get("DUALGUARD_HEALTH_URL") or "http://127.0.0.1:8000/healthz").strip()
+    try:
+        info = _get_json(url)
+    except Exception as e:                                          # noqa: BLE001
+        add("INFO", "上游人脸检测器", f"读不到 {url}（{type(e).__name__}），本项跳过",
+            "服务起来后重跑一次就能判；这不是缺陷")
+        return
+    if not isinstance(info, dict) or "front_detector" not in info:
+        add("INFO", "上游人脸检测器", f"{url} 没报 front_detector，本项跳过",
+            "老版本服务端没有这个字段；升级后重跑")
+        return
+    try:
+        from shared.health_judge import front_verdict              # noqa: PLC0415
+    except Exception as e:                                          # noqa: BLE001
+        add("WARN", "上游人脸检测器", f"判定脚本不可用：{e}", "确认 程序\\shared\\health_judge.py 在")
+        return
+    det = info.get("front_detector")
+    deg = info.get("degraded")
+    level, why = front_verdict(det, deg)
+    if level == "fail":
+        add("FAIL", "上游人脸检测器", why, "换回 yunet，或看 /healthz 的 degraded 明细")
+    elif level == "warn":
+        add("WARN", "上游人脸检测器", why, "新检测器要先拿真人/生成样本标定，再进白名单")
+    else:
+        add("OK", "上游人脸检测器", f"{det}（degraded={deg or []}）")
 
 
 def check_yunet() -> None:
@@ -286,6 +332,7 @@ def main() -> int:
     check_deps()
     check_yunet()
     check_ascii_tmp()
+    check_front()
     check_suite()
     check_secrets()
     check_ports()
