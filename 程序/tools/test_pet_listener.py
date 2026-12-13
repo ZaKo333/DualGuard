@@ -123,6 +123,16 @@ def main() -> int:
     back = pl.poll(now=211.0)
     check("6 秒后回 listening", back is not None and back.status == "listening", str(back))
 
+    print("\n== alert_keep_s 默认 10.0（红窗口 ≥9.5 秒，1号 定数）==")
+    pl10 = PetListener(rk, ai_threshold=0.80)
+    pl10.note_utterance(FakeUtt(pcm, "默认告警保持"), now=400.0)
+    rk.push(3, 0.95)
+    a10 = pl10.poll(now=401.0)
+    check("默认保持高分 → alert", a10 is not None and a10.status == "alert", str(a10))
+    check("默认保持 ≥9.5 秒不回落", pl10.poll(now=410.5) is None)
+    back10 = pl10.poll(now=411.5)
+    check("默认 10 秒后回 listening", back10 is not None and back10.status == "listening", str(back10))
+
     print("\n== thinking 超时（P2-②：连续 3 次才报 error）==")
     pl2 = PetListener(FakeRechecker(), thinking_timeout_s=8.0)
     pl2.note_utterance(FakeUtt(pcm, "没有结论的一句"), now=300.0)

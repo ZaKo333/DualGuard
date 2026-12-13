@@ -84,7 +84,7 @@ class PetListener:
     """一句话进、一份事件出。线程安全性：只在采集线程里调用 `note_utterance`。"""
 
     def __init__(self, rechecker: Any = None, *, dedup_s: float = 3.0,
-                 alert_keep_s: float = 6.0, thinking_timeout_s: float = 8.0,
+                 alert_keep_s: float = 10.0, thinking_timeout_s: float = 8.0,
                  ai_threshold: float = 0.80, on_event: Callable[[PetEvent], None] | None = None,
                  llm: Any = None, use_semantic: bool = True,
                  prefilter: bool = False, recheck_window_s: float = 60.0,
