@@ -1,0 +1,157 @@
+{
+  "n": 20,
+  "url": "http://127.0.0.1:20091",
+  "wall_ms": {
+    "p50": 776.7,
+    "p90": 888.5,
+    "max": 1002.1340000002965,
+    "min": 646.7609999999695
+  },
+  "upstream_ms": {
+    "p50": 755.5,
+    "p90": 868.8,
+    "max": 975.2
+  },
+  "rows": [
+    {
+      "i": 1,
+      "wall_ms": 646.8,
+      "total_elapsed": 641.5,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 2,
+      "wall_ms": 711.9,
+      "total_elapsed": 684.3,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 3,
+      "wall_ms": 725.0,
+      "total_elapsed": 703.5,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 4,
+      "wall_ms": 759.0,
+      "total_elapsed": 743.0,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 5,
+      "wall_ms": 1002.1,
+      "total_elapsed": 975.2,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 6,
+      "wall_ms": 770.2,
+      "total_elapsed": 743.1,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 7,
+      "wall_ms": 816.1,
+      "total_elapsed": 796.5,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 8,
+      "wall_ms": 783.2,
+      "total_elapsed": 763.0,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 9,
+      "wall_ms": 898.9,
+      "total_elapsed": 882.3,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 10,
+      "wall_ms": 836.4,
+      "total_elapsed": 813.5,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 11,
+      "wall_ms": 798.0,
+      "total_elapsed": 795.3,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 12,
+      "wall_ms": 757.4,
+      "total_elapsed": 739.6,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 13,
+      "wall_ms": 733.4,
+      "total_elapsed": 720.1,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 14,
+      "wall_ms": 734.7,
+      "total_elapsed": 717.7,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 15,
+      "wall_ms": 725.6,
+      "total_elapsed": 709.6,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 16,
+      "wall_ms": 835.1,
+      "total_elapsed": 807.7,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 17,
+      "wall_ms": 792.2,
+      "total_elapsed": 767.3,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 18,
+      "wall_ms": 787.1,
+      "total_elapsed": 784.3,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 19,
+      "wall_ms": 763.5,
+      "total_elapsed": 748.1,
+      "verdict": "ai",
+      "windows": 1
+    },
+    {
+      "i": 20,
+      "wall_ms": 887.4,
+      "total_elapsed": 867.3,
+      "verdict": "ai",
+      "windows": 1
+    }
+  ]
+}
