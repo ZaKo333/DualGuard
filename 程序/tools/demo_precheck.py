@@ -59,12 +59,53 @@ def model_on_disk() -> tuple[bool, str]:
     return False, "候选都不存在：" + " | ".join(str(p) for p in cands[:3])
 
 
+def ascii_tmp_state() -> tuple[bool, str]:
+    """YuNet 要一个**纯 ASCII 且可写**的目录落模型副本（第七轮 P0-1 的根因）。
+
+    `shared.ascii_tmp` 里现在有三层：环境变量/hint → 六个标准目录 → subst 盘符兜底。
+    这里只问最终结果，并把"落到哪儿了"打出来（subst 兜底时是 `X:\`，一眼能看出来）。
+    """
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from shared import ascii_tmp  # noqa: PLC0415
+        from shared.health_judge import ascii_verdict  # noqa: PLC0415
+
+        d = ascii_tmp.ascii_tmpdir()
+        lv, why = ascii_verdict(d)
+        return lv != "fail", why
+    except Exception as exc:  # noqa: BLE001
+        return False, f"判定失败：{type(exc).__name__}: {exc}"
+
+
+def front_state(h: dict) -> tuple[str, str]:
+    """上游人脸检测器 + 上游自报降级，按 `shared/health_judge` 的口径判。
+
+    返回 (级别, 说明)：ok / warn / fail。`/healthz` 缺键时说明"上游没接上"，
+    这本身不算红（可能是没开会/没起上游），但如果检测器明说 none 就必须红。
+    """
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from shared.health_judge import front_verdict  # noqa: PLC0415
+
+        det = h.get("front_detector")
+        deg = h.get("degraded")
+        if "front_detector" not in h:
+            return "warn", f"上游没报 front_detector（degraded={deg}），本次不判红"
+        return front_verdict(det, deg)
+    except Exception as exc:  # noqa: BLE001
+        return "warn", f"判定失败：{type(exc).__name__}: {exc}"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="http://127.0.0.1:8000")
     ap.add_argument("--token", default=os.environ.get("SHENYING_TOKEN") or "dev-token")
     a = ap.parse_args()
     base = a.base.rstrip("/")
+
+    # --- 0. 本地：ASCII 临时目录（YuNet 读模型的落点，与 8000 无关，先查）
+    _ok_ascii, _why_ascii = ascii_tmp_state()
+    check("ASCII 临时目录可写（YuNet 要它）", _ok_ascii, _why_ascii)
 
     # --- 1. /healthz：活着、模型在、uptime 能反推启动时刻
     try:
@@ -74,6 +115,9 @@ def main() -> int:
               str(h.get("generated_reason") or "")[:60])
         _ok_model, _detail_model = model_on_disk()
         check("生成模型文件在盘上（候选顺序）", _ok_model, _detail_model)
+        _lv, _why = front_state(h)
+        check("上游人脸检测器可用（front_detector）", _lv != "fail",
+              f"{_lv}: {_why}" if _why else str(h.get("front_detector")))
         up = h.get("uptime_s")
         check("uptime_s 可读（用来对身份）", isinstance(up, (int, float)), f"{up}s" if up is not None else "缺")
     except Exception as e:  # noqa: BLE001

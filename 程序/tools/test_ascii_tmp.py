@@ -139,6 +139,144 @@ def _hint() -> None:
             ascii_tmp.HINT = old
 
 
+@case("free_letters() 只给单字母、不给已被占用的盘符")
+def _free_letters() -> None:
+    letters = ascii_tmp.free_letters()
+    assert letters, "一个空闲盘符都没有？"
+    for L in letters:
+        assert len(L) == 1 and L.isalpha(), f"盘符形状不对：{L!r}"
+        assert not os.path.exists(L + ":\\"), f"{L}: 其实已被占用"
+    assert len(letters) == len(set(letters)), f"盘符重复：{letters}"
+
+
+@case("_physical_dirs() 含程序目录旁边的可写落点、绝对且去重")
+def _physical() -> None:
+    dirs = ascii_tmp._physical_dirs()
+    assert dirs, "_physical_dirs() 空了"
+    assert all(d.is_absolute() for d in dirs), f"有相对路径：{dirs}"
+    prog = ROOT
+    want = {(prog / "临时" / "ascii").resolve(), (prog / "out" / "ascii_tmp").resolve()}
+    got = {d.resolve() for d in dirs}
+    assert want <= got, f"程序目录旁的落点不在候选里：缺 {want - got}"
+    assert len({str(d).lower() for d in dirs}) == len(dirs), f"有重复：{dirs}"
+
+
+@case("subst_tmpdir 认 DUALGUARD_ASCII_SUBST（不建盘符）")
+def _subst_env() -> None:
+    import tempfile
+    old_hint, old_cache = ascii_tmp.SUBST_HINT, ascii_tmp._subst_cache
+    with tempfile.TemporaryDirectory() as td:
+        ascii_tmp.SUBST_HINT = Path(td) / "subst.txt"
+        ascii_tmp._subst_cache = None
+        old = os.environ.get("DUALGUARD_ASCII_SUBST")
+        os.environ["DUALGUARD_ASCII_SUBST"] = td
+        try:
+            got = ascii_tmp.subst_tmpdir()
+        finally:
+            if old is None:
+                os.environ.pop("DUALGUARD_ASCII_SUBST", None)
+            else:
+                os.environ["DUALGUARD_ASCII_SUBST"] = old
+            ascii_tmp.SUBST_HINT, ascii_tmp._subst_cache = old_hint, old_cache
+    assert got == Path(td), f"环境变量没被采纳：{got}"
+
+
+@case("subst 真机一轮：建盘符 → 可写 → 撤销")
+def _subst_live() -> None:
+    if os.name != "nt":
+        return
+    letters = ascii_tmp.free_letters()
+    if not letters:
+        return                                        # 全占满，跳过（不算失败）
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        L = letters[0]
+        target = Path(td)
+        assert ascii_tmp._writable(target), f"目标目录不可写：{target}"
+        ok = ascii_tmp.run_subst(L, target)
+        root = Path(L + ":\\")
+        try:
+            assert ok, f"subst {L}: 失败"
+            assert ascii_tmp.usable(root), f"{root} 不可用（ASCII 且能写）"
+            probe = root / ".dg_probe_test"
+            probe.write_bytes(b"ok")
+            probe.unlink()
+        finally:
+            assert ascii_tmp.remove_subst(L), f"subst {L}: /D 失败"
+        assert not root.exists(), f"撤销后 {root} 还在"
+
+
+@case("候选全空时 ascii_tmpdir() 走 subst 兜底")
+def _subst_fallback() -> None:
+    import tempfile
+    old = (ascii_tmp.candidates, ascii_tmp.SUBST_HINT, ascii_tmp._cache,
+           ascii_tmp._subst_cache, ascii_tmp.HINT)
+    with tempfile.TemporaryDirectory() as td:
+        ascii_tmp.candidates = lambda: []             # 标准目录全挂
+        ascii_tmp._cache = None
+        ascii_tmp._subst_cache = None
+        ascii_tmp.SUBST_HINT = Path(td) / "subst.txt"
+        ascii_tmp.HINT = Path(td) / "hint.txt"
+        oldenv = os.environ.get("DUALGUARD_ASCII_SUBST")
+        os.environ["DUALGUARD_ASCII_SUBST"] = td
+        try:
+            got = ascii_tmp.ascii_tmpdir()
+        finally:
+            (ascii_tmp.candidates, ascii_tmp.SUBST_HINT, ascii_tmp._cache,
+             ascii_tmp._subst_cache, ascii_tmp.HINT) = old
+            if oldenv is None:
+                os.environ.pop("DUALGUARD_ASCII_SUBST", None)
+            else:
+                os.environ["DUALGUARD_ASCII_SUBST"] = oldenv
+    assert got == Path(td), f"没走 subst 兜底：{got}"
+    assert _is_ascii(got), f"兜底目录不是 ASCII：{got}"
+
+
+@case("subst hint 写读一致、release_subst 不抛")
+def _subst_hint() -> None:
+    import tempfile
+    old_hint, old_cache = ascii_tmp.SUBST_HINT, ascii_tmp._subst_cache
+    with tempfile.TemporaryDirectory() as td:
+        ascii_tmp.SUBST_HINT = Path(td) / "subst.txt"
+        ascii_tmp._subst_cache = None
+        try:
+            ascii_tmp.write_subst_hint("Q", Path(td))
+            rec = ascii_tmp.read_subst_hint()
+            assert rec is not None and rec[0] == "Q", f"读回来不对：{rec}"
+            assert str(rec[1]) == str(Path(td)), f"目标路径不对：{rec[1]}"
+            ascii_tmp.SUBST_HINT.write_text("垃圾行", encoding="utf-8")
+            assert ascii_tmp.read_subst_hint() is None, "垃圾行应当返回 None"
+            ascii_tmp.release_subst()                  # 不应抛
+            assert not ascii_tmp.SUBST_HINT.exists(), "hint 没被清掉"
+        finally:
+            ascii_tmp.SUBST_HINT, ascii_tmp._subst_cache = old_hint, old_cache
+
+
+@case("只给相对路径时 subst 落盘/hint 都是绝对路径（换进程还能用）")
+def _subst_absolute() -> None:
+    if os.name != "nt" or not ascii_tmp.free_letters():
+        return                                        # 非 Windows / 没空闲盘符，跳过
+    import shutil
+    rel = Path("out") / "_subst_rel_probe"            # 故意只给相对路径（同盘，relpath 才可用）
+    old = (ascii_tmp.SUBST_HINT, ascii_tmp._subst_cache)
+    old_phys = ascii_tmp._physical_dirs
+    ascii_tmp.SUBST_HINT = ROOT / "out" / "_subst_rel_hint.txt"
+    ascii_tmp._subst_cache = None
+    ascii_tmp._physical_dirs = lambda: [rel]
+    try:
+        got = ascii_tmp.subst_tmpdir()
+        rec = ascii_tmp.read_subst_hint()
+    finally:
+        ascii_tmp._physical_dirs = old_phys
+        ascii_tmp.release_subst()                     # 先撤盘符（此时 SUBST_HINT 还指 probe 文件）
+        ascii_tmp.SUBST_HINT, ascii_tmp._subst_cache = old
+        shutil.rmtree(rel, ignore_errors=True)
+    assert got is not None, "相对路径时没能建起 subst 盘符"
+    assert rec is not None, "hint 没写出来"
+    assert rec[1].is_absolute(), f"hint 里是相对路径：{rec[1]}"
+    assert str(rec[1]) == str((ROOT / rel).resolve()), f"hint 目标不对：{rec[1]}"
+
+
 def main() -> int:
     print(f"\n合计 {PASSED + len(FAILED)} 项：{PASSED} 通过 / {len(FAILED)} 失败")
     for f in FAILED:

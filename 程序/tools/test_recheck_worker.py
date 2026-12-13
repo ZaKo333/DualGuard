@@ -295,6 +295,48 @@ async def case_reason_split() -> None:
     rk2.stop()
 
 
+def case_reprobe_light() -> None:
+    """`/api/model-info` 的 reprobe 必须是**轻探 + 节流**。
+
+    2026-12-13 实测：上游没起时 `/api/model-info` 要 12.8 秒（旧 reprobe 每次跑满
+    `_probe(attempts=4, delay=1.5)`），而它是被页面轮询调的，页面就卡在"加载中"。
+    """
+    from server.core.recheck import RemoteRecheck
+
+    rk = RemoteRecheck.__new__(RemoteRecheck)          # 绕开 __init__ 的真探测
+    rk.url = "http://127.0.0.1:1"
+    rk.key = ""
+    rk.endpoint = "/api/v1/detect/cascade"
+    rk.timeout_s = 3.0
+    rk.available = False
+    rk.reason = "x"
+    rk._REPROBE_GAP = 10.0
+    rk._last_reprobe = 0.0
+    calls: "list[tuple[int, float]]" = []
+
+    def fake_probe(attempts: int = 4, delay: float = 1.5) -> None:
+        calls.append((attempts, delay))
+        rk.available = False
+
+    rk._probe = fake_probe                              # type: ignore[method-assign]
+    rk.reprobe()
+    rk.reprobe()                                        # 10 秒内第二次：不该再探
+    check("轻探：只探 1 次、不退避", calls == [(1, 0.0)], f"calls={calls}")
+    check("10 秒内不重复探上游", len(calls) == 1, f"calls={calls}")
+    rk.reprobe(force=True)
+    check("force=True 才再探", len(calls) == 2, f"calls={calls}")
+
+    # 真探测这条路：端口拒绝连接时应当立即返回（不再 4 次 + 4.5 秒退避）
+    import time as _t
+    rk._probe = RemoteRecheck._probe.__get__(rk, RemoteRecheck)  # type: ignore[assignment]
+    rk._last_reprobe = 0.0
+    t0 = _t.perf_counter()
+    ok = rk.reprobe()
+    spent = _t.perf_counter() - t0
+    check("连不上时 reprobe 快速返回（<3s）", spent < 3.0, f"{spent:.2f}s")
+    check("连不上时 available 为假且带原因", (ok is False) and bool(rk.reason), f"{ok} {rk.reason}")
+
+
 async def main() -> int:
     for fn in (
         case_basic,
@@ -312,6 +354,7 @@ async def main() -> int:
             await fn()
         except Exception as e:  # noqa: BLE001
             check(f"{fn.__name__} 未抛异常", False, f"{type(e).__name__}: {e}")
+    case_reprobe_light()
     print("=" * 60)
     print(f"通过 {PASS} / 失败 {FAIL}")
     return 0 if FAIL == 0 else 1

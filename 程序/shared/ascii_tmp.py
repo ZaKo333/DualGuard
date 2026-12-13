@@ -21,6 +21,18 @@ OpenCV 的 DNN/ONNX 解析器在 Windows 上走窄字符 `fopen`，路径里带�
 `DUALGUARD_ASCII_TMP` → 启动器留下的 hint 文件 → TEMP/TMP → `%LOCALAPPDATA%\\Temp`
 → `%PUBLIC%\\DualGuard\\tmp` → `%ProgramData%\\DualGuard\\tmp` → `%SystemRoot%\\Temp`
 
+最后一道兜底（2026-12-13，第七轮三方测试 P0-1）
+---------------------------------------------
+上面六个全部 PermissionError 时（DSH 会话的子进程、受限账户、只读盘），
+用 `subst` 把**程序目录旁边**一个能写的中文路径挂成 ASCII 盘符（`X:\\`），
+再拿那个盘符当临时目录。`subst` 是 per-session 的：同一登录会话里所有进程
+都能看到，所以服务、启动器、单测共用同一个 `X:\\` 不会打架。
+
+- 环境变量 `DUALGUARD_ASCII_SUBST` 可直接指定盘符根（`X:\\`）；
+- 建过的盘符记在 `程序/out/ascii_tmp_subst.txt`（一行 `X:<TAB>物理路径`），
+  后面的进程先复用它，不重复 `subst`；
+- `release_subst()` 供测试/卸载脚本撤销本模块建的盘符。
+
 hint 文件是给"没有经过启动器"的进程用的：单测、诊断脚本直接 `python x.py` 跑，
 拿不到启动器设的环境变量，读一眼 hint 就能和服务进程用同一份目录，
 不会出现"服务里有人脸、单测里 YuNet 不可用"的割裂。
@@ -31,12 +43,19 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 # 程序\out\ascii_tmp_hint.txt —— 启动器挑好目录后写一行路径
 HINT = Path(__file__).resolve().parents[1] / "out" / "ascii_tmp_hint.txt"
+# 程序\out\ascii_tmp_subst.txt —— 本模块建过的 subst 盘符（一行：X:<TAB>物理路径）
+SUBST_HINT = Path(__file__).resolve().parents[1] / "out" / "ascii_tmp_subst.txt"
+# 挑盘符的顺序：从后往前，避开 A/B（软驱）、C/D（系统与数据盘）
+SUBST_LETTERS = "XYZWVUTSRQP"
+_CREATE_NO_WINDOW = 0x08000000
 
 _cache: "Path | None" = None
+_subst_cache: "Path | None" = None
 
 
 def candidates() -> "list[Path]":
@@ -88,6 +107,158 @@ def usable(d: Path) -> bool:
         return False
 
 
+def _writable(d: Path) -> bool:
+    """能不能真写进去（**不要求 ASCII**：subst 之后的盘符才是 ASCII 的）。"""
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        probe = d / (".dg_probe_%d" % os.getpid())
+        probe.write_bytes(b"ok")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def free_letters() -> "list[str]":
+    """当前没被占用的盘符候选（`X:` 到 `Q:`）。"""
+    out: "list[str]" = []
+    for letter in SUBST_LETTERS:
+        try:
+            if not os.path.exists(letter + ":\\"):
+                out.append(letter)
+        except OSError:
+            continue
+    return out
+
+
+def run_subst(letter: str, target: Path) -> bool:
+    """把这个盘符挂到 target（失败返回 False，不抛）。"""
+    if os.name != "nt":
+        return False
+    try:
+        cp = subprocess.run(["subst", letter + ":", str(target)],
+                            capture_output=True, timeout=10,
+                            creationflags=_CREATE_NO_WINDOW)
+        return cp.returncode == 0
+    except Exception:  # noqa: BLE001 —— subst 缺失、超时、权限，统一当"没成"
+        return False
+
+
+def remove_subst(letter: str) -> bool:
+    """撤销盘符（只对 subst 出来的盘符有效，删不到真盘）。"""
+    if os.name != "nt":
+        return False
+    try:
+        cp = subprocess.run(["subst", letter + ":", "/D"],
+                            capture_output=True, timeout=10,
+                            creationflags=_CREATE_NO_WINDOW)
+        return cp.returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def write_subst_hint(letter: str, target: Path) -> None:
+    try:
+        SUBST_HINT.parent.mkdir(parents=True, exist_ok=True)
+        SUBST_HINT.write_text("%s\t%s" % (letter, target), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def read_subst_hint() -> "tuple[str, Path] | None":
+    try:
+        if not SUBST_HINT.is_file():
+            return None
+        line = SUBST_HINT.read_text(encoding="utf-8", errors="replace").strip()
+        if not line:
+            return None
+        letter, _, target = line.partition("\t")
+        letter = letter.strip().rstrip(":\\").upper()
+        if len(letter) != 1 or not target.strip():
+            return None
+        return letter, Path(target.strip())
+    except OSError:
+        return None
+
+
+def _physical_dirs() -> "list[Path]":
+    """能写就行（不要求 ASCII）的物理目录，给 subst 当挂载目标。
+
+    先试标准候选，再试程序目录旁边——第七轮那份报告里恰恰是标准目录全挂、
+    程序目录能写，所以这两条必须有。
+    """
+    out = list(candidates())
+    prog = Path(__file__).resolve().parents[1]
+    out.append(prog / "临时" / "ascii")
+    out.append(prog / "out" / "ascii_tmp")
+    seen = set()
+    uniq: "list[Path]" = []
+    for d in out:
+        k = str(d).lower()
+        if k not in seen:
+            seen.add(k)
+            uniq.append(d)
+    return uniq
+
+
+def subst_tmpdir() -> "Path | None":
+    """最后手段：用 subst 造一个 ASCII 盘符根，返回 `X:\\`；做不到返回 None。"""
+    global _subst_cache
+    if _subst_cache is not None and usable(_subst_cache):
+        return _subst_cache
+    if os.name != "nt":
+        return None
+    env = (os.environ.get("DUALGUARD_ASCII_SUBST") or "").strip()
+    if env:
+        p = Path(env)
+        if usable(p):
+            _subst_cache = p
+            return p
+    rec = read_subst_hint()
+    if rec is not None:
+        letter, _target = rec
+        p = Path(letter + ":\\")
+        if usable(p):
+            _subst_cache = p
+            write_hint(p)
+            return p
+    target = None
+    for d in _physical_dirs():
+        if _writable(d):
+            # 必须落成绝对路径：subst 是 per-session 的、hint 要给**别的进程**读，
+            # 记相对路径的话换个 cwd 就指到别处去了（自测时踩到过一次）。
+            target = Path(d).resolve()
+            break
+    if target is None:
+        return None
+    for letter in free_letters():
+        if not run_subst(letter, target):
+            continue
+        p = Path(letter + ":\\")
+        if usable(p):
+            _subst_cache = p
+            write_subst_hint(letter, target)
+            write_hint(p)
+            return p
+        remove_subst(letter)
+    return None
+
+
+def release_subst() -> bool:
+    """撤销本模块建的盘符（测试与卸载用；没有记录就什么都不做）。"""
+    global _subst_cache
+    rec = read_subst_hint()
+    ok = True
+    if rec is not None:
+        ok = remove_subst(rec[0])
+    try:
+        SUBST_HINT.unlink()
+    except OSError:
+        pass
+    _subst_cache = None
+    return ok
+
+
 def ascii_tmpdir() -> "Path | None":
     """返回第一个可用的 ASCII 可写目录；一个都没有时返回 None（调用方要打 WARN）。"""
     global _cache
@@ -97,6 +268,10 @@ def ascii_tmpdir() -> "Path | None":
         if usable(d):
             _cache = d
             return d
+    d = subst_tmpdir()
+    if d is not None:
+        _cache = d
+        return d
     _cache = None
     return None
 

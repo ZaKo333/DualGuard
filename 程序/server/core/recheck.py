@@ -261,6 +261,9 @@ class RemoteRecheck(RecheckBackend):
             self._url_fixed = f"{self.url} → {stripped}（去掉重复的 endpoint）"
             self.url = stripped
         self.timeout_s = timeout_s
+        # 页面轮询 reprobe 的节流（见 reprobe 的 docstring）
+        self._REPROBE_GAP = 10.0
+        self._last_reprobe = 0.0
         # 只判断"url 非空"是不够的：key 错、上游 403、端口没起，日志里长得一模一样
         # （实测踩过：sessions 里 ok=2 errors=0 看着正常，其实全是 403）。
         # 这里真打一次 /api/health，把"连不上"和"鉴权失败"分成两个 reason。
@@ -272,12 +275,27 @@ class RemoteRecheck(RecheckBackend):
         if self.available:
             self._probe()
 
-    def reprobe(self) -> bool:
-        """重新探一次上游。给 /api/model-info 用：上游晚起时不必重启我们。"""
+    def reprobe(self, force: bool = False) -> bool:
+        """重新探一次上游。给 /api/model-info 用：上游晚起时不必重启我们。
+
+        2026-12-13：这个方法是被**页面轮询**调的（「服务状态」胶囊、桌宠页「重测」），
+        上游没起时它原来每次都会跑满 `_probe(attempts=4, delay=1.5)`（最坏 4×5s + 4.5s
+        退避），实测 8019 上 `/api/model-info` 要 12.8 秒，页面就卡在"加载中"。
+        现在两层保护：
+
+        1. **只探 1 次、不退避**（轻探）。深度重试留给启动那一刻——那时上游可能还在
+           加载 1.2GB 权重，值得等；页面轮询不值得。
+        2. **10 秒内不重复探**（`_REPROBE_GAP`）。连不上时轮询再密也只打一次，
+           上游一起来（<=10 秒内）下一次轮询自然就绿了。
+        """
         if not self.url:
             return False
+        now = time.monotonic()
+        if (not force) and (now - self._last_reprobe) < self._REPROBE_GAP:
+            return bool(self.available)
+        self._last_reprobe = now
         self.available = True
-        self._probe()
+        self._probe(attempts=1, delay=0.0)
         return bool(self.available)
 
     def _probe(self, attempts: int = 4, delay: float = 1.5) -> None:
