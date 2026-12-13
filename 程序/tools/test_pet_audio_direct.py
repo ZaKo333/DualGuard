@@ -164,14 +164,18 @@ def main() -> int:
         return PetListener(Rk(), direct=True)._audio_level(p, direct, at)
 
     check("p=0.99 一票 danger", lvl(0.99, 10.0) == "danger")
-    check("p=0.86 单句只是 warn", lvl(0.86, 11.0) == "warn")
+    # 12-13 改：直判没有 warn 档。依据 audio-sentence-scan.csv 实测——
+    # 真人 1.5s 短句最高 p=0.9275（p50 0.41），合成 1.5s 最低 0.9978。
+    # 0.80~0.93 全是真人短句的地盘，给 warn 等于真人说话时闪黄球。
+    check("p=0.86 单句不判（真人短句能到 0.93，不许 warn）", lvl(0.86, 11.0) == "none")
     # 连续两句 ≥0.85 才升 danger：同一个实例、两次调用
     pl_pair = PetListener(Rk(), direct=True)
     first = pl_pair._audio_level(0.86, True, 11.0)
     second = pl_pair._audio_level(0.88, True, 12.5)
     check("直判连续两句 ≥0.85 → danger",
-          first == "warn" and second == "danger", f"{first} → {second}")
-    check("p=0.82 是 warn", lvl(0.82, 13.0) == "warn")
+          first == "none" and second == "danger", f"{first} → {second}")
+    check("p=0.82 不判", lvl(0.82, 13.0) == "none")
+    check("p=0.93 仍不判（贴着真人上界，宁可不出黄球）", lvl(0.93, 13.5) == "none")
     check("p=0.50 不判", lvl(0.50, 14.0) == "none")
     check("周期路径原样：p=0.94 ≥ ai_threshold 就是 danger（不分层）",
           lvl(0.94, 15.0, direct=False) == "danger")

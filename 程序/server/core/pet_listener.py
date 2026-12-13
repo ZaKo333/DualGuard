@@ -704,6 +704,11 @@ class PetListener:
         直判路径的单句分没有平滑，0.86 这种分很常见（真人也会蹦），单靠它报
         "这段声音像是合成的"会把正常通话吓人一跳——所以直判要 `p≥0.95` 一票，
         或者 10 秒内连续两句 `≥0.85`（真合成声不会只蹦一句）。
+
+        直判**没有 warn 档**（12-13 改）：`鉴真基线测试\结果\验收\audio-sentence-scan.csv`
+        实测真人 1.5 秒短句 `p` 最高到 **0.9275**（12 段里 p50 0.41），而合成声 1.5 秒
+        最低 **0.9978**。也就是说 0.80~0.93 这一段全是"真人短句"的地盘，给个 warn
+        等于在真人说话时闪黄球——演示幕 2 会直接翻车。要预警就看周期路径的灰区。
         """
         if direct:
             if p >= self.danger_pair_p:
@@ -712,7 +717,7 @@ class PetListener:
                     if now - t <= 10.0 and v >= self.danger_pair_p]
             if p >= self.danger_p or len(pair) >= 2:
                 return "danger"
-            return "warn" if p >= self.ai_threshold else "none"
+            return "none"
         return "danger" if p >= self.ai_threshold else "none"
 
     def _verdict(self, p: float, latest: dict, now: float) -> PetEvent:
