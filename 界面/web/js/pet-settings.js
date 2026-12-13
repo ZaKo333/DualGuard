@@ -175,6 +175,9 @@
       '.pet-itx{min-width:0;flex:1}',
       '.pet-itm{font-size:12.5px;line-height:1.5;color:#1c1c1e;word-break:break-word}',
       '.pet-itt{font-size:11px;color:rgba(0,0,0,.36);margin-top:2px;font-variant-numeric:tabular-nums}',
+    '.pet-src{font-style:normal;margin-left:6px;padding:1px 5px;border-radius:5px;font-size:10px;background:rgba(16,24,40,.06)}',
+    '.pet-src[data-src="direct"]{color:#B23A2C;background:rgba(178,58,44,.08)}',
+    '.pet-src[data-src="cycle"]{color:rgba(16,24,40,.5)}',
     '.pet-silent{font-style:normal;margin-left:6px;padding:1px 5px;border-radius:5px;background:rgba(16,24,40,.06);color:rgba(16,24,40,.55);font-size:10px}',
       '.pet-empty{font-size:12px;color:rgba(0,0,0,.4);padding:14px 0;text-align:center}',
       '.pet-note{font-size:11.5px;color:rgba(0,0,0,.45);min-height:16px;margin-top:10px}',
@@ -212,6 +215,14 @@
   }
 
   function esc(s) {
+  // 2号 13:4x：直判/周期要挂在**随包**的桌宠管理页（desktop-pet 已停用）。
+  // 后端还没发 direct 时返回空串 —— 不占位、不显示「—」。
+  function srcTag(o) {
+    if (!o) return '';
+    if (o.direct === true) return '<i class="pet-src" data-src="direct" title="单句直判：这一句说完就判，不等周期窗口">直判</i>';
+    if (o.direct === false) return '<i class="pet-src" data-src="cycle" title="周期复核：按窗口聚合后判定">周期</i>';
+    return '';
+  }
     return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
     });
@@ -331,7 +342,7 @@
       (st && st.message
         ? '<div class="pet-it" style="margin-top:12px"><span class="pet-dot ' + esc(st.message_level || 'info') + '"></span>' +
           '<div class="pet-itx"><div class="pet-itm">' + esc(st.message) + '</div>' +
-          '<div class="pet-itt">' + esc(st.status) + ' · ' + esc(st.message_level) + '</div></div></div>'
+          '<div class="pet-itt">' + esc(st.status) + ' · ' + esc(st.message_level) + srcTag(st) + '</div></div></div>'
         : '') +
       meetBar(st) +
       '</div>' +
@@ -379,7 +390,7 @@
       var tag = it.silent ? '<i class="pet-silent" title="低于所选级别：记进历史，但不弹气泡">仅留痕</i>' : '';
       return '<div class="pet-it"><span class="pet-dot ' + esc(it.message_level || 'info') + '"></span>' +
         '<div class="pet-itx"><div class="pet-itm">' + esc(it.message || '(无内容)') + '</div>' +
-        '<div class="pet-itt">' + hhmmss(it.received_at) + ' · ' + esc(it.status || '') + tag + '</div></div></div>';
+        '<div class="pet-itt">' + hhmmss(it.received_at) + ' · ' + esc(it.status || '') + srcTag(it) + tag + '</div></div></div>';
     }).join('') : '<div class="pet-empty">' +
       (S.histState === 'loading' ? '读取中…' : (S.histState === 'error' ? '读取失败' : '还没有播报记录')) + '</div>';
 

@@ -218,7 +218,8 @@
         '</div>' +
         '<div class="st-two">' +
           '<div class="st-block">' +
-            '<div class="st-hd">首警时延 <small>first_alarm_ms</small></div>' +
+            // 2号 13:4x：起点是「会话建立」（= 点开始采集那一刻），既不是句末也不是起播，写在标题的 tooltip 里
+            '<div class="st-hd" title="从会话建立（点「开始采集」那一刻）起算，到 3 票确认的 high 为止">首警时延 <small>first_alarm_ms</small></div>' +
             '<div class="st-lat"><span>P50<b>' + ms(fa.p50) + '</b></span><span>P95<b>' + ms(fa.p95) + '</b></span></div>' +
             '<div class="st-note" style="margin-top:8px">样本 ' + int(fa.samples) + ' 次' +
               (Number(fa.samples || 0) === 0 ? ' · 需要在会话内打点，当前没有样本' : '') + '</div>' +
