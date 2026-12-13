@@ -10,7 +10,14 @@ const SRC = path.join(__dirname, '..', '..', 'web');   // 界面\web
 const DST = path.join(__dirname, '..', 'web');         // 界面\ui-shell\web
 
 const SKIP_DIRS = new Set(['_archive']);
-const SKIP_FILE = (n) => n.startsWith('_qa_before_') || n.startsWith('_probe') || n.endsWith('.log');
+const SKIP_FILE = (n) =>
+  n.startsWith('_qa_before_') ||
+  n.startsWith('_probe') ||
+  n.endsWith('.log') ||
+  // 改前端时留下的自带备份（*.bak / *.bak_deskaudio / *.orig / *.rej …）——
+  // 不是页面资源，进镜像只会让包凭空胖几百 KB（12-13 实测多出 568 KB）
+  /\.(bak|orig|rej|swp|tmp)([._-].*)?$/i.test(n) ||
+  /~$/.test(n);
 
 let files = 0, bytes = 0;
 
