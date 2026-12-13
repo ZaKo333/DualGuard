@@ -6865,7 +6865,16 @@ function bindEvents() {
       }
       if (!res.ok) throw new Error(`读不到识别历史：HTTP ${res.status}`);
       const data = await res.json();
-      return Array.isArray(data?.items) ? data.items : [];
+      const items = Array.isArray(data?.items) ? data.items : [];
+      // 1号 12-13 15:54 起多回三个键：cap / dropped / total。
+      // 老版本后端没有这三个键 —— 一律当「不知道」，不要凭空说"这是全部"。
+      const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+      return {
+        items,
+        cap: num(data?.cap),
+        dropped: num(data?.dropped) ?? (Array.isArray(data?.items) ? 0 : null),
+        total: num(data?.total),
+      };
     } finally {
       clearTimeout(timer);
     }
@@ -6879,14 +6888,27 @@ function bindEvents() {
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
   }
 
-  // 分数可能藏在几个地方，取到第一个数字就用；都没有就返回 null（导出写「—」）
+  // 分数可能藏在几个地方，取到第一个数字就用；都没有就返回 { v: null, axis: '' }。
+  // 1号 提醒：音频轴的 voice_p 和视频轴的 p_fake 混在一列，读者分不清 —— 带上轴标。
   function expScore(it) {
     const e = (it && it.evidence) || {};
-    const cand = [e.voice_p, e.p_fake, e.p, e.score, it.p, it.score];
-    for (const c of cand) {
-      if (typeof c === 'number' && Number.isFinite(c)) return c;
+    const cand = [
+      [e.voice_p, '声'],
+      [e.p_fake, '画'],
+      [e.p, ''],
+      [e.score, ''],
+      [it.p, ''],
+      [it.score, ''],
+    ];
+    for (const [c, axis] of cand) {
+      if (typeof c === 'number' && Number.isFinite(c)) return { v: c, axis };
     }
-    return null;
+    return { v: null, axis: '' };
+  }
+
+  function expScoreText(it) {
+    const s = expScore(it);
+    return s.v === null ? '—' : `p=${s.v.toFixed(2)}${s.axis ? `(${s.axis})` : ''}`;
   }
 
   // ASR 原文：后端目前不保证存；能拿到就写，拿不到就明说「后端没存」，不编
@@ -6902,14 +6924,22 @@ function bindEvents() {
     return '—';
   }
 
-  function buildHistoryTxt(items) {
+  function buildHistoryTxt(items, meta) {
+    const M = meta || {};
     const now = new Date();
     const pad = (n) => (n < 10 ? `0${n}` : `${n}`);
     const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
     const L = [];
     L.push('双模鉴真系统 · 历史识别结果');
     L.push(`导出时间：${stamp}`);
-    L.push(`数据来源：GET /api/pet/history?n=200（桌宠识别存根，共 ${items.length} 条）`);
+    const head = M.total !== null && M.total !== undefined
+      ? `本文件 ${items.length} 条，这段会话累计识别 ${M.total} 条`
+      : `本文件 ${items.length} 条`;
+    L.push(`数据来源：GET /api/pet/history?n=200（桌宠识别存根；${head}）`);
+    // 1号 15:54：缓存满了会挤掉最老的，不提示的话「共 N 条」就是假的
+    if (M.dropped > 0) {
+      L.push(`注意：更早的 ${M.dropped} 条记录已被缓存挤掉，本文件只含最近 ${items.length} 条${M.cap ? `（缓存上限 ${M.cap}）` : ''}。`);
+    }
     L.push('说明：结论由服务端给出，本文件只做汇总；ASR 原文若后端未入库，行内写「（后端未存 ASR 原文）」。');
     L.push('');
     L.push('一、触发警告的那句话');
@@ -6923,11 +6953,10 @@ function bindEvents() {
     if (!last) {
       L.push('（这段时间没有触发过告警）');
     } else {
-      const sc = expScore(last);
       L.push(`时间：${expTs(last.received_at ?? last.ts)}`);
       L.push(`状态 / 等级：${EXPORT_STATUS_CN[last.status] || last.status || '—'} · ${EXPORT_LEVEL_CN[last.message_level] || last.message_level || '—'}（${last.message_level || '—'}）`);
       L.push(`结论：${String(last.message || '').trim() || '—'}`);
-      L.push(`分数：${sc === null ? '—' : `p=${sc.toFixed(2)}`}`);
+      L.push(`分数：${expScoreText(last)}`);
       L.push(`判定来源：${expDirect(last)}${last.silent ? '（低于所选级别，仅留痕）' : ''}`);
       L.push(`ASR 原文：${expAsr(last) || '（后端未存 ASR 原文）'}`);
       if (newest && last !== newest) {
@@ -6943,14 +6972,13 @@ function bindEvents() {
       L.push('（还没有任何识别记录）');
     } else {
       items.forEach((it, i) => {
-        const sc = expScore(it);
         const parts = [
           `${String(i + 1).padStart(2, ' ')}.`,
           expTs(it.received_at ?? it.ts),
           `${EXPORT_STATUS_CN[it.status] || it.status || '—'}(${it.status || '—'})`,
           EXPORT_LEVEL_CN[it.message_level] || it.message_level || '—',
           expDirect(it),
-          sc === null ? '—' : `p=${sc.toFixed(2)}`,
+          expScoreText(it),
           String(it.message || '').trim() || '—',
         ];
         if (it.silent) parts.push('（仅留痕）');
@@ -6980,11 +7008,12 @@ function bindEvents() {
     if (btn?.disabled) return;
     if (btn) btn.disabled = true;
     try {
-      const items = await petHistoryRaw(200);
+      const got = await petHistoryRaw(200);
+      const items = got.items || [];
       const now = new Date();
       const pad = (n) => (n < 10 ? `0${n}` : `${n}`);
       const name = `DualGuard-历史识别-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.txt`;
-      downloadTxt(name, buildHistoryTxt(items));
+      downloadTxt(name, buildHistoryTxt(items, got));
       toast(items.length ? `已导出 ${items.length} 条识别记录` : '已导出（这段时间还没有识别记录）', 'ok', 2600);
     } catch (err) {
       toast(err?.message || '导出失败', 'bad', 5200);
