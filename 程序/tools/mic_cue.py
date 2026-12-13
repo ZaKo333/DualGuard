@@ -371,7 +371,11 @@ class MicCue(QWidget):
             # 12-10 二次修：原来只有门控**拦住**时才走到这里，在会议里安静听的时候
             # 一个事件都不发，页面就一直显示"会议状态未上报"。现在周期心跳在
             # `_beat_loop` 里无条件跑，这里只负责"变化立刻推"。
-            self._beat_once(force=True)
+            # 12-13 修：原来这里是 force=True，而 on_block 每 20ms 被调一次 ——
+            # 等于每秒往 /api/pet/event 灌 50 条 idle，200 条的历史缓存 4 秒被刷空
+            # （导出里"触发警告的那句话"永远找不到，dropped 一路涨）。
+            # force=False 时"变了立刻推"照样成立，没变就按 10 秒节流。
+            self._beat_once()
             # device_name 只有 stream() 打开设备后才有；留着给事件里的 audio_device 用
             got = getattr(vad, "device_name", "")
             if got:

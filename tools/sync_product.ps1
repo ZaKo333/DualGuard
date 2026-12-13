@@ -88,6 +88,7 @@ $roboArgs = @(
     $Source, $Destination,
     '/MIR',
     '/MT:8',
+    '/R:2', '/W:2',
     '/NFL', '/NDL', '/NJH',
     '/XD'
 ) + $xd + @('/XF') + $xf
