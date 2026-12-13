@@ -215,6 +215,11 @@
   }
 
   function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
   // 2号 13:4x：直判/周期要挂在**随包**的桌宠管理页（desktop-pet 已停用）。
   // 后端还没发 direct 时返回空串 —— 不占位、不显示「—」。
   function srcTag(o) {
@@ -225,10 +230,6 @@
     if (o.direct === true) return '<i class="pet-src" data-src="direct" title="单句直判：这一句说完就判，不等周期窗口">直判</i>';
     if (o.direct === false) return '<i class="pet-src" data-src="cycle" title="周期复核：按窗口聚合后判定">周期</i>';
     return '';
-  }
-    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
-    });
   }
   // 圈问号：详细说明挂 hover，页面上只留一句话
   function q(tip, left) {
@@ -255,6 +256,21 @@
     if (gate === 'not_in_meeting') {
       // 门控拦住 = 完全没在听。后端会把这句话同时写进 state.message（心跳），
       // 上面「最新一条」已经显示过一次了，这里只说「该怎么做」，不重复正文。
+      // 但有一种情况后端那句话是误导：meeting.active=true（窗口看着像会议）而 app 认不出来，
+      // 后端仍返回 not_in_meeting，心跳却说「当前不在会议里」—— 现场看就是自相矛盾。
+      // 这种时候按「认不出软件」说人话，并给出两条出路。
+      var m0 = (st && st.meeting) || null;
+      if (m0 && m0.active === true) {
+        var appRaw = String(m0.app || '').toLowerCase();
+        // 后端把认不出写成中文「未知」（不是 "unknown"），两个都要当成"没认出来"
+        var known = appRaw && appRaw !== 'unknown' && appRaw !== '未知' && appRaw !== '其它会议';
+        return '<div class="pet-meet is-warn"><span class="pet-dot warn"></span>' +
+          '<div><b>会议窗口开着，但没认出是哪家软件</b>' +
+          '<span>' + (known
+            ? '认出来的应用是「' + esc(m0.app) + '」，但它不在放行名单里。'
+            : '认不出会议软件时默认不收音。') +
+          '用腾讯会议 / QQ / 微信开会，或设 SHENYING_GATE_UNKNOWN_MEETING=1「认不出也放行」。</span></div></div>';
+      }
       return '<div class="pet-meet is-warn"><span class="pet-dot warn"></span>' +
         '<div><b>门控拦着，音频不进流程</b>' +
         '<span>' + esc(msg && msg !== '当前不在会议里，未开始监听' ? msg : '要一直听得用 --no-meeting-gate 启动') + '</span></div></div>';
