@@ -80,19 +80,6 @@
     opacity: 0;
     pointer-events: none;
   }
-  /* 2号 21:45 ②：直判/周期来源。后端没给 direct 时整块 hidden，不占位也不显示「—」 */
-  .bubble-src {
-    display: block;
-    margin-top: 6px;
-    font-size: 10px;
-    line-height: 1;
-    letter-spacing: .04em;
-    text-align: right;
-    opacity: .55;
-  }
-  .bubble-src[data-src="direct"] { color: #b23a2c; }
-  .bubble-src[data-src="cycle"]  { color: #5d6979; }
-
   .bubble {
     position: absolute;
     left: calc(100% + 4px);   /* 窗口只有 440，气泡必须在窗口内收住，否则文字被硬切 */
@@ -225,7 +212,7 @@
     </div>
     <div class="ripple"></div>
     <div class="arc"></div>
-    <div class="bubble glass" id="bubble"><span id="bubbleText"></span><span class="bubble-src" id="bubbleSrc" hidden></span></div>
+    <div class="bubble glass" id="bubble"></div>
 
     <div class="pet-menu" id="petMenu" hidden>
       <button data-act="idle"><i></i>待机</button>
@@ -256,17 +243,7 @@
     pet.dataset.state = st.status;
 
     const showBubble = !!st.message && (st.status === 'alert' || st.status === 'educate');
-    // 正文单独一个 span：气泡里现在还有一个来源小字，不能整块 textContent 覆盖
-    const bText = document.getElementById('bubbleText');
-    if (bText) bText.textContent = showBubble ? st.message : ''; else bubble.textContent = showBubble ? st.message : '';
-    // direct 字段还没上线：没有就 hidden，绝不显示「—」占位（2号 21:45 决策 1 的同一条原则）
-    const bSrc = document.getElementById('bubbleSrc');
-    if (bSrc) {
-      const d = st.direct;
-      if (d === true) { bSrc.hidden = false; bSrc.dataset.src = 'direct'; bSrc.textContent = '直判 · 单句'; }
-      else if (d === false) { bSrc.hidden = false; bSrc.dataset.src = 'cycle'; bSrc.textContent = '周期 · 复核'; }
-      else { bSrc.hidden = true; bSrc.removeAttribute('data-src'); bSrc.textContent = ''; }
-    }
+    bubble.textContent = showBubble ? st.message : '';
     bubble.dataset.level = st.message_level || 'info';
     bubble.dataset.open = showBubble ? '1' : '0';
     if (window.petAPI && window.petAPI.setChrome) window.petAPI.setChrome({ bubble: showBubble, menu: menuOpen });
