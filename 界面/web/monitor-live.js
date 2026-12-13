@@ -1476,6 +1476,11 @@ function renderSessions() {
  */
 function insufficientReason(frame, summary) {
   const m = summary || {};
+  // 2号 21:45 决策 1：本场已有结论（level=high/low）时，任何「证据不足」的理由都不许再说。
+  // 起因：1号 20:35 抓到的顺序 bug 会让 reason=degraded 与 level=high 同时出现，
+  // 页面照着 reason 走就会把「已锁定高危」写成「画面糊了」。
+  const lvl0 = typeof m.level === 'string' ? m.level : '';
+  if (lvl0 === 'high' || lvl0 === 'low') return '';
   const n = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
   const ff = n(m.face_frames);
   const sf = n(m.small_face_frames);
@@ -1682,6 +1687,17 @@ function renderLive() {
     const need = isNum(fused.need_hits) ? Number(fused.need_hits) : null;
     switch (fused.state) {
       case 'insufficient':
+        {
+          // 决策 1 的落地：两路还没给结论，但这**场**已经判过了（level=high/low），
+          // 就以会话结论为准，不把「证据不足」和理由一起摊在用户面前。
+          const lvlS = summary && typeof summary.level === 'string' ? summary.level : '';
+          if (lvlS === 'high' || lvlS === 'low') {
+            title = lvlS === 'high' ? '高风险迹象' : '未发现异常迹象';
+            sub = '';
+            subFromSession = false;
+            break;
+          }
+        }
         title = '证据不足';
         {
           const why = insufficientReason(frame, summary);
