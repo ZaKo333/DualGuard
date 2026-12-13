@@ -260,7 +260,7 @@ def make_audio_rechecker() -> AudioRechecker | None:
         # A 路径（单句直判）：`SHENYING_PET_AUDIO_DIRECT=1` 或 configs 里
         # `audio_recheck.direct: true` 打开。默认关，包与源码冻结期不改变现行为。
         direct=_direct_audio_enabled(),
-        direct_short_s=float(AUDIO_RECHECK_CFG.get("direct_short_s", 0.5)),
+        direct_short_s=float(AUDIO_RECHECK_CFG.get("direct_short_s", 2.5)),
     )
 
 

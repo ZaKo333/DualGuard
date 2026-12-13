@@ -323,7 +323,7 @@ class AudioRechecker:
                  interval_s: float = 6.0, min_new_s: float = 2.0, timeout_s: float = 15.0,
                  min_voiced: float = 0.12, stale_s: float = 15.0, max_buffer_s: float = 9.0,
                  silence_floor_dbfs: float = -55.0, hold_s: float = 5.0,
-                 direct: bool = False, direct_short_s: float = 0.5):
+                 direct: bool = False, direct_short_s: float = 2.5):
         self.backend = backend
         self.window_s = float(window_s)
         self.interval_s = float(interval_s)
@@ -389,8 +389,9 @@ class AudioRechecker:
         if arr.size == 0:
             return False
         if arr.size < int(self.direct_short_s * SR):
-            # 4号 的验收点：<0.5s 的碎片（VAD 把「请…把…卡号…」切碎）不直判，
-            # 否则一个「请」字也会变成一次判定，p 乱跳。
+            # 3号 12-13 实测定案：<2.5s 的短句不直判——真人 1.5s 短句会误报 3/12、
+            # 2.0s 仍有 0.558 尾巴，2.5s 全过 0/12；合成句 ≥1.5s 全都 ≥0.998，不受影响。
+            # 更短的碎片（VAD 把「请…把…卡号…」切碎）走「与下一句拼接」，别硬判。
             self.stats.direct_short += 1
             return False
         speech = arr[-self.window_samples:]
