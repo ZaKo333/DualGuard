@@ -235,6 +235,14 @@ def _build_audio_recheck_backend():
 AUDIO_RECHECK_BACKEND = _build_audio_recheck_backend()
 
 
+def _direct_audio_enabled() -> bool:
+    """直判开关：环境变量优先（演示时临时打开），其次 configs。"""
+    env = str(os.environ.get("SHENYING_PET_AUDIO_DIRECT") or "").strip().lower()
+    if env:
+        return env not in ("0", "false", "no", "off")
+    return bool(AUDIO_RECHECK_CFG.get("direct", False))
+
+
 def make_audio_rechecker() -> AudioRechecker | None:
     """每会话一个：环形缓冲、触发节奏都是会话私有的。"""
     _ensure_upstream_keys()
@@ -249,6 +257,10 @@ def make_audio_rechecker() -> AudioRechecker | None:
         min_voiced=float(AUDIO_RECHECK_CFG.get("min_voiced", 0.12)),
         silence_floor_dbfs=float(AUDIO_RECHECK_CFG.get("silence_floor_dbfs", -55.0)),
         stale_s=float(AUDIO_RECHECK_CFG.get("stale_s", 15.0)),
+        # A 路径（单句直判）：`SHENYING_PET_AUDIO_DIRECT=1` 或 configs 里
+        # `audio_recheck.direct: true` 打开。默认关，包与源码冻结期不改变现行为。
+        direct=_direct_audio_enabled(),
+        direct_short_s=float(AUDIO_RECHECK_CFG.get("direct_short_s", 0.5)),
     )
 
 
@@ -660,6 +672,9 @@ async def model_info() -> dict:
     rk.pop("key", None)  # 密钥不出现在任何响应里
     ak = dict(AUDIO_RECHECK_CFG)
     ak.pop("key", None)
+    # 生效值，不是 yaml 原值：`direct` 可以被 `SHENYING_PET_AUDIO_DIRECT` 临时覆盖，
+    # 只回 yaml 的话页面/看板会显示 false 而实际在直判（12-13 自测就踩了这个坑）。
+    ak["direct"] = _direct_audio_enabled()
     return {
         "protocol": PROTOCOL_VERSION,
         "demo_scores": DEMO,

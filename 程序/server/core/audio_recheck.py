@@ -131,8 +131,13 @@ class AudioRecheckStats:
     dropped_stale: int = 0  # 跑完了但会话已切换
     slow: int = 0          # 超过 timeout_s 但仍采纳
     silent_skips: int = 0
+    direct_runs: int = 0     # A 路径（单句直判）真正送出去的句数
+    direct_skipped: int = 0  # 单句太轻（静音/发声占比不够），没送
+    direct_short: int = 0    # 单句短于 direct_short_s，按策略跳过直判
     p50_ms: float = 0.0
+    direct_p50_ms: float = 0.0   # A 路径的"句末→结论"（含补零到 4.04s 的那段，就是用户体感）
     _lat: list = field(default_factory=list)
+    _dlat: list = field(default_factory=list)
 
     # 口径（2号 2026-12-09 17:31 要求写清，字段名不改）：
     # `latency_ms` 只包 `_post()` 那一次 HTTP 调用（`t0` 紧贴请求发出），
@@ -144,6 +149,14 @@ class AudioRecheckStats:
         self._lat = self._lat[-40:]
         if self._lat:
             self.p50_ms = round(float(np.percentile(self._lat, 50)), 1)
+
+    def push_direct(self, ms: float) -> None:
+        """A 路径单独记一份：混进 `push()` 会把周期轮的 p50 一起改掉，
+        而这两条路径的延迟差的正是"等不等 12 秒周期"那一段。"""
+        self._dlat.append(float(ms))
+        self._dlat = self._dlat[-40:]
+        if self._dlat:
+            self.direct_p50_ms = round(float(np.percentile(self._dlat, 50)), 1)
 
     def snapshot(self) -> dict:
         return {
@@ -157,6 +170,10 @@ class AudioRecheckStats:
             "dropped_stale": self.dropped_stale,
             "slow": self.slow,
             "silent_skips": self.silent_skips,
+            "direct_runs": self.direct_runs,
+            "direct_skipped": self.direct_skipped,
+            "direct_short": self.direct_short,
+            "direct_p50_ms": self.direct_p50_ms,
             "p50_ms": self.p50_ms,
         }
 
@@ -305,7 +322,8 @@ class AudioRechecker:
     def __init__(self, backend: AudioRecheckBackend, *, window_s: float = 4.04,
                  interval_s: float = 6.0, min_new_s: float = 2.0, timeout_s: float = 15.0,
                  min_voiced: float = 0.12, stale_s: float = 15.0, max_buffer_s: float = 9.0,
-                 silence_floor_dbfs: float = -55.0, hold_s: float = 5.0):
+                 silence_floor_dbfs: float = -55.0, hold_s: float = 5.0,
+                 direct: bool = False, direct_short_s: float = 0.5):
         self.backend = backend
         self.window_s = float(window_s)
         self.interval_s = float(interval_s)
@@ -333,6 +351,11 @@ class AudioRechecker:
         # 不管"输入是不是还在更新"）。
         self._last_recv = 0.0
         self.hold_s = float(hold_s)
+        # A 路径（12-13，2号 21:45 定案）：一句说完就把**这一句**送上游，不等周期、
+        # 不拿"最后 4.04s"去蹭上一句。周期聚合与句长天生不匹配——7.39s 的整段
+        # 直调 p=0.9987，被我们切成的三个窗口却只有 0.54/0.79/0.84（3号 实测）。
+        self.direct = bool(direct)
+        self.direct_short_s = float(direct_short_s)
         self.stats = AudioRecheckStats()
 
     # ------------------------------------------------------------ 输入
@@ -345,6 +368,62 @@ class AudioRechecker:
         self._buf = np.concatenate([self._buf, arr])[-self.max_samples:]
         self._since_last += arr.size
         self._last_recv = time.time()
+
+    def feed_utterance(self, pcm16: bytes) -> bool:
+        """A 路径：把「刚说完的这一句」直接送一批，不等周期。
+
+        窗口以句尾为右界：
+          - 句子比 4.04s 长 → 只取最后 4.04s（最新的话才是"这一句"）；
+          - 比 4.04s 短 → **前面补静音**，让这句贴着窗口右沿。
+
+        为什么必须补到 4.04s：tropa 的输入长度写死 64600 样本。实测
+        （`out/_probe_voice_raw3.py`）2.0s 的单句直接送，上游 `usable_windows=0`、
+        重模型整个不跑，只回 `uncertain`；补零到 4.04s 后重模型照跑，p=0.9987
+        一点没被稀释。短句不补零等于白送一趟。
+        """
+        if not self.direct or self.backend is None or not self.backend.available:
+            return False
+        if not pcm16:
+            return False
+        arr = np.frombuffer(pcm16, dtype="<i2")
+        if arr.size == 0:
+            return False
+        if arr.size < int(self.direct_short_s * SR):
+            # 4号 的验收点：<0.5s 的碎片（VAD 把「请…把…卡号…」切碎）不直判，
+            # 否则一个「请」字也会变成一次判定，p 乱跳。
+            self.stats.direct_short += 1
+            return False
+        speech = arr[-self.window_samples:]
+        ratio, db = voiced_stats(speech)
+        if db < self.silence_floor_dbfs or ratio < self.min_voiced:
+            # 直判的单句更要卡绝对地板：一秒钟的呼吸声送上去，上游会给一个高分。
+            self.stats.direct_skipped += 1
+            return False
+        chunk = speech.astype(np.int16, copy=True)
+        if chunk.size < self.window_samples:
+            pad = np.zeros(self.window_samples - chunk.size, dtype=np.int16)
+            chunk = np.concatenate([pad, chunk])
+        ev = None
+        try:
+            from . import audio_evidence as _ae
+
+            ev = _ae.classify(_ae.features(_normalize_gain(chunk)))
+        except Exception:  # noqa: BLE001
+            ev = None
+        self._round_id += 1
+        rid = self._round_id
+        job = {"rid": rid, "chunk": chunk, "evidence": ev,
+               "session_id": self._session_id, "direct": True}
+        if not self._started:
+            try:
+                self._worker.start(asyncio.get_running_loop())
+            except RuntimeError:
+                self._worker.start()
+            self._started = True
+        self._worker.submit(job)
+        self.stats.direct_runs += 1
+        self.stats.dropped = self._worker.dropped
+        return True
 
     def _stale_input(self, now: float | None = None) -> bool:
         """输入已经断流（静音门控在起作用）——此刻的"分数"是拿旧音频算的，不能当证据。"""
@@ -363,6 +442,10 @@ class AudioRechecker:
     # ------------------------------------------------------------ 触发
     def maybe_start(self) -> bool:
         if self.backend is None or not self.backend.available:
+            return False
+        # 直判模式下周期触发整体关掉：一句一个结论，再叠一层 12 秒聚合只会
+        # 重复出警报（`_verdict` 的气泡去重挡得住气泡，挡不住"两条不同来源的结论"）。
+        if self.direct:
             return False
         if self._stale_input():
             return False                                   # 没在收新音频，别拿旧缓冲重算
@@ -452,14 +535,23 @@ class AudioRechecker:
             self.stats.invalid += 1
         else:
             self.stats.ok += 1
-            self.stats.push(outcome.latency_ms)
+            # 直判轮的单次 HTTP 延迟并进 `direct_p50_ms`（下面记体感那段），
+            # 不要再混进周期轮的 p50 —— 两条路径的延迟差的就是"等不等 12 秒周期"。
+            if not job.get("direct"):
+                self.stats.push(outcome.latency_ms)
         outcome.round_id = rid
+        # A 路径的体感延迟单记一份：从"提交这句"到"拿到结论"，含 worker 排队，
+        # 这才是用户能感知的那一段（周期轮的 p50_ms 只包 HTTP 调用）。
+        if job.get("direct") and outcome.p_fake is not None:
+            self.stats.push_direct(elapsed * 1000.0)
 
         self.stats.runs += 1
         payload = outcome.to_dict()
         payload["at"] = time.time()
         payload["valid"] = outcome.p_fake is not None
         payload["evidence"] = ev
+        # 5号 要的「这一条是直判还是周期」：页面靠它加角标，不靠"延迟 < 1.5s"猜。
+        payload["direct"] = bool(job.get("direct"))
         self._latest = payload
         # 一行日志：p 是模型分，ev 是物理痕迹，两者常常不一致——这正是不该只看 p 的原因。
         if ev:
@@ -522,4 +614,7 @@ class AudioRechecker:
             "timeout_s": self.timeout_s,
             "min_voiced": self.min_voiced,
             "stale_s": self.stale_s,
+            # A 路径开关：页面上要能分清"这条结论是直判还是周期"
+            "direct": bool(self.direct),
+            "direct_short_s": self.direct_short_s,
         }

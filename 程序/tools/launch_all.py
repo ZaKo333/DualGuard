@@ -860,7 +860,12 @@ def start_pet(c: dict, base: str) -> subprocess.Popen | None:
     ]
     if no_gate:
         cmd.append("--no-meeting-gate")
-    p = spawn("pet", cmd, SRC, {"SHENYING_TOKEN": c.get("SHENYING_TOKEN")})
+    pet_env = {"SHENYING_TOKEN": c.get("SHENYING_TOKEN")}
+    if no_gate:
+        # 12-13 A 路径：门控关了=一直在听，改用单句直判（SHENYING_PET_AUDIO_DIRECT=1）。
+        # 否则走周期聚合，首警拖到十几秒、且 4.04s 切窗把证据稀释（3号 实测 0.9987→0.54/0.79）。
+        pet_env["SHENYING_PET_AUDIO_DIRECT"] = "1"
+    p = spawn("pet", cmd, SRC, pet_env)
     time.sleep(1.5)                   # 让 ASR 加载失败的报错先落进日志
     if p.poll() is not None:
         print(f"[WARN] 桌宠监听起来就退了，看 {LOGDIR}\\launcher_pet.log")

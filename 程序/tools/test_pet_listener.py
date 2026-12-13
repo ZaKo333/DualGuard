@@ -88,10 +88,17 @@ def main() -> int:
     e3 = pl.note_utterance(FakeUtt(pcm, "你好"), now=105.0)        # 超过 3 秒
     check("超窗口重新产事件", e3 is not None and e3.status == "thinking")
 
-    print("\n== 空文本 → error ==")
+    print("\n== 空文本：有声音→thinking，真没声音才 error（12-13 改）==")
+    # 3号 的复核点：ASR 空不等于"没听清"。VAD 已切出一句、音频就在手上，
+    # 这时报 `error/没听清` 会让用户以为麦克风坏了，而音频轴其实还在跑。
     e4 = pl.note_utterance(FakeUtt(pcm, "   "), now=110.0)
-    check("状态 error", e4 is not None and e4.status == "error")
-    check("级别 warn", e4.message_level == "warn")
+    check("有声音但 ASR 空 → thinking", e4 is not None and e4.status == "thinking", str(e4))
+    check("文案是「听到了，正在判断…」", e4.message == "听到了，正在判断…", e4.message)
+    check("证据里标了 asr_empty", e4.evidence.get("asr_empty") is True)
+    silent_utt = FakeUtt(np.zeros(0, dtype=np.int16), "   ")
+    e4b = pl.note_utterance(silent_utt, now=111.0)
+    check("真的没声音（空 pcm）→ error", e4b is not None and e4b.status == "error", str(e4b))
+    check("级别 warn", e4b.message_level == "warn")
 
     print("\n== 复核结果 → 结论 ==")
     pl = PetListener(rk, alert_keep_s=6.0, ai_threshold=0.80)

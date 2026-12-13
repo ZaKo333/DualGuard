@@ -506,6 +506,10 @@ def map_state(state: dict) -> tuple[bool, str, str | None]:
     status = str(state.get("status") or "idle")
     level = str(state.get("message_level") or "info")
     message = state.get("message")
+    # 去重去的是气泡，不是球的状态：桌宠在气泡预算用完时发 `bubble=false`，
+    # 这一条仍然要改颜色（球保持红/黄），只是别再弹一次字。
+    if state.get("bubble") is False:
+        message = None
 
     if status == "idle":
         return False, "low", None

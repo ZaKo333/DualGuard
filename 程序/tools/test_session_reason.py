@@ -90,15 +90,16 @@ check(reason_of({"face_frames": 10, "small_face_frames": 6,
 #        silent_skips 是 12-10 按 2号 19:33「每会话一个 AudioRechecker」补的）---
 c = counters_of({"face_frames": 53, "faces_no_result": 53,
                  "small_face_frames": 0, "gen_gate_noface": 5,
-                 "audio_recheck": {"silent_skips": 4},
+                 "audio_recheck": {"silent_skips": 4, "direct_runs": 7},
                  "recheck": {"runs": 6, "ok": 4, "invalid": 2, "no_face_2102": 2}})
 check(c == {"face_frames": 53, "no_result": 53, "too_small": 0, "patch_noface": 5,
             "no_face_upstream": 2, "silent_skips": 4,
-            "degraded": 0, "upstream_timeout": 0}, "counters 八个键", str(c))
+            "degraded": 0, "upstream_timeout": 0, "audio_direct": 7},
+      "counters 九个键", str(c))
 check(counters_of(None) == {"face_frames": 0, "no_result": 0, "too_small": 0,
                             "patch_noface": 0, "no_face_upstream": 0,
                             "silent_skips": 0, "degraded": 0,
-                            "upstream_timeout": 0},
+                            "upstream_timeout": 0, "audio_direct": 0},
       "counters 对 None 不抛")
 check(counters_of({"audio_recheck": {"silent_skips": 3}})["silent_skips"] == 3,
       "audio_recheck.silent_skips 透出（页面能看见「静音被跳过」）")

@@ -91,7 +91,10 @@ class PetListener:
                  error_after_failures: int = 3, dedup_ratio: float = 0.85,
                  error_after_5xx: int = 3, error_after_timeout: int = 5,
                  accumulate_window_s: float = 60.0,
-                 meeting_only: bool = False) -> None:
+                 meeting_only: bool = False,
+                 direct: bool = False, danger_p: float = 0.95,
+                 danger_pair_p: float = 0.85, bubble_dedup_s: float = 3.0,
+                 bubble_window_s: float = 30.0, bubble_max: int = 2) -> None:
         self.rechecker = rechecker
         # 会议门控：True 时只有在会议里才处理（不在会议连判级都不做）。
         # "不跑 ASR"由采集侧负责（tools/mic_cue.py）；这里是第二道闸，
@@ -112,6 +115,21 @@ class PetListener:
         self.alert_keep_s = float(alert_keep_s)
         self.thinking_timeout_s = float(thinking_timeout_s)
         self.ai_threshold = float(ai_threshold)
+        # ---- A 路径（单句直判）的判级与气泡节奏（12-13，2号 21:45 定案 3）----
+        # 周期聚合会把抖动平均掉，单句直判不会：所以 warn 用 ai_threshold（0.80），
+        # danger 要更硬的证据（0.95 一票，或连续两句 ≥0.85）。
+        self.direct = bool(direct)
+        self.danger_p = float(danger_p)
+        self.danger_pair_p = float(danger_pair_p)
+        # 气泡去重去的是**气泡**，不是球的状态（4号 的验收点）：连续两句都命中时
+        # 第一句弹，第二句不弹，但球保持 danger、危险窗口按第二句续期。
+        self.bubble_dedup_s = float(bubble_dedup_s)
+        self.bubble_window_s = float(bubble_window_s)
+        self.bubble_max = max(1, int(bubble_max))
+        self._bubbles: deque[float] = deque(maxlen=16)   # 最近弹过气泡的时刻
+        self._audio_hits: deque[tuple[float, float]] = deque(maxlen=8)  # (ts, p) 直判命中
+        self._bubble_suppressed: int = 0
+        self._feed_without_text: int = 0    # B 修复的可见面：ASR 空还照样喂了几次
         # 2号 21:45 定案 P2-②：连续这么多次拿不到结论才报 error（thinking 期间保持 thinking）
         # 2号 2026-12-07 23:05 修订（Q3-②）：**分开计数，不混算**——
         #   5xx（上游真挂了）连续 3 次 → error
@@ -389,29 +407,55 @@ class PetListener:
         armed_before = now < self._recheck_until
 
         pcm = getattr(utterance, "pcm", None)
-        if self.prefilter:
-            # 产品定义：桌面上听到"危险词"才打开鉴真模型。
-            # 命中那一刻开一个窗口，窗口内每句都送——音色判断要听完一段才有意义。
-            if judg is not None and judg[2] != "none":
-                self._recheck_until = max(self._recheck_until, now + self.recheck_window_s)
-            feed = bool(norm) and now < self._recheck_until
+        pcm_ok = pcm is not None and bool(getattr(pcm, "size", 0))
+        sent = False
+        if self.direct:
+            # ---- A 路径：不看 ASR、不看危险词窗口，一句说完就判这一句 ----
+            # 入口不挂文本（B 修复）也不挂 prefilter：产品语义是"你说完一句，球就能给反应"。
+            feed = bool(pcm_ok)
+            if feed and self.rechecker is not None:
+                try:
+                    self.rechecker.feed(pcm.tobytes())
+                    sent = bool(self.rechecker.feed_utterance(pcm.tobytes()))
+                except Exception:  # noqa: BLE001 复核器坏了不能连累采集
+                    sent = False
         else:
-            feed = True          # 旧行为：每句都喂，复核器自己攒缓冲
+            if self.prefilter:
+                # 产品定义：桌面上听到"危险词"才打开鉴真模型。
+                # 命中那一刻开一个窗口，窗口内每句都送——音色判断要听完一段才有意义。
+                if judg is not None and judg[2] != "none":
+                    self._recheck_until = max(self._recheck_until, now + self.recheck_window_s)
+                # B 修复（12-13）：这里原来还有 `and bool(norm)` —— ASR 一出空文本，
+                # 音频轴就整条假死（日志里一声不响，只能靠"球一直不红"才发现）。
+                # 文本只是"为什么送检"的解释，不是"能不能送检"的前提。
+                feed = now < self._recheck_until
+            else:
+                feed = True          # 旧行为：每句都喂，复核器自己攒缓冲
+            if feed and pcm_ok and self.rechecker is not None:
+                try:
+                    self.rechecker.feed(pcm.tobytes())
+                    self.rechecker.maybe_start()
+                except Exception:  # noqa: BLE001 复核器坏了不能连累采集
+                    pass
+            if feed and not norm:
+                self._feed_without_text += 1
         self._feed = {
             "fed": bool(feed),
+            "mode": "direct" if self.direct else "periodic",
+            "sent": bool(sent),
             "armed_before": bool(armed_before),
             "in_window_s": round(max(0.0, self._recheck_until - now), 1),
             "trigger_rule": trigger_rule,
         }
-        if feed and self.rechecker is not None and pcm is not None and getattr(pcm, "size", 0):
-            try:
-                self.rechecker.feed(pcm.tobytes())
-                self.rechecker.maybe_start()
-            except Exception:  # noqa: BLE001 复核器坏了不能连累采集
-                pass
 
         if not norm:
-            return self._emit(PetEvent("error", "没听清，再说一次？", "warn", {"text": ""}, now))
+            if not pcm_ok:
+                # 3号 的复核点：「没听清」应该只在**真的没声音**时出现。
+                return self._emit(PetEvent("error", "没听清，再说一次？", "warn", {"text": ""}, now))
+            # 有声音、ASR 失手：音频轴照跑，这句只报"正在判断"，不冒充识别失败。
+            return self._emit(PetEvent(
+                "thinking", "听到了，正在判断…", "info",
+                {"text": "", "asr_empty": True, "buffered_s": self._buffered_s()}, now))
 
         # 去重（2号 21:45 定案 P2-①）：**同一段话连续重复**才丢，而且**升级优先**。
         # "同文本"按编辑距离算，不是逐字节相等——ASR 每次断句/加语气词会差一两个字，
@@ -638,30 +682,80 @@ class PetListener:
         return None
 
     # ------------------------------------------------------------------ 内部
+    def _allow_bubble(self, now: float) -> bool:
+        """气泡节奏：同句 3 秒内不重复弹、整段 30 秒内最多 2 次。
+
+        去重的是**气泡**，不是球的状态 —— 被压掉的那次仍然发 alert 事件
+        （带 `bubble=False`），球保持 danger，危险窗口照常续期。
+        """
+        recent = [t for t in self._bubbles if now - t <= self.bubble_window_s]
+        self._bubbles = deque(recent, maxlen=16)
+        if recent and now - recent[-1] < self.bubble_dedup_s:
+            return False
+        if len(recent) >= self.bubble_max:
+            return False
+        self._bubbles.append(now)
+        return True
+
+    def _audio_level(self, p: float, direct: bool, now: float) -> str:
+        """音频轴判级。**只给直判路径分层**，周期路径原样保留（`≥ai_threshold` 即 danger）。
+
+        为什么分岔：周期路径的分是"12 秒里多批的中位"已经平滑过，越线就等于证据够；
+        直判路径的单句分没有平滑，0.86 这种分很常见（真人也会蹦），单靠它报
+        "这段声音像是合成的"会把正常通话吓人一跳——所以直判要 `p≥0.95` 一票，
+        或者 10 秒内连续两句 `≥0.85`（真合成声不会只蹦一句）。
+        """
+        if direct:
+            if p >= self.danger_pair_p:
+                self._audio_hits.append((now, p))
+            pair = [v for (t, v) in self._audio_hits
+                    if now - t <= 10.0 and v >= self.danger_pair_p]
+            if p >= self.danger_p or len(pair) >= 2:
+                return "danger"
+            return "warn" if p >= self.ai_threshold else "none"
+        return "danger" if p >= self.ai_threshold else "none"
+
     def _verdict(self, p: float, latest: dict, now: float) -> PetEvent:
+        direct = bool(latest.get("direct", False))
         ev = {
             "voice_p": round(float(p), 3),
             "text": self._raw[-1] if self._raw else "",
             "asr_text": self._raw[-1] if self._raw else "",
             "rounds": self._rounds,
             "buffered_s": self._buffered_s(),
+            # 5号 的角标：这条结论是"单句直判"还是"周期聚合"下来的。
+            "direct": direct,
         }
+        audio_lvl = self._audio_level(float(p), direct, now)
+        ev["audio_level"] = audio_lvl
         # 诈骗告警优先：真人念诈骗话术是最典型的电诈场景（背稿/被胁迫也算），
         # 所以语音判"真人"不能把诈骗告警顶掉——只把 voice_p 并进证据、续命 6 秒。
         lvl = str((self._scam or {}).get("scam_level") or "none")
         rule_id = str((self._scam or {}).get("scam_rule") or "")
         rule_name = str((self._scam or {}).get("scam_name") or "")
         if lvl in ("warn", "danger") and rule_id and self._alert_until > now:
+            # 4号 的验收点：文本命中 + 音频命中 = 一次 danger，证据里带两个来源，
+            # 不各弹各的（否则现场一次说话弹两个气泡）。
+            if audio_lvl == "danger" and lvl != "danger":
+                lvl = "danger"
+                ev["audio_merged"] = True
             self._alert_until = now + self.alert_keep_s
+            if audio_lvl != "none":
+                ev["bubble"] = self._allow_bubble(now)
             ev.update({"scam_level": lvl, "scam_rule": rule_id})
             return self._emit(PetEvent(
                 "alert", f"这句话像是{rule_name}"[:24],
                 "danger" if lvl == "danger" else "warn", ev, now,
             ))
-        if p >= self.ai_threshold:
+        if audio_lvl != "none":
             self._alert_until = now + self.alert_keep_s
             ev.update({"scam_level": lvl, "scam_rule": rule_id})
-            return self._emit(PetEvent("alert", "这段声音像是合成的", "danger", ev, now))
+            bubble = self._allow_bubble(now)
+            ev["bubble"] = bubble
+            if not bubble:
+                self._bubble_suppressed += 1
+            msg = "这段声音像是合成的" if audio_lvl == "danger" else "这段声音有点像合成的"
+            return self._emit(PetEvent("alert", msg, audio_lvl, ev, now))
         ev.update({"scam_level": lvl, "scam_rule": rule_id})
         return self._emit(PetEvent("listening", "这句是真人说的", "info", ev, now))
 
@@ -717,6 +811,13 @@ class PetListener:
             "thinking": bool(self._thinking_since),
             "alert_until": round(self._alert_until, 3),
             "ai_threshold": self.ai_threshold,
+            # A 路径 + B 修复的可见面（3号 要的两条计数器）
+            "direct": self.direct,
+            "danger_p": self.danger_p,
+            "danger_pair_p": self.danger_pair_p,
+            "feed_without_text": self._feed_without_text,
+            "bubble_suppressed": self._bubble_suppressed,
+            "audio_hits": [round(v, 3) for (_t, v) in self._audio_hits],
             "buffered_s": self._buffered_s(),
             "scam_level": self._level,
             "last_level": self._last_level,

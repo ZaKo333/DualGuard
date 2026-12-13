@@ -192,4 +192,8 @@ def counters_of(snap: dict) -> dict:
         # 这两类各自的分母，否则文案说"画面被你磨平了"却没有数字支撑。
         "degraded": _int(rc.get("degraded_rounds")),
         "upstream_timeout": _int(rc.get("upstream_timeout")),
+        # 2026-12-13（2号）：A 路径的可见面。`silent_skips` 说的是"静音被跳过"，
+        # `audio_direct` 说的是"这句真的送上去直判了"——一个是没送，一个是送了，
+        # 放在一起才能解释"为什么这一场没有音频结论"。
+        "audio_direct": _int(ar.get("direct_runs")),
     }

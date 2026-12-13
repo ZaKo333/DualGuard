@@ -273,9 +273,13 @@ class MicCue(QWidget):
                     # 逐句复核的等待时间必须比音频复核周期宽：AudioRechecker 默认 6 秒一轮，
                     # 但静音/不满窗口时会整轮跳过，句子里等 8 秒就判超时，连攒 3 次就弹
                     # 「复核超时，先按真人处理」——演示现场看到的红字就是这么来的。
+                    # A 路径（单句直判）：开关由 `make_audio_rechecker()` 读
+                    # `SHENYING_PET_AUDIO_DIRECT` / configs 决定，这里跟着复核器走，
+                    # 不另设一套判断——两处各读一次环境变量迟早会读出两个值。
                     self._listener = PetListener(rk, llm=llm, prefilter=not self._always_recheck,
                                                  thinking_timeout_s=20.0,
                                                  error_after_failures=5,
+                                                 direct=bool(getattr(rk, "direct", False)),
                                                  on_event=lambda ev: self._q.put(("event", ev)))
                     self._q.put(("verdict", ("语音鉴真：已接入", "#8b96a5")))
                     # 推给服务端，前端（5号的玻璃球）只订阅 8000 /ws/pet 就能读到。
@@ -635,6 +639,13 @@ class MicCue(QWidget):
         except Exception:  # noqa: BLE001
             d["silent"] = False
         d["gate"] = self._gate_value()
+        # A 路径的两个标记提到顶层：hub 原样透传，`/api/pet/history` 的每条也就能带上。
+        #   direct  —— 这条结论是单句直判还是周期聚合（5号 的角标靠它，不靠延迟猜）
+        #   bubble  —— 这次要不要弹气泡；false = 认了这件事但别重复打扰（4号 的验收点：
+        #              去重去的是气泡，球的状态和危险窗口都不回落）
+        evd = d.get("evidence") or {}
+        d["direct"] = bool(evd.get("direct", False))
+        d["bubble"] = bool(evd.get("bubble", True))
         return d
 
     def _on_event(self, ev) -> None:
