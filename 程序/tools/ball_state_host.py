@@ -480,6 +480,11 @@ def _configure_stdout() -> None:
 
 
 # ---------------------------------------------------------------- 状态映射
+def _sev(color: str) -> int:
+    """球色档位排序：high(2) > grey(1) > low/空(0)。"""
+    return 2 if color == "high" else (1 if color == "grey" else 0)
+
+
 def map_state(state: dict) -> tuple[bool, str, str | None]:
     """把 /api/pet/state 映射成 (是否监测中, 球色, 要弹的气泡文案)。
 
@@ -489,9 +494,19 @@ def map_state(state: dict) -> tuple[bool, str, str | None]:
       error        → grey（黄，引擎不可用不是"正常"）
       其余         → low（绿）
     未监测（无事件 / 已过期）→ 灰，由 monitoring=False 表达。
+
+    2026-12-13 16:0x（2号）：人脸轴单向联动 —— /api/pet/state 带 face_level 时，
+      face high → 球红 + 气泡「监控画面检出可疑人脸」，face grey → 球黄。
+      与语音告警是两条独立链路，这里取"更严重的一档"，不互相顶掉。
     """
     if not state:
         return False, "low", None
+
+    # 人脸轴结论（实时监控判定卡）：high→红、grey→黄，空=没有活跃人脸会话。
+    face = str(state.get("face_level") or "")
+    face_color = "high" if face == "high" else ("grey" if face == "grey" else "")
+    # 人脸报红时弹一句（和语音告警的气泡行为一致）；grey 只改色不弹字。
+    face_msg = "监控画面检出可疑人脸" if face_color == "high" else None
 
     stale = bool(state.get("stale"))
     age = state.get("age_s")
@@ -501,6 +516,9 @@ def map_state(state: dict) -> tuple[bool, str, str | None]:
         age = None
 
     if stale or (age is not None and age > STALE_GUARD_S):
+        # 语音侧没在听/过期：球是否还监测，只看人脸轴有没有结论。
+        if face_color:
+            return True, face_color, face_msg
         return False, "low", None
 
     status = str(state.get("status") or "idle")
@@ -512,16 +530,25 @@ def map_state(state: dict) -> tuple[bool, str, str | None]:
         message = None
 
     if status == "idle":
+        if face_color:
+            return True, face_color, face_msg
         return False, "low", None
 
     if status == "alert":
-        return True, ("high" if level == "danger" else "grey"), message
+        risk = "high" if level == "danger" else "grey"
+        if _sev(face_color) > _sev(risk):
+            risk = face_color
+        return True, risk, (face_msg or message)
 
     if status == "error":
-        return True, "grey", message
+        risk = "grey"
+        if _sev(face_color) > _sev(risk):
+            risk = face_color
+        return True, risk, (face_msg or message)
 
     # listening / thinking / educate
-    return True, "low", message
+    risk = face_color or "low"
+    return True, risk, (face_msg or message)
 
 
 # ---------------------------------------------------------------- 录屏可见性

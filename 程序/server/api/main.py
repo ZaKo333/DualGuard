@@ -1238,10 +1238,34 @@ async def pet_event(body: dict = Body(...)) -> dict:
     return {"ok": True, "received_at": rec["received_at"]}
 
 
+def _face_level() -> str:
+    """活跃人脸会话的最高级别（high > grey > low），没有活跃会话返回空串。
+
+    桌宠球要跟实时监控判定卡的颜色对齐：人脸报红(high)球就红、人脸灰(grey)球就黄。
+    这里只读每个活跃 Session 的 `_last_fused.level`（Fuser 最近一帧的结论），
+    不调 summary()——summary 会重算 reason/counters，球每 3 秒轮询一次，
+    会话多的时候会白烧 CPU。
+    """
+    best = ""
+    for s in LIVE.values():
+        lv = str((getattr(s, "_last_fused", None) or {}).get("level") or "")
+        if lv == "high":
+            return "high"
+        if lv == "grey":
+            best = "grey"
+        elif lv == "low" and not best:
+            best = "low"
+    return best
+
+
 @app.get("/api/pet/state")
 async def pet_state() -> dict:
     """最新一份（含 age_s / stale）。前端轮询也够用，2 秒一次不会有压力。"""
-    return PET.snapshot()
+    out = PET.snapshot()
+    fl = _face_level()
+    if fl:
+        out["face_level"] = fl
+    return out
 
 
 @app.get("/api/pet/history")
