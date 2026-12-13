@@ -14,6 +14,11 @@ import numpy as np
 
 SR = 16000
 
+# 低于这条线就是「数字静音」：不只是没人说话，而是设备给的是全零样本。
+# 2026-12-13 现场：浏览器默认麦克风是 Steam Streaming Microphone（虚拟设备），
+# 采出来正好 -180.0 dBFS / rms 0.000，而默认扬声器回环是 -17.8 dBFS 有声音。
+SILENT_DBFS = -90.0
+
 
 class AudioStream:
     def __init__(self, sr: int = SR, window_s: float = 2.0):
@@ -74,5 +79,36 @@ class AudioStream:
             "flatness": None if flat is None else round(flat, 4),
             "voice_ratio": round(voice_ratio, 2),
             "buffered_s": round(x.size / self.sr, 2),
+            "silent_input": bool(float(dbfs) <= SILENT_DBFS),
             "ready": self.ready,
         }
+
+
+def overlay_recheck(probe: dict, info: dict | None) -> dict:
+    """把音频复核器的真实状态叠到链路体检结果上。
+
+    2026-12-13：页面那张「语音通道」卡的 backend 原本是 `AudioStream.probe()` 里写死的
+    "off"，所以复核器明明在跑（`/api/model-info` 的 `audio.available=true`），卡片却一直
+    说「音频模型未接入」——主人对着截图问"为什么没接入"。显示层不能撒谎，这里按复核器的
+    真实状态改写 backend/note，同时保留 `backend_name`（remote/on 这类真名）供排查。
+
+    `available` 为真时 backend 写成 "recheck"（和脸部的 `face_backend=recheck` 同一套词），
+    页面据此显示「语音复核」而不是一串实现名。
+    """
+    if not probe or info is None:
+        return probe
+    probe["backend_name"] = str(info.get("backend") or "off")
+    probe["available"] = bool(info.get("available"))
+    if probe["available"]:
+        probe["backend"] = "recheck"
+        probe["note"] = "语音复核在跑：有声音才出分"
+    else:
+        probe["backend"] = "off"
+        probe["note"] = str(info.get("reason") or "音频复核不可用")
+    if probe.get("silent_input"):
+        # 设备给的是全零：先说清"没声音"，别让人以为是模型坏了
+        probe["note"] = (
+            "收到的是数字静音（%.0f dBFS）：音源像是虚拟设备，"
+            "改用桌面回环(loopback)或换真实麦克风" % float(probe.get("level_dbfs") or 0.0)
+        )
+    return probe

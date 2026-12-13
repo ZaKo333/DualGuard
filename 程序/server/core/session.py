@@ -24,7 +24,7 @@ import cv2
 from shared.protocol import AUDIO_SR, Frame, MsgType, score_message
 from shared.imgio import decode_image
 
-from .audio import AudioStream
+from .audio import AudioStream, overlay_recheck
 from .audio_recheck import AudioRechecker
 from .blink import BlinkTracker  # noqa: F401  （保留导出：客户端用同一套判据）
 from .degradation import estimate as estimate_degradation
@@ -493,6 +493,8 @@ class Session:
         probe = self.audio.probe()
         # 音频复核：喂环形缓冲 + 满足条件就起一个旁路任务（单飞、不阻塞这里）
         if self.audio_recheck is not None:
+            # 先把复核器的真实状态叠上去，免得页面那张卡永远显示「音频模型未接入」
+            overlay_recheck(probe, self.audio_recheck.info())
             self.audio_recheck.feed(frm.payload)
             self.audio_recheck.maybe_start()
             latest = self.audio_recheck.latest()

@@ -4814,6 +4814,17 @@ async function audioStart(sharedStream) {
   }
 }
 
+/** 只要一条"系统声音"：壳把 getDisplayMedia 的 audio 映射成回环，视频轨白给，立刻停掉。 */
+async function audioGetDesktop() {
+  const md = navigator.mediaDevices;
+  if (!md || !md.getDisplayMedia) return null;
+  const s = await md.getDisplayMedia({ video: true, audio: true });
+  s.getVideoTracks().forEach((t) => { try { t.stop(); } catch { /* 已结束 */ } });
+  const tracks = s.getAudioTracks();
+  if (!tracks.length) return null;
+  return new MediaStream(tracks);
+}
+
 /** 会议窗口/屏幕本来带声音就用共享音轨，否则退回本机麦克风。 */
 async function audioAttach(displayStream) {
   const shared = displayStream && displayStream.getAudioTracks
@@ -5297,6 +5308,7 @@ async function streamStart(src) {
 
   try {
     let stream;
+    let desktopAudio = null;
     if (wantScreen) {
       // 会议窗口/屏幕：尽量把共享声音一起要来；浏览器不支持音频时退回纯视频
       try {
@@ -5313,6 +5325,9 @@ async function streamStart(src) {
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 }, facingMode: 'user' },
         audio: false,
       });
+      // 摄像头不带音轨：桌面声音只能从 getDisplayMedia 拿（壳里映射成系统回环）。
+      // 拿不到就让下面退回麦克风，行为与以前一致。
+      try { desktopAudio = await audioGetDesktop(); } catch { desktopAudio = null; }
     }
     S.stream.stream = stream;
     S.stream.track = stream.getVideoTracks()[0] || null;
@@ -5330,7 +5345,7 @@ async function streamStart(src) {
     faceResize();
     faceStartLoop();
     pushEvent('system', `实时画面已接入：<b>${esc(STREAM_SRC[S.stream.src].label)}</b> · 本地预览`);
-    audioAttach(stream).then((ok) => {
+    audioAttach(desktopAudio || stream).then((ok) => {
       if (!ok) pushEvent('system', '语音通道未接入（麦克风未授权或不可用）');
     }).catch(() => { /* 语音失败不影响画面 */ });
     toast(`已接入${STREAM_SRC[S.stream.src].label}画面`, 'ok', 2400);

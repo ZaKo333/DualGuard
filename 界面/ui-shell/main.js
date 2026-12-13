@@ -200,6 +200,7 @@ function createWindow() {
 const CAPTURE_TITLE = process.env.SHENYING_CAPTURE_TITLE || '';
 let captureMode = process.env.SHENYING_CAPTURE_MODE || 'window';   // window | screen
 let lastPickKey = '';
+let loopbackWarned = false;   // audio: 'loopback' 不被支持时只喊一次
 function installDisplayMediaHandler() {
   try {
     const { desktopCapturer, session, ipcMain } = require('electron');
@@ -246,7 +247,19 @@ function installDisplayMediaHandler() {
         console.log('[capture] pick', captureMode, pick && pick.id, pick && pick.name);
       }
       if (!pick) { callback({}); return; }
-      callback({ video: pick });
+      // 12-13：页面「共享屏幕」分支本来就是 `getDisplayMedia({audio:true})`，但这里只回
+      // video，音轨被静默丢掉，于是页面只能退到默认麦克风（本机是 Steam 虚拟设备 = 数字静音
+      // -180 dBFS）。Electron 在 Windows 上支持 `audio: 'loopback'`，直接把系统声音给它。
+      // 老版本不支持时这个字段会被忽略/抛错，所以兜一层：失败退回纯视频，行为与以前一致。
+      try {
+        callback({ video: pick, audio: 'loopback' });
+      } catch (e) {
+        if (!loopbackWarned) {
+          loopbackWarned = true;
+          console.warn('[capture] audio loopback 不受支持，退回纯视频:', e && e.message);
+        }
+        callback({ video: pick });
+      }
     }, { useSystemPicker: false });
   } catch (e) {
     // 老版本 Electron 没有这个 API：页面那边会一直是"画面未接入"，但不影响其它功能
