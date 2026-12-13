@@ -121,3 +121,6 @@ _merge.py
 
 # 队友手工备份（*.bak_*），不入库
 *.bak_*
+
+# KB 检索索引：由 程序/tools/kb_cards_index.py 从 knowledge_cards_*.json 重建，不入库
+程序/data/kb_cards/index.json
