@@ -274,7 +274,7 @@
       }
       return '<div class="pet-meet is-warn"><span class="pet-dot warn"></span>' +
         '<div><b>门控拦着，音频不进流程</b>' +
-        '<span>' + esc(msg && msg !== '当前不在会议里，未开始监听' ? msg : '要一直听得用 --no-meeting-gate 启动') + '</span></div></div>';
+        '<span>' + esc(msg && msg !== '当前不在会议里，未开始监听' ? msg : '要一直听，在下面「会议门控」关掉即可（或启动时带 --no-meeting-gate）') + '</span></div></div>';
     }
     if (gate === 'unknown_allowed') {
       return '<div class="pet-meet is-off"><span class="pet-dot"></span>' +
