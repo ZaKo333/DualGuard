@@ -1,18 +1,22 @@
 @echo off
-rem  DualGuard - environment self check (starts nothing). ASCII only.
+rem  DualGuard - environment self check (starts nothing).
+rem  ASCII only: keep every byte under 0x7F. Non-ASCII bytes here (GBK comments,
+rem  a Chinese temp-folder name) garble in cmd or in editors, so this file avoids
+rem  them entirely: the temp folder is plain "tmp" and the bundled runtime is
+rem  located by probing top-level dirs instead of spelling its Chinese name.
 rem  2026-12-10: merged the old separate "env self check" launcher into this one.
 rem    1) DualGuard.exe --check -> stack / models / devices / healthz
 rem    2) check_env.py          -> python packages (numpy / cv2 / onnxruntime ...)
-chcp 936 >nul
+chcp 65001 >nul
 title DualGuard - check
 setlocal
 cd /d "%~dp0"
-rem  三方机器上见过 PyInstaller onefile 报「Could not create temporary directory!」：
-rem  它要先往 %TEMP% 解开自己，系统 TEMP 不可写/被策略清空时就起不来。
-rem  包里有可写目录就先把 TEMP 指到包内（建不出来就回落到系统默认）。
-if not exist "%~dp0临时" mkdir "%~dp0临时" >nul 2>&1
-if exist "%~dp0临时" set "TEMP=%~dp0临时"
-if exist "%~dp0临时" set "TMP=%~dp0临时"
+rem  PyInstaller onefile unpacks itself into TEMP first. On locked-down machines
+rem  that fails with "Could not create temporary directory!", so point TEMP at a
+rem  writable folder inside the package when one can be created.
+if not exist "%~dp0tmp" mkdir "%~dp0tmp" >nul 2>&1
+if exist "%~dp0tmp" set "TEMP=%~dp0tmp"
+if exist "%~dp0tmp" set "TMP=%~dp0tmp"
 set "RC=0"
 
 if exist "%~dp0DualGuard.exe" (
@@ -23,8 +27,10 @@ if exist "%~dp0DualGuard.exe" (
 )
 
 set "PYEXE="
-rem bundled runtime first (file is saved as GBK: cmd decodes lines with chcp 936)
-if exist "%~dp0运行环境\python311\python.exe" set "PYEXE=%~dp0运行环境\python311\python.exe"
+rem bundled runtime first: the pack ships <some-dir>\python311\python.exe
+for /f "delims=" %%D in ('dir /b /ad "%~dp0" 2^>nul') do (
+  if not defined PYEXE if exist "%~dp0%%D\python311\python.exe" set "PYEXE=%~dp0%%D\python311\python.exe"
+)
 if not defined PYEXE if defined PY_SY if exist "%PY_SY%" set "PYEXE=%PY_SY%"
 if not defined PYEXE if defined PY if exist "%PY%" set "PYEXE=%PY%"
 set "CAND=%USERPROFILE%\.conda\envs\shenying\python.exe"
@@ -34,7 +40,6 @@ if not defined PYEXE where python >nul 2>nul && set "PYEXE=python"
 echo.
 if defined PYEXE (
   echo --- python dependency check ---
-  chcp 65001 >nul
   set "PYTHONIOENCODING=utf-8"
   "%PYEXE%" "%~dp0check_env.py"
   if errorlevel 1 set "RC=1"
