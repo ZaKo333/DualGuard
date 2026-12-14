@@ -66,23 +66,18 @@ SRC = _find_src()
 
 
 def _configure_stdout() -> None:
-    """按控制台实际码页转码，避免 GBK 控制台打不出中文。
+    """输出一律 UTF-8。
 
-    不看 isatty：被 cmd 管道接走时同样按控制台码页转，否则 PowerShell / 日志里是乱码。
-    真需要 UTF-8 文件输出就设 PYTHONIOENCODING=utf-8，这里不覆盖已有的显式设置。
+    2026-12-14：原来按 GetConsoleOutputCP() 猜码页，实测在 ConPTY / 被接走的情况下
+    会和真正的渲染编码不一致——GBK 字节进 UTF-8 终端就是满屏乱码。
+    现在固定 UTF-8，01-环境自检.bat 里会把控制台切到 65001 再调本脚本。
+    需要别的编码就用 PYTHONIOENCODING 显式覆盖（这里不覆盖已有设置）。
     """
     if "PYTHONIOENCODING" in os.environ:
         return
-    enc = "utf-8"
     try:
-        import ctypes
-        cp = ctypes.windll.kernel32.GetConsoleOutputCP()
-        enc = {936: "gbk", 950: "big5", 65001: "utf-8"}.get(cp, "utf-8")
-    except Exception:
-        pass
-    try:
-        sys.stdout.reconfigure(encoding=enc, errors="replace")
-        sys.stderr.reconfigure(encoding=enc, errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
 

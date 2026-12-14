@@ -34,6 +34,8 @@ if not defined PYEXE where python >nul 2>nul && set "PYEXE=python"
 echo.
 if defined PYEXE (
   echo --- python dependency check ---
+  chcp 65001 >nul
+  set "PYTHONIOENCODING=utf-8"
   "%PYEXE%" "%~dp0check_env.py"
   if errorlevel 1 set "RC=1"
 ) else (
