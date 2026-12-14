@@ -33,6 +33,8 @@ DEFAULTS: dict[str, Any] = {
     "min_speech_dbfs": 0.35,
     "level_filter": "warn_danger",
     "ball_scale": 0.875,
+    # 会议门控：false = 一直听（演示采媒体播放器/网页时用）
+    "gate_enabled": True,
 }
 
 
@@ -78,6 +80,7 @@ def normalize(raw: dict | None) -> dict:
     except Exception:  # noqa: BLE001
         out["version"] = VERSION
     out["listen_enabled"] = bool(out.get("listen_enabled", True))
+    out["gate_enabled"] = bool(out.get("gate_enabled", True))
 
     try:
         dbfs = float(out.get("min_speech_dbfs", DEFAULTS["min_speech_dbfs"]))

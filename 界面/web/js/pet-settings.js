@@ -39,7 +39,8 @@
     listen_enabled: true,
     min_speech_dbfs: 0.35,
     level_filter: 'warn_danger',
-    ball_scale: 0.875
+    ball_scale: 0.875,
+    gate_enabled: true
   };
   var LEVELS = [
     { k: 'all', t: '全部', s: 'info / warn / danger 都弹' },
@@ -374,6 +375,10 @@
       '<div class="pet-rd">关掉就不收音。' + q('等同托盘菜单的「暂停监听」：麦克风停止采集，已开的会话不受影响。') + '</div></div>' +
       '<button class="pet-sw' + (d.listen_enabled ? ' is-on' : '') + '" type="button" data-pet-listen aria-pressed="' +
       (d.listen_enabled ? 'true' : 'false') + '" aria-label="监听总开关"><i></i></button></div>' +
+      '<div class="pet-row"><div class="pet-rl"><div class="pet-rt">会议门控</div>' +
+      '<div class="pet-rd">关掉就一直听。' + q('默认只监听会议软件（腾讯会议 / QQ / 微信）。演示采媒体播放器或网页时，关掉它就不用再带 --no-meeting-gate 启动。') + '</div></div>' +
+      '<button class="pet-sw' + (d.gate_enabled ? ' is-on' : '') + '" type="button" data-pet-gate aria-pressed="' +
+      (d.gate_enabled ? 'true' : 'false') + '" aria-label="会议门控"><i></i></button></div>' +
       '<div class="pet-row"><div class="pet-rl"><div class="pet-rt">VAD 灵敏度</div>' +
       '<div class="pet-rd">越小越灵敏。' + q('min_speech_dbfs：低于这个能量判为静音。真人说话进不来就调小，环境噪声大就调大。') + '</div></div>' +
       '<div class="pet-slider"><input type="range" min="0.20" max="0.80" step="0.01" value="' + d.min_speech_dbfs +
@@ -715,12 +720,16 @@
   function bind() {
     document.addEventListener('click', function (e) {
       var t = e.target.closest
-        ? e.target.closest('[data-pet],[data-pet-level],[data-pet-size],[data-pet-listen]')
+        ? e.target.closest('[data-pet],[data-pet-level],[data-pet-size],[data-pet-listen],[data-pet-gate]')
         : null;
       if (!t || !t.closest('.pet-root')) return;
 
       if (t.hasAttribute('data-pet-listen')) {
         S.draft.listen_enabled = !S.draft.listen_enabled;
+        render(); return;
+      }
+      if (t.hasAttribute('data-pet-gate')) {
+        S.draft.gate_enabled = !S.draft.gate_enabled;
         render(); return;
       }
       if (t.hasAttribute('data-pet-level')) {

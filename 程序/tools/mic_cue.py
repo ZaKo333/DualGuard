@@ -169,6 +169,7 @@ class MicCue(QWidget):
         self._settings_stop = threading.Event()   # listen_enabled=false → 真关设备
         self._level_filter = "all"                # all | warn_danger | danger_only
         self._settings_seen: dict | None = None
+        self._gate_off = False   # 设置页关掉「会议门控」后 = 一直听
         self._restart_stream = threading.Event()  # VAD 概率改了 → 让 stream() 退出重开
         threading.Thread(target=self._watch_settings, daemon=True).start()
         # 周期心跳：安静开会时也要有 meeting/gate 可读（见 _beat_once）
@@ -218,6 +219,16 @@ class MicCue(QWidget):
         prev = self._settings_seen or {}
         self._settings_seen = obj
         self._level_filter = obj["level_filter"]
+
+        gate_off = not bool(obj.get("gate_enabled", True))
+        if gate_off != self._gate_off:
+            self._gate_off = gate_off
+            print("[mic] 设置页：会议门控%s"
+                  % ("已关闭（一直听）" if gate_off else "已恢复"), flush=True)
+            try:
+                self._beat_once(force=True)
+            except Exception:  # noqa: BLE001
+                pass
 
         if not obj["listen_enabled"]:
             if not self._settings_stop.is_set():
@@ -335,6 +346,8 @@ class MicCue(QWidget):
             否则任何声音都会把门控全打开，等于常开麦克风。要恢复旧行为设
             `SHENYING_GATE_UNKNOWN_MEETING=1`。详见 `meeting_watch.counts_as_meeting`。
             """
+            if self._gate_off:
+                return True
             if watcher is None:
                 return True
             try:
@@ -352,6 +365,8 @@ class MicCue(QWidget):
               否则 P0-a 会让演示现场永远切不到麦克风；
             - 检测异常 → 按"会议里"处理，宁可先不切，也别把会议音频弄丢。
             """
+            if self._gate_off:
+                return False
             if watcher is None:
                 return False
             try:
@@ -605,7 +620,7 @@ class MicCue(QWidget):
         - not_in_meeting：门控拦住，**没在听**（这是页面必须显眼提示的那种）；
         - unknown_allowed：只认不出会议（进程没认出、回环里有人声），按放行处理。
         """
-        if not self._meeting_only:
+        if self._gate_off or not self._meeting_only:
             return "off"
         w = getattr(self, "_watcher", None)
         if w is None:
